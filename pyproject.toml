@@ -1,0 +1,18 @@
+[project]
+name = "ma_client"
+version = "0.1.0"
+description = "Yandex Smart Home (УДЯ) connector provider for Music Assistant (MA rooms: Душ, Улица)"
+requires-python = ">=3.11"
+dependencies = [
+    "websockets>=12,<16",
+]
+
+[project.optional-dependencies]
+dev = ["pytest>=8"]
+
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools]
+packages = ["yandex_bridge"]

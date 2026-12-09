@@ -1,0 +1,10 @@
+{
+  "type": "plugin",
+  "domain": "yandex_bridge",
+  "name": "Yandex Bridge (MA)",
+  "description": "Yandex Smart Home (УДЯ) connector for Music Assistant players. Works together with the LyrionYandexBridge LMS plugin via the sa_server cloud relay.",
+  "codeowners": ["@knovash"],
+  "provides": [],
+  "requirements": ["websockets>=12,<16"],
+  "documentation": "https://github.com/knovash/ma_client"
+}
