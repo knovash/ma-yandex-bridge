@@ -40,7 +40,7 @@ tests/
 
 | Этап | Что | Статус |
 |---|---|---|
-| M0 | каркас: манифест, провайдер, config entries, id-функция | ✅ |
+| M0 | каркас: манифест, провайдер, config entries, id-функция | ✅ git 5c07103 |
 | M1 | cloud.py: WS к sa_server ?role=ma, реконнект | TODO |
 | M2 | УДЯ query/action для MA-комнат | TODO |
 | M3 | push состояний (подписка PLAYERS_UPDATED) | TODO |
