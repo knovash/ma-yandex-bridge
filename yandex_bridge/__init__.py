@@ -26,6 +26,8 @@ if TYPE_CHECKING:
     from music_assistant.mass import MusicAssistant
     from music_assistant_models.provider import ProviderManifest
 
+    from .context import MassBridgeContext
+
 LOGGER = logging.getLogger(__name__)
 
 # провайдер не объявляет provider-фич (управление игроками идёт через core API)
@@ -88,16 +90,41 @@ class YandexBridgeProvider(PluginProvider):
         )
 
     async def handle_async_init(self) -> None:
-        """Асинхронная инициализация: здесь стартует WS-клиент облака (M1)."""
-        rooms = self.get_config_value(CONF_ROOMS)
+        """Асинхронная инициализация: собрать контекст и стартовать WS к облаку."""
+        url = str(self.get_config_value(CONF_CLOUD_URL) or "").strip()
+        token = str(self.get_config_value(CONF_CLOUD_TOKEN) or "").strip()
+        self.id_gen_uid = str(self.get_config_value(CONF_YANDEX_UID) or "").strip()
+        rooms_raw = str(self.get_config_value(CONF_ROOMS) or "").strip()
+
+        # формат: Комната:player_id через запятую: «Душ:ap1e2cdbba4f30,Улица:apaeac9ae1902f»
+        rooms: dict[str, str] = {}
+        for chunk in rooms_raw.split(","):
+            chunk = chunk.strip()
+            if not chunk:
+                continue
+            room, _, player_id = chunk.partition(":")
+            rooms[room.strip()] = player_id.strip() or room.strip()
+
+        from .context import MassBridgeContext
+
+        self.ctx: MassBridgeContext = MassBridgeContext(
+            uid=self.id_gen_uid, rooms=rooms, mass=self.mass
+        )
         LOGGER.info(
             "YandexBridge init: uid=%s rooms=%s cloud=%s",
             self.id_gen_uid,
-            rooms,
-            self.get_config_value(CONF_CLOUD_URL),
+            {r: pid for r, pid in rooms.items()},
+            url or "(не задан — коннектор не стартует)",
         )
-        # TODO(M1): self._cloud_task = self.mass.create_task(self._cloud_loop())
-        LOGGER.info("YandexBridge: cloud connector не активен (каркас M0, старт в M1)")
+
+        if url and token:
+            from .cloud import CloudConnector
+
+            self._connector = CloudConnector(self.ctx, url, token)
+            self._connector.start()
+            LOGGER.info("YandexBridge: cloud connector запущен")
+        else:
+            LOGGER.info("YandexBridge: cloud url/token не заданы — коннектор не стартует")
 
     async def loaded_in_mass(self) -> None:
         """Вызывается после полной загрузки провайдера."""
@@ -105,10 +132,12 @@ class YandexBridgeProvider(PluginProvider):
 
     async def unload(self, is_removed: bool = False) -> None:
         """Остановка: закрыть WS к облаку."""
-        # TODO(M1): отменить self._cloud_task, закрыть соединение
+        if getattr(self, "_connector", None):
+            await self._connector.stop()
+            self._connector = None
         LOGGER.info("YandexBridge unloaded (is_removed=%s)", is_removed)
 
     async def update_config(self, config: ProviderConfig, changed_keys: set[str]) -> None:
-        """Реакция на изменение настроек (перезапустить коннектор облака)."""
-        LOGGER.info("YandexBridge config changed: %s", changed_keys)
-        # TODO(M1/M4): если изменились url/token/rooms — рестарт WS-коннектора
+        """Реакция на изменение настроек: рестарт коннектора (MA сам перегрузит провайдера)."""
+        LOGGER.info("YandexBridge config changed: %s — перечитываю настройки", changed_keys)
+        await self.handle_async_init()

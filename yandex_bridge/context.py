@@ -11,6 +11,15 @@ from __future__ import annotations
 import logging
 from dataclasses import dataclass, field
 
+import importlib.util
+import logging
+from dataclasses import dataclass, field
+
+try:
+    from . import ma_api
+except ImportError:  # standalone-загрузка модуля по файлу (scripts/local_run.py)
+    import ma_api  # type: ignore[no-redef]
+
 try:
     from .device_ids import music_device_id
 except ImportError:  # standalone-загрузка модуля по файлу (scripts/local_run.py)
@@ -53,6 +62,45 @@ class BridgeContext:
     async def do_command(self, room: str, instance: str, value, relative: bool) -> bool:
         """Выполнить команду УДЯ: volume/on/channel(pause)."""
         raise NotImplementedError
+
+
+class MassBridgeContext(BridgeContext):
+    """Контекст с РЕАЛЬНЫМ MA: состояния и команды через mass API (провайдер внутри MA)."""
+
+    async def get_state(self, room: str) -> dict:
+        player_id = self.rooms.get(room)
+        if not player_id or self.mass is None:
+            return {"volume": 0, "playback": "idle", "available": False}
+        return ma_api.player_state(self.mass, player_id)
+
+    async def do_command(self, room: str, instance: str, value, relative: bool) -> bool:
+        player_id = self.rooms.get(room)
+        if not player_id or self.mass is None:
+            return False
+        try:
+            if instance == "volume":
+                if relative:
+                    player = self.mass.players.get_player(player_id)
+                    cur = int(getattr(player, "volume_level", 0) or 0) if player else 0
+                    value = max(1, min(100, cur + int(value or 0)))
+                return await ma_api.volume_set(self.mass, player_id, int(value))
+            if instance == "channel":
+                if (value or 0) > 0:
+                    return await ma_api.next_track(self.mass, player_id)
+                return await ma_api.previous_track(self.mass, player_id)
+            if instance == "on":
+                return (
+                    await ma_api.play(self.mass, player_id)
+                    if value
+                    else await ma_api.pause(self.mass, player_id)
+                )
+            if instance == "pause":
+                return await ma_api.play_pause(self.mass, player_id)
+        except Exception as exc:  # noqa: BLE001
+            LOGGER.warning("do_command(%s, %s=%s) failed: %s", room, instance, value, exc)
+            return False
+        LOGGER.warning("do_command: неизвестная команда %s=%s (%s)", instance, value, room)
+        return False
 
 
 class LocalSimContext(BridgeContext):
