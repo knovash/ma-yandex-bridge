@@ -114,13 +114,15 @@ class MassBridgeContext(BridgeContext):
             state = getattr(player, "state", None) if player is not None else None
             state_val = getattr(state, "value", None) or str(state) if state is not None else None
             LOGGER.info(
-                "find_playing: room=%s pid=%s player=%r available=%r state=%r",
-                room, pid, player, available, state_val,
+                "find_playing: room=%s pid=%s available=%r state=%r",
+                room, pid, available, state_val,
             )
             if player is None or not available:
                 continue
             if state_val == "playing":
+                LOGGER.info("find_playing: НАЙДЕНА играющая комната %s (%s)", room, pid)
                 return pid
+        LOGGER.info("find_playing: играющих комнат не найдено")
         return None
 
     def _is_grouped(self, player_id: str) -> bool:
