@@ -160,15 +160,24 @@ class MassBridgeContext(BridgeContext):
                     # плеер к её синхрогруппе (подхватит тот же поток, как LMS);
                     # иначе обычный play (продолжит последнюю очередь)
                     playing_other = self._find_playing_other(player_id)
-                    if playing_other and not self._is_grouped(player_id):
+                    grouped = self._is_grouped(player_id)
+                    LOGGER.info(
+                        "ON %s (%s): playing_other=%s grouped=%s",
+                        room, player_id, playing_other, grouped,
+                    )
+                    if playing_other and not grouped:
                         LOGGER.info(
-                            "ON %s: играющая комната найдена — группируем с %s",
+                            "ON %s: группируем с %s (подхват потока)",
                             player_id, playing_other,
                         )
                         return await ma_api.group(self.mass, player_id, playing_other)
                     return await ma_api.play(self.mass, player_id)
                 # выключение = ПАУЗА (как sa_client): плеер остаётся в синхрогруппе,
                 # последующее включение продолжит синхронный поток группы
+                grouped_off = self._is_grouped(player_id)
+                LOGGER.info("OFF %s (%s): grouped=%s → pause", room, player_id, grouped_off)
+                if grouped_off:
+                    await ma_api.ungroup(self.mass, player_id)
                 return await ma_api.pause(self.mass, player_id)
             if instance == "pause":
                 return await ma_api.play_pause(self.mass, player_id)
