@@ -8,5 +8,25 @@ CONF_CLOUD_URL = "cloud_url"
 CONF_CLOUD_TOKEN = "cloud_token"
 # числовой yandexUid владельца (входит в seed детерминированных id устройств)
 CONF_YANDEX_UID = "yandex_uid"
-# комнаты, которые берёт на себя ma_client, через запятую: «Душ,Улица»
+# комнаты ma_client: «Комната:player_id» через запятую («Душ:ap1e2cdbba4f30,Улица:...»)
 CONF_ROOMS = "rooms"
+
+# известные комнаты для подсказок (datalist) на странице провайдера
+KNOWN_ROOMS = ["Душ", "Улица", "Спальня", "Гостиная", "Гараж", "Веранда", "Кухня", "Зал"]
+
+
+def parse_rooms_string(raw: str | None) -> dict[str, str]:
+    """«Душ:ap1e2...,Улица:apa...» → {«Душ»: «ap1e2...», ...}."""
+    rooms: dict[str, str] = {}
+    for chunk in (raw or "").split(","):
+        chunk = chunk.strip()
+        if not chunk:
+            continue
+        room, _, player_id = chunk.partition(":")
+        rooms[room.strip()] = player_id.strip() or room.strip()
+    return rooms
+
+
+def rooms_string(rooms: dict[str, str]) -> str:
+    """Обратное преобразование {room: player_id} → строка для CONF_ROOMS."""
+    return ",".join(f"{room}:{pid}" for room, pid in rooms.items())

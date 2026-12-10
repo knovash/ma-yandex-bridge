@@ -6,5 +6,10 @@
   "codeowners": ["@knovash"],
   "provides": [],
   "requirements": ["websockets>=12,<16"],
-  "documentation": "https://github.com/knovash/ma_client"
+  "documentation": "https://github.com/knovash/ma_client",
+  "page": {
+    "label": "Комнаты и плееры",
+    "scope": "library.read",
+    "icon": "mdi-home-edit"
+  }
 }

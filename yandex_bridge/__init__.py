@@ -12,15 +12,25 @@ M3 push состояний → M4 перенос комнат (Душ, Улиц�
 
 from __future__ import annotations
 
+import html as html_mod
 import logging
 from typing import TYPE_CHECKING
 
+from aiohttp import web
 from music_assistant_models.config_entries import ConfigEntry, ProviderConfig
 from music_assistant_models.enums import ConfigEntryType, ProviderFeature
 
 from music_assistant.models.plugin import PluginProvider
 
-from .config import CONF_CLOUD_TOKEN, CONF_CLOUD_URL, CONF_ROOMS, CONF_YANDEX_UID
+from .config import (
+    CONF_CLOUD_TOKEN,
+    CONF_CLOUD_URL,
+    CONF_ROOMS,
+    CONF_YANDEX_UID,
+    KNOWN_ROOMS,
+    parse_rooms_string,
+    rooms_string,
+)
 
 if TYPE_CHECKING:
     from music_assistant.mass import MusicAssistant
@@ -104,16 +114,7 @@ class YandexBridgeProvider(PluginProvider):
         url = str(self.get_config_value(CONF_CLOUD_URL) or "").strip()
         token = str(self.get_config_value(CONF_CLOUD_TOKEN) or "").strip()
         self.id_gen_uid = str(self.get_config_value(CONF_YANDEX_UID) or "").strip()
-        rooms_raw = str(self.get_config_value(CONF_ROOMS) or "").strip()
-
-        # формат: Комната:player_id через запятую: «Душ:ap1e2cdbba4f30,Улица:apaeac9ae1902f»
-        rooms: dict[str, str] = {}
-        for chunk in rooms_raw.split(","):
-            chunk = chunk.strip()
-            if not chunk:
-                continue
-            room, _, player_id = chunk.partition(":")
-            rooms[room.strip()] = player_id.strip() or room.strip()
+        rooms = parse_rooms_string(str(self.get_config_value(CONF_ROOMS) or ""))
 
         from .context import MassBridgeContext
 
@@ -165,3 +166,72 @@ class YandexBridgeProvider(PluginProvider):
         """Реакция на изменение настроек: рестарт коннектора (MA сам перегрузит провайдера)."""
         LOGGER.info("YandexBridge config changed: %s — перечитываю настройки", changed_keys)
         await self.handle_async_init()
+
+    # --- страница провайдера (manifest "page") -------------------------------
+
+    async def handle_page_request(self, request: web.Request, path: str) -> web.StreamResponse:
+        """Страница «Комнаты и плееры»: GET — форма, POST /save — сохранить."""
+        saved = False
+        if request.method == "POST" and path.strip("/").endswith("save"):
+            form = await request.post()
+            rooms: dict[str, str] = {}
+            for key, value in form.items():
+                if key.startswith("room_") and str(value).strip():
+                    rooms[str(value).strip()] = key[len("room_"):]
+            self._update_config_value(CONF_ROOMS, rooms_string(rooms), immediate=True)
+            await self.handle_async_init()
+            saved = True
+            LOGGER.info("YandexBridge page: комнаты сохранены (%s)", rooms)
+        return web.Response(text=self._render_page(saved), content_type="text/html")
+
+    def _render_page(self, saved: bool) -> str:
+        """HTML страницы «Комнаты и плееры»: плеер → поле комнаты УДЯ."""
+        players = sorted(self.mass.players.all_players(), key=lambda p: p.name)
+        current = self.ctx.rooms if getattr(self, "ctx", None) else parse_rooms_string(
+            str(self.get_config_value(CONF_ROOMS) or "")
+        )
+        known = sorted(set(KNOWN_ROOMS) | set(current.keys()))
+        rows = []
+        for p in players:
+            room_value = html_mod.escape(current.get(p.player_id, ""))
+            known_opts = "".join(
+                f'<option value="{html_mod.escape(r)}"></option>' for r in known
+            )
+            rows.append(
+                f"<tr><td>{html_mod.escape(p.name)}<br>"
+                f"<small style='color:#888'>{html_mod.escape(p.player_id)}</small></td>"
+                f"<td><input name='room_{html_mod.escape(p.player_id)}' value='{room_value}' "
+                f"list='rooms_dl' placeholder='комната УДЯ'></td></tr>"
+            )
+        datalist = f"<datalist id='rooms_dl'>{known_opts}</datalist>"
+        banner = (
+            "<p style='color:green'><b>Сохранено — коннектор перезапущен.</b></p>" if saved else ""
+        )
+        return f"""<!doctype html><html lang=ru><head><meta charset=utf-8>
+<title>Yandex Bridge — Комнаты и плееры</title><style>
+body{{font-family:Arial,Helvetica,sans-serif;font-size:14px;color:#222;background:#f7f7f7;margin:0;padding:16px}}
+table{{border-collapse:collapse;background:#fff;box-shadow:0 1px 3px #0002}}
+td{{border:1px solid #ddd;padding:8px 10px}}
+input{{padding:6px;width:220px}}
+button{{padding:8px 18px;background:#4a76a8;color:#fff;border:0;border-radius:4px;cursor:pointer;margin-top:12px}}
+h3{{margin:18px 0 8px}} small{{color:#888}}
+.help{{background:#fff;padding:12px;margin-top:16px;box-shadow:0 1px 3px #0002;max-width:640px}}
+</style></head><body>
+{banner}<h3>Связь «MA-плеер → комната УДЯ»</h3>
+<form method=post action=./save><table>
+<tr><th>Плеер MA</th><th>Комната УДЯ</th></tr>
+{''.join(rows)}
+</table>{datalist}
+<button type=submit>Сохранить</button></form>
+<p><small>После сохранения: обнови список устройств в приложении Яндекса
+(Устройства → обновить) и назначь устройство «музыка» в комнату.</small></p>
+<div class=help><b>Cloud token — как получить</b>
+<p>1. Открой ссылку и авторизуйся Яндексом:<br>
+<a href='https://oauth.yandex.ru/authorize?response_type=token&client_id=9aa97fffe29849bb945db5b82b3ee015'
+target=_blank>oauth.yandex.ru/authorize?response_type=token&client_id=9aa97fffe29849bb945db5b82b3ee015</a></p>
+<p>2. Яндекс покажет <b>access_token</b> в адресной строке (после #access_token=) —
+скопируй его в поле <i>Cloud token</i> настроек провайдера.</p>
+<p>3. Запасной вариант: токен лежит в config.json sa_client на .131
+(ключ <i>yandexToken</i>). Токен периодически устаревает — если УДЯ перестал
+отвечать, обнови по ссылке из п.1.</p></div>
+</body></html>"""
