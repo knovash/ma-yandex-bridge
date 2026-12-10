@@ -91,6 +91,17 @@ sa_client (Java): `UUID.nameUUIDFromBytes(("музыка|" + uid + "|" + room).g
   платформы), поэтому индикатора «в УДЯ» нет — после выбора комнаты
   «музыка» появляется в УДЯ через «Обновить устройства» в приложении.
 
+## Протокол УДЯ: обязательный payload.user_id
+
+В ответе на `GET /v1.0/user/devices` поле `payload.user_id` ОБЯЗАТЕЛЬНО:
+без него приложение Яндекса отвечает «Не удалось обновить список
+устройств», хотя релей возвращает 200 с валидным JSON (регрессия
+10.12.2026 при переходе прода с sa_client на ma_client; прод-sa_client
+всегда слал `user_id = yandexUid` — ProviderUserDevices.java:42).
+ma_client: `yandex_handler._user_devices` → `user_id = str(ctx.uid)`.
+При реализации M3 (push состояний) не забыть user_id и там
+(DeviceStateUpdate.java:69).
+
 ## Тесты
 
 ```
