@@ -1,0 +1,92 @@
+# Лог сервера sa_server (amvera): lyrion-yandex-bridge-novash.msk1.amvera.tech
+#
+# Источник: docker-лог amvera из чата владельца, 2026-12-10 (окно 18:03:57–18:04:08 UTC =
+# 21:03:57–21:04:08 МСК). uid владельца: 409821939, access_token: y0__xDzxbXDARi79i4g1Kq52BLBrH5AiuK_6jAmQvamADVB964geA.
+#
+# Формат: сохранены все информационные строки REQUEST / HEADERS / BODY / QUERY / ROUTE /
+# SENT TO CLIENT / RECEIVED FROM CLIENT / <-- status / <-- body в хронологическом порядке.
+# Продублированные блоки фильтра "http -->" (повтор тех же запросов/ответов) опущены как
+# избыточные; ПОЛНЫЕ конверты SENT TO CLIENT (это RX клиента) и RECEIVED FROM CLIENT
+# (это TX клиента) дословно лежат в client-stdout-131.log этого каталога.
+# Первый цикл (/query 18:03:57) во вставке обрезан сверху — сохранён хвост.
+#
+# ===== ЦИКЛ 1: POST /v1.0/user/devices/query (хвост, начало обрезано) =====
+# 18:03:57.669 x-request-id: d5cb510d-df1f-46de-ab33-34a02790e3b4, user-agent: Yandex LLC,
+#   content-length: 59, x-envoy-external-address: 37.140.187.105
+# --> body (59 b): {"devices":[{"id":"354bee69-3bb7-319c-8e7c-12039dce5a57"}]}
+# <-- status 200 in 221 ms
+# <-- body (1381 b): {"correlationId":"c6c66d4c-a1eb-4cfd-803b-01a7d12381b4",
+#   "request_id":"d5cb510d-df1f-46de-ab33-34a02790e3b4","payload":{"devices":[{"type":null,
+#   "name":null,"id":"354bee69-3bb7-319c-8e7c-12039dce5a57","room":null,"capabilities":[
+#   {"type":"devices.capabilities.range","state":{"instance":"volume","value":35,"relative":false,
+#   "action_result":{"status":"DONE",...}},"retrievable":true,"reportable":true,"parameters":{
+#   "instance":"volume","range":{"max":100,"min":1,"precision":1},"modes":[],"random_access":true},...},
+#   {"type":"devices.capabilities.range","state":{"instance":"channel","value":1,...},"parameters":{
+#   "instance":"channel","range":{"max":200,"min":1,"precision":1},...},...},
+#   {"type":"devices.capabilities.on_off","state":{"instance":"on","value":true,...},
+#   "parameters":{"instance":"on","range":null,...,"random_access":false},...}],
+#   "properties":[],...}]}}
+
+# ===== ЦИКЛ 2: POST /v1.0/user/devices/action — volume 49 =====
+2026-12-10T18:03:58.891Z  INFO [nio-8080-exec-3] org.example.YandexController : REQUEST: POST https://lyrion-yandex-bridge-novash.msk1.amvera.tech/v1.0/user/devices/action
+  PATH: /v1.0/user/devices/action
+  HEADERS: host=[...]; user-agent=[Yandex LLC]; content-type=[application/json]; authorization=[Bearer y0__...(61 chars)]; accept=[application/json]; x-request-id=[945dc1ac-7262-4f39-a2c7-f060bac35810]; content-length=[235]; accept-encoding=[gzip]; x-forwarded-proto=[https]; x-envoy-external-address=[37.9.122.127]; x-amvera-upstream-dst=[10.96.93.73:80]; x-envoy-expected-rq-timeout-ms=[600000]
+  BODY: {"payload":{"action_id":"24656e91-b5a3-4167-bf22-c7dfb48dbaaf","devices":[{"id":"354bee69-3bb7-319c-8e7c-12039dce5a57","capabilities":[{"type":"devices.capabilities.range","state":{"instance":"volume","relative":false,"value":49}}]}]}}
+  QUERY: null
+  ROUTE: by access_token -> uid=409821939
+  SENT TO CLIENT uid=409821939 correlationId=961af8c2-b642-41a0-abf0-18424ec67058 (конверт с request{method,url,path,query,headers,body}; полный текст в client-stdout-131.log строка RX 21:03:58)
+2026-12-10T18:03:59.117Z  INFO [nio-8080-exec-6] org.example.SqueezeBoxHandler : RECEIVED FROM CLIENT: {"correlationId":"961af8c2-b642-41a0-abf0-18424ec67058","request_id":"945dc1ac-7262-4f39-a2c7-f060bac35810","payload":{"devices":[{"type":"devices.types.media_device.receiver","name":"музыка","id":"354bee69-3bb7-319c-8e7c-12039dce5a57","room":"Спальня","capabilities":[{"type":"devices.capabilities.range","state":{"instance":"volume","value":"49","relative":false,"action_result":{"status":"DONE","error_code":null,"error_message":null}},"retrievable":true,"reportable":true,"parameters":{"instance":null,"range":null,"modes":[],"random_access":false},"modes":null,"last_updated":0.0}],"properties":[],"aliases":[],"skill_id":null,"household_id":null,"groups":null,"action_result":{"status":"DONE","error_code":null,"error_message":null},"error_code":null,"error_message":null}]}}
+  <-- status 200 in 228 ms, body (794 b) = RECEIVED выше
+  ВАЖНО: в ответе /action sa_client вернул value СТРОКОЙ ("49"), УДЯ приняла.
+
+# ===== ЦИКЛ 3: POST /v1.0/user/devices/action — volume 57 =====
+2026-12-10T18:04:00.715Z  INFO [nio-8080-exec-8] org.example.YandexController : REQUEST: POST .../v1.0/user/devices/action
+  HEADERS: x-request-id=[b05d6d35-370f-4334-ae86-936da49a1029]; authorization=[Bearer y0__...(61 chars)]; content-length=[235]; x-envoy-external-address=[37.9.122.127]
+  BODY: {"payload":{"action_id":"24656e91-b5a3-4167-bf22-c7dfb48dbaaf","devices":[{"id":"354bee69-3bb7-319c-8e7c-12039dce5a57","capabilities":[{"type":"devices.capabilities.range","state":{"instance":"volume","relative":false,"value":57}}]}]}}
+  ROUTE: by access_token -> uid=409821939
+  SENT TO CLIENT uid=409821939 correlationId=7239f14a-8a06-4eab-8769-05029e2aef91
+2026-12-10T18:04:00.938Z  INFO [nio-8080-exec-6] org.example.SqueezeBoxHandler : RECEIVED FROM CLIENT: {"correlationId":"7239f14a-8a06-4eab-8769-05029e2aef91","request_id":"b05d6d35-...","payload":{"devices":[{..."state":{"instance":"volume","value":"57","relative":false,"action_result":{"status":"DONE"...}},"room":"Спальня"...}]}}
+  <-- status 200 in 214 ms
+
+# ===== ЦИКЛЫ 4+5: ДВА ПАРАЛЛЕЛЬНЫХ POST /action — volume 45 (Спальня) и volume 34 (Душ) =====
+2026-12-10T18:04:02.534Z  INFO [nio-8080-exec-7] org.example.YandexController : REQUEST: POST .../v1.0/user/devices/action
+  HEADERS: x-request-id=[457a1f66-0a4d-46dc-9560-fb9c459e60c8]; content-length=[233]
+  BODY: {"payload":{"action_id":"24656e91-...","devices":[{"id":"354bee69-3bb7-319c-8e7c-12039dce5a57","capabilities":[{"type":"devices.capabilities.range","state":{"instance":"volume","relative":false,"value":45}}]}]}}
+  ROUTE: by access_token -> uid=409821939
+  SENT TO CLIENT uid=409821939 correlationId=63d94c3d-d20a-4b36-8d9d-c37a68b45a5c
+2026-12-10T18:04:02.535Z  INFO [nio-8080-exec-2] org.example.YandexController : REQUEST: POST .../v1.0/user/devices/action
+  HEADERS: x-request-id=[bf0d46a0-e9a8-4e64-afbe-7022caec0866]; content-length=[234]
+  BODY: {"payload":{"action_id":"24656e91-...","devices":[{"id":"e8494f56-f4cd-373a-9d59-fc3e0d5a26ab","capabilities":[{"type":"devices.capabilities.range","state":{"instance":"volume","relative":false,"value":34}}]}]}}
+  ROUTE: by access_token -> uid=409821939
+  SENT TO CLIENT uid=409821939 correlationId=ec105f55-d0d6-4981-889a-a0ef0d0e9147
+2026-12-10T18:04:02.748Z  INFO [nio-8080-exec-1] org.example.SqueezeBoxHandler : RECEIVED FROM CLIENT: {..."correlationId":"63d94c3d-...",...,"value":"45"...,"action_result":{"status":"DONE"...},"room":"Спальня"...}
+  <-- status 200 in 214 ms
+2026-12-10T18:04:02.752Z  INFO [nio-8080-exec-9] org.example.SqueezeBoxHandler : RECEIVED FROM CLIENT: {..."correlationId":"ec105f55-...",...,"value":"34"...,"action_result":{"status":"DONE"...},"room":"Душ"...}
+  <-- status 200 in 217 ms
+  ВАЖНО: параллельные запросы к ДВУМ устройствам — сервер корректно разрулил оба
+  correlationId по одному WS-коннекту uid (pending map).
+
+# ===== ЦИКЛ 6: POST /v1.0/user/devices/action — on_off false =====
+2026-12-10T18:04:04.650Z  INFO [nio-8080-exec-4] org.example.YandexController : REQUEST: POST .../v1.0/user/devices/action
+  HEADERS: x-request-id=[78df0f5c-6df8-4569-882a-cf71eb7b362c]; content-length=[181]
+  BODY: {"payload":{"action_id":"24656e91-...","devices":[{"id":"354bee69-3bb7-319c-8e7c-12039dce5a57","capabilities":[{"type":"devices.capabilities.on_off","state":{"instance":"on","value":false}}]}]}}
+  ROUTE: by access_token -> uid=409821939
+  SENT TO CLIENT uid=409821939 correlationId=64c66fbc-3fe1-452f-a60d-b2f675065c15
+2026-12-10T18:04:04.801Z  INFO [nio-8080-exec-1] org.example.SqueezeBoxHandler : RECEIVED FROM CLIENT: {"correlationId":"64c66fbc-3fe1-452f-a60d-b2f675065c15","request_id":"78df0f5c-...","payload":{"devices":[{"type":"devices.types.media_device.receiver","name":"музыка","id":"354bee69-3bb7-319c-8e7c-12039dce5a57","room":"Спальня","capabilities":[{"type":"devices.capabilities.on_off","state":{"instance":"on","value":false,"action_result":{"status":"DONE"...}},"parameters":{"instance":"on","range":null,"modes":[],"random_access":false}}],...}]}}
+  <-- status 200 in 140 ms, body (792 b)
+
+# ===== ЦИКЛ 7: POST /v1.0/user/devices/query — подтверждение состояния после действий =====
+2026-12-10T18:04:08.133Z  INFO [nio-8080-exec-5] org.example.YandexController : REQUEST: POST .../v1.0/user/devices/query
+  HEADERS: x-request-id=[c4f21370-eed7-4f37-b22e-70326f3f4a29]; content-length=[59]; x-envoy-external-address=[37.140.187.105]
+  BODY: {"devices":[{"id":"354bee69-3bb7-319c-8e7c-12039dce5a57"}]}
+  ROUTE: by access_token -> uid=409821939
+  SENT TO CLIENT uid=409821939 correlationId=9fd5988a-d64a-4d19-89b5-5aef63a41cb3
+2026-12-10T18:04:08.302Z  INFO [nio-8080-exec-3] org.example.SqueezeBoxHandler : RECEIVED FROM CLIENT: {"correlationId":"9fd5988a-d64a-4d19-89b5-5aef63a41cb3","request_id":"c4f21370-...","payload":{"devices":[{"type":"devices.types.media_device.receiver","name":"музыка","id":"354bee69-3bb7-319c-8e7c-12039dce5a57","room":"Спальня","capabilities":[{"type":"devices.capabilities.range","state":{"instance":"volume","value":34,"relative":false,"action_result":{"status":"DONE","error_code":null,"error_message":null}},"parameters":{"instance":"volume","range":{"max":100,"min":1,"precision":1},"modes":[],"random_access":true}}, {"type":"devices.capabilities.range","state":{"instance":"channel","value":1,"relative":false,"action_result":{"status":"DONE"...}},"parameters":{"instance":"channel","range":{"max":200,"min":1,"precision":1}}}, {"type":"devices.capabilities.on_off","state":{"instance":"on","value":false,"action_result":{"status":"DONE"...}},"parameters":{"instance":"on","random_access":false}}],"properties":[],..."error_code":null,"error_message":null,"last_updated":0.0}]}}
+  <-- status 200 in 159 ms, body (1382 b)
+
+# ===== ИТОГИ ЖИВОГО ТРАФИКА УДЯ =====
+# 5× POST /action + 2× POST /query — все 200, все action_result DONE.
+# value в /action-ответе СТРОКОЙ ("49"), в /query-ответе ЧИСЛОМ (34) — УДЯ принимает оба.
+# Латентности: 140–340 ms на /action, 159–221 ms на /query.
+# Отражённые состояния: volume 34 и on=false в финальном /query — УДЯ видит актуальное
+# состояние устройства после действий, выполненных sa_client-провайдером.

@@ -1,0 +1,162 @@
+{
+  "devices" : [ {
+    "type" : "devices.types.media_device.receiver",
+    "name" : "музыка",
+    "id" : "409990c9-93a6-3cec-9979-522ed5da53ec",
+    "room" : "Гостиная",
+    "capabilities" : [ {
+      "type" : "devices.capabilities.range",
+      "state" : {
+        "instance" : "volume",
+        "value" : "0",
+        "relative" : false,
+        "action_result" : {
+          "status" : "DONE",
+          "error_code" : null,
+          "error_message" : null
+        }
+      },
+      "retrievable" : true,
+      "reportable" : true,
+      "parameters" : {
+        "instance" : "volume",
+        "range" : {
+          "max" : 100,
+          "min" : 1,
+          "precision" : 1
+        },
+        "modes" : [ ],
+        "random_access" : true
+      },
+      "modes" : null,
+      "last_updated" : 0.0
+    }, {
+      "type" : "devices.capabilities.range",
+      "state" : {
+        "instance" : "channel",
+        "value" : null,
+        "relative" : false,
+        "action_result" : {
+          "status" : "DONE",
+          "error_code" : null,
+          "error_message" : null
+        }
+      },
+      "retrievable" : true,
+      "reportable" : true,
+      "parameters" : {
+        "instance" : "channel",
+        "range" : {
+          "max" : 200,
+          "min" : 1,
+          "precision" : 1
+        },
+        "modes" : [ ],
+        "random_access" : true
+      },
+      "modes" : null,
+      "last_updated" : 0.0
+    }, {
+      "type" : "devices.capabilities.on_off",
+      "state" : null,
+      "retrievable" : true,
+      "reportable" : true,
+      "parameters" : {
+        "instance" : "on",
+        "range" : null,
+        "modes" : [ ],
+        "random_access" : false
+      },
+      "modes" : null,
+      "last_updated" : 0.0
+    } ],
+    "properties" : [ ],
+    "aliases" : [ ],
+    "skill_id" : null,
+    "household_id" : null,
+    "groups" : null,
+    "action_result" : null,
+    "error_code" : null,
+    "error_message" : null
+  }, {
+    "type" : "devices.types.media_device.receiver",
+    "name" : "музыка",
+    "id" : "354bee69-3bb7-319c-8e7c-12039dce5a57",
+    "room" : "Спальня",
+    "capabilities" : [ {
+      "type" : "devices.capabilities.range",
+      "state" : {
+        "instance" : "volume",
+        "value" : "0",
+        "relative" : false,
+        "action_result" : {
+          "status" : "DONE",
+          "error_code" : null,
+          "error_message" : null
+        }
+      },
+      "retrievable" : true,
+      "reportable" : true,
+      "parameters" : {
+        "instance" : "volume",
+        "range" : {
+          "max" : 100,
+          "min" : 1,
+          "precision" : 1
+        },
+        "modes" : [ ],
+        "random_access" : true
+      },
+      "modes" : null,
+      "last_updated" : 0.0
+    }, {
+      "type" : "devices.capabilities.range",
+      "state" : {
+        "instance" : "channel",
+        "value" : null,
+        "relative" : false,
+        "action_result" : {
+          "status" : "DONE",
+          "error_code" : null,
+          "error_message" : null
+        }
+      },
+      "retrievable" : true,
+      "reportable" : true,
+      "parameters" : {
+        "instance" : "channel",
+        "range" : {
+          "max" : 200,
+          "min" : 1,
+          "precision" : 1
+        },
+        "modes" : [ ],
+        "random_access" : true
+      },
+      "modes" : null,
+      "last_updated" : 0.0
+    }, {
+      "type" : "devices.capabilities.on_off",
+      "state" : null,
+      "retrievable" : true,
+      "reportable" : true,
+      "parameters" : {
+        "instance" : "on",
+        "range" : null,
+        "modes" : [ ],
+        "random_access" : false
+      },
+      "modes" : null,
+      "last_updated" : 0.0
+    } ],
+    "properties" : [ ],
+    "aliases" : [ ],
+    "skill_id" : null,
+    "household_id" : null,
+    "groups" : null,
+    "action_result" : null,
+    "error_code" : null,
+    "error_message" : null
+  } ],
+  "devicesButtons" : [ "Переключи сюда", "Дальше", "Назад", "Отдельно", "Вместе", "Что играет", "Где пульт", "Подключи пульт" ]
+}
