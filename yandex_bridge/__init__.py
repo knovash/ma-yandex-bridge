@@ -80,7 +80,14 @@ class YandexBridgeProvider(PluginProvider):
                 key=CONF_CLOUD_TOKEN,
                 type=ConfigEntryType.SECURE_STRING,
                 label="Cloud token",
-                description="instanceToken клиента (регистрируется в облаке)",
+                description=(
+                    "Яндекс access_token. ПОЛУЧИТЬ: открой ссылку "
+                    "https://oauth.yandex.ru/authorize?response_type=token"
+                    "&client_id=9aa97fffe29849bb945db5b82b3ee015 — авторизуйся, "
+                    "токен будет в адресной строке после #access_token=. "
+                    "Запасной вариант: config.json sa_client на .131 (ключ yandexToken). "
+                    "Токен периодически устаревает: если УДЯ перестал отвечать — обнови."
+                ),
                 default_value="",
             ),
             ConfigEntry(
