@@ -48,7 +48,7 @@ tests/
 | — | PhraseServer :8888/cmd (фразы станций — замена sa_client) + статус-страница | ✅ git 9d64c6e/299a6db |
 | — | zombie-защита: idle-watchdog в cloud.py (нет входящих 15 мин → reconnect) | ✅ git f3af762 |
 | — | выбор комнат УДЯ для плееров на статус-странице :8888 (POST /rooms → конфиг MA, без рестарта) | ✅ задеплоено .112, живой bind/unbind |
-| — | каналы УДЯ 1–9: источник «Каналы» на :8888 — Favorite Radio stations (порядок-настройка) или Shortcuts MA (закладки, как в UI); absolute → станция, ±1 → next/prev | ✅ git (этот коммит) |
+| — | каналы УДЯ 1–9: источник «Каналы» на :8888 — Favorite Radio stations (порядок-настройка) или Shortcuts MA (закладки, как в UI); absolute → станция, ±1 → next/prev | ✅ git 1c1d51b |
 | M3 | push состояний (подписка PLAYERS_UPDATED) | TODO |
 | M5 | упаковка: свой GitHub → PR в каталог MA | TODO |
 
