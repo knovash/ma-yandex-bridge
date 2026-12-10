@@ -221,7 +221,7 @@ h3{{margin:4px 0 12px}} small{{color:#888}}
             except asyncio.CancelledError:
                 raise
             except Exception as exc:  # noqa: BLE001 — поллинг переживает всё
-                LOGGER.warning("auth poll error: %s", exc)
+                LOGGER.warning("auth poll error: %r", exc)
         LOGGER.warning("auth poll: токен не получен за 3 мин (state=%s)", state)
 
     async def _apply_auth(self, token: str, uid: str, name: str) -> None:

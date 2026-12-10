@@ -94,6 +94,28 @@ def test_query_response_parity() -> None:
     assert ch_cap["instance"] == "channel" and ch_cap["value"] == 1
 
 
+def test_query_accepts_bare_yandex_body() -> None:
+    """УДЯ /query шлёт {"devices": [...]} БЕЗ payload — состояние должно вернуться.
+
+    Регрессия 10.12.2026: читали только body["payload"] → всегда devices: [],
+    УДЯ держала устаревшие on/volume (лог amvera: POST /query → devices: []).
+    """
+    ctx = _ctx()
+    body = {"devices": [{"id": ctx.device_id("Улица")}]}  # как реально шлёт Яндекс
+
+    async def run():
+        return await _query(XID, body, ctx)
+
+    response = asyncio.run(run())
+    assert response["request_id"] == XID
+    devices = response["payload"]["devices"]
+    assert len(devices) == 1
+    assert devices[0]["id"] == ctx.device_id("Улица")
+    instances = [c["state"]["instance"] for c in devices[0]["capabilities"]]
+    assert instances == ["on", "volume", "channel"]
+
+
+
 def test_user_devices_echoes_request_id() -> None:
     """Список устройств: request_id больше не null, capabilities без state."""
     ctx = _ctx()
@@ -117,5 +139,6 @@ if __name__ == "__main__":
     test_request_id_dict_and_list_forms()
     test_request_id_missing_returns_none()
     test_query_response_parity()
+    test_query_accepts_bare_yandex_body()
     test_user_devices_echoes_request_id()
-    print("OK: yandex_handler — request_id чистый, query без toggle, список с эхом request_id")
+    print("OK: yandex_handler — request_id чистый, query без toggle + голое тело УДЯ, список с эхом request_id")

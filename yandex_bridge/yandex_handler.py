@@ -122,7 +122,11 @@ async def _user_devices(ctx: BridgeContext, request_id: str | None = None) -> di
 async def _query(request_id: str | None, body: dict[str, Any], ctx: BridgeContext) -> dict[str, Any]:
     """Состояния запрошенных устройств (id → комната → ctx.get_state)."""
     out: list[dict[str, Any]] = []
-    for dev in (body.get("payload") or {}).get("devices") or []:
+    # УДЯ /query шлёт тело БЕЗ обёртки payload: {"devices": [{"id": "..."}]},
+    # в отличие от /action (там {"payload": {...}}). До 10.12.2026 читали только
+    # payload → список всегда пустой → ответ devices: [] и УДЯ держала устаревшие
+    # on/volume (подтверждено логом amvera 16:53: POST /query → devices: []).
+    for dev in body.get("devices") or (body.get("payload") or {}).get("devices") or []:
         dev_id = dev.get("id")
         room = ctx.room_by_device_id(dev_id)
         if room is None:
