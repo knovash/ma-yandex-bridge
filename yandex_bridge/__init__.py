@@ -137,6 +137,11 @@ class YandexBridgeProvider(PluginProvider):
             LOGGER.warning("players listing failed: %s", exc)
             return dict(legacy_by_pid)
         for p in players:
+            if not getattr(p, "available", True):
+                # недоступный плеер (напр. universal_player офлайн) — не привязываем,
+                # чтобы комната не досталась мёртвому плееру при дублях имён
+                LOGGER.info("players: пропускаю недоступный %s (%s)", p.name, p.player_id)
+                continue
             room = str(self.get_config_value(f"room_{p.player_id}") or "").strip()
             if not room:
                 room = legacy_by_pid.get(p.player_id, "").strip()
