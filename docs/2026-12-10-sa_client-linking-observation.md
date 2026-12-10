@@ -135,3 +135,39 @@ ssh root@192.168.1.112 "docker restart app_d5369777_music_assistant"
 # свежий лог sa_client (.131; таймстампы локальные МСК)
 ssh root@192.168.1.131 "tail -100 /var/lib/squeezeboxserver/cache/LyrionYandexBridge/client-stdout.log"
 ```
+
+## 9. 2026-12-10 21:47–21:51 — watchdog РЕАЛИЗОВАН (git f3af762), ma_client вернул слот УДЯ
+
+- **cloud.py idle-watchdog (п.7.1 — сделано):** приём через
+  `asyncio.wait_for(ws.recv(), timeout=IDLE_RECONNECT_S)` (15 мин). Протокольные
+  ping/pong библиотека websockets обрабатывает сама (до recv не доходят), поэтому
+  чистый таймаут ловит именно «прикладных данных нет» — признак вытесненной
+  (zombie) сессии → warning «сессия вытеснена другим коннектором (zombie)» →
+  close + переподключение через 1 c (IDLE_RECONNECT_DELAY_S; после обычной
+  ошибки — прежние 10 c). Цена: в полностью тихие часы переподключение раз
+  в ~15 мин, разрыв ~0.5 с — УДЯ-запрос, попавший в разрыв, получит client
+  timeout (сервер ждёт 10 с); вероятность низкая, зато слот всегда наш.
+- Тесты: `tests/test_cloud_watchdog.py` — 4 сценария (тишина → reconnect с тем
+  же Bearer; живой трафик держит сессию без переподключений; send-путь цел;
+  stop() чистый). Все 6 файлов тестов зелёные.
+- Деплой (21:47): scp → docker cp cloud.py → py_compile (venv py3.14) OK →
+  md5 контейнер = репо (3fe01d64e2caf9db2df11dcec6bac76f), маркер
+  IDLE_RECONNECT_S ×4 → rm __pycache__ → docker restart → **21:49:21 CONNECTED**
+  (токен из конфига провайдера жив, PhraseServer :8888 поднялся).
+- Слот uid: владелец выключил LMS и плагин sa_client на .131 (юнит failed,
+  java-процессов нет) → ma_client стал АКТИВНОЙ сессией без «кто первый встал».
+- **Живая сквозная проверка (21:50–21:51; curl с yandexToken из config.json
+  sa_client — токен того же uid):**
+  - GET /user/devices → 200, 6 устройств (Гараж, Душ, Улица, Гостиная, Веранда,
+    Спальня); в логах ma_client «cloud RX: GET /v1.0/user/devices» — amvera
+    смарутила запрос в WS ma_client ✓
+  - POST /query ГОЛЫМ телом (как шлёт Яндекс, без payload — п.7-фикс 26d0f1b)
+    → 200 за 0.69 c: Душ on=false vol=29, Улица on=false vol=38 (живые значения
+    MA API), request_id эхо ✓ — фикс подтверждён живым запросом
+- НЕ ПРОВЕРЕНО ЖИВО (владелец): /action из приложения УДЯ (слайдер громкости,
+  «Обновить устройства») и отвязка/привязка навыка (unlink → «UNLINK … 200
+  немедленно», без 504 — фикс sa_server a2db954).
+- п.7.2 (sa_server: kick-фрейм вытесненной сессии + race в
+  afterConnectionClosed) — остаётся ОПЦИОНАЛЬНЫМ: с watchdog ma_client
+  самолечится сам, а второй коннектор в проде больше не появляется (sa_client
+  выключен навсегда).
