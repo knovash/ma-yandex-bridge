@@ -421,22 +421,28 @@ def test_config_entries_include_channel_source_dropdown() -> None:
 
 
 def test_page_shell_tabs_on_all_pages() -> None:
-    """Шапка + три закладки на всех страницах; активная = текущая."""
+    """Шапка + пять закладок на всех страницах; активная = текущая."""
     srv = _server(_FakeCtx(provider=None, players=[]))
     root = asyncio.run(srv._handle_root(_FakeRequest())).text
     cmds = asyncio.run(srv._handle_commands(_FakeRequest())).text
     bt = asyncio.run(srv._handle_btremote(_FakeRequest())).text
-    for page in (root, cmds, bt):
+    stations = asyncio.run(srv._handle_stations(_FakeRequest())).text
+    tasker = asyncio.run(srv._handle_tasker(_FakeRequest())).text
+    for page in (root, cmds, bt, stations, tasker):
         assert 'class="lms-header"' in page and "Music Assistant Yandex Bridge" in page
         for href, title in (
             ("/", "General"),
             ("/commands", "Свои команды"),
             ("/btremote", "BT remote"),
+            ("/stations", "root Ястанции"),
+            ("/tasker", "Tasker"),
         ):
             assert f'href="{href}">{title}</a>' in page
     assert 'class="lms-tab active" href="/">General</a>' in root
     assert 'class="lms-tab active" href="/commands">Свои команды</a>' in cmds
     assert 'class="lms-tab active" href="/btremote">BT remote</a>' in bt
+    assert 'class="lms-tab active" href="/stations">root Ястанции</a>' in stations
+    assert 'class="lms-tab active" href="/tasker">Tasker</a>' in tasker
 
 
 def test_commands_page_lists_localcommands() -> None:
@@ -465,6 +471,31 @@ def test_btremote_page_lists_keys() -> None:
     assert "<b>Home</b>" in page and "«Что играет»" in page
     for remote in ("G20S PRO", "ATV Remote 3", "BPR2S"):
         assert remote in page
+
+
+def test_stations_page_stub() -> None:
+    """«root Ястанции» — заглушка: таблица станций и формы disabled, без POST."""
+    srv = _server(_FakeCtx(provider=None, players=[]))
+    page = asyncio.run(srv._handle_stations(_FakeRequest())).text
+    assert "<th>Станция</th>" in page and "<th>squeezelite</th>" in page
+    assert "<th>лок.команды</th>" in page
+    assert "станции не заданы" in page, "пустая таблица с пояснением"
+    assert page.count(" disabled") >= 3, "кнопки/поля заглушки неактивны"
+    assert "alice-root-wizard.zip" in page, "ссылка на рут-комплект"
+    assert "<form" not in page, "форм нет — логики ещё нет"
+
+
+def test_tasker_page_stub() -> None:
+    """«Tasker» — заглушка: переключатели и IP:Port как в SettingsTasker."""
+    srv = _server(_FakeCtx(provider=None, players=[]))
+    page = asyncio.run(srv._handle_tasker(_FakeRequest())).text
+    assert "TASKER_TOGGLE_REFRESH" in page
+    assert "TASKER_ADD_PLAYER_NAME" in page
+    assert "отправлять запрос в tasker" in page.lower()
+    assert "Tasker (IP:Port)" in page
+    assert "action=tasker_ip" in page, "пояснение откуда Tasker присылает адрес"
+    assert " disabled" in page, "поля заглушки неактивны"
+    assert "<form" not in page, "форм нет — логики ещё нет"
 
 
 def main() -> None:

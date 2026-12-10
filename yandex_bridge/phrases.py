@@ -80,6 +80,8 @@ PAGE_TABS = (
     ("/", "General"),
     ("/commands", "Свои команды"),
     ("/btremote", "BT remote"),
+    ("/stations", "root Ястанции"),
+    ("/tasker", "Tasker"),
 )
 # раскладка кнопок BT-пультов рутованных станций (как renderBtSettings sa_client)
 BT_REMOTE_KEYS = (
@@ -129,6 +131,8 @@ code{{background:#f0f0f0;padding:1px 5px;border-radius:3px}}
 .btn:hover{{background:#3d6288;text-decoration:none}}
 .btn-s{{padding:2px 10px;border:1px solid #4a76a8;background:#eef3fa;color:#333;border-radius:4px;cursor:pointer}}
 select{{padding:4px;font-size:13px}}
+input,button{{font-size:13px}}
+ul{{margin:8px 0;padding-left:22px}}
 h3{{margin:4px 0 12px}} small{{color:#888}}
 </style></head><body>
 <div class="lms-header"><h1>{PAGE_TITLE}</h1></div>
@@ -167,6 +171,8 @@ class PhraseServer:
         app.router.add_get("/", self._handle_root)
         app.router.add_get("/commands", self._handle_commands)
         app.router.add_get("/btremote", self._handle_btremote)
+        app.router.add_get("/stations", self._handle_stations)
+        app.router.add_get("/tasker", self._handle_tasker)
         self._runner = web.AppRunner(app)
         try:
             await self._runner.setup()
@@ -324,6 +330,85 @@ class PhraseServer:
         )
         return web.Response(
             text=_page_shell("/btremote", "BT remote", inner),
+            content_type="text/html",
+        )
+
+    async def _handle_stations(self, request: web.Request) -> web.Response:
+        """GET /stations — «root Ястанции», заглушка в оформлении PageStations
+        sa_client (список станций, скан сети, SSH-доступ). Логики пока нет:
+        все кнопки/поля disabled, таблица пустая."""
+        disabled = " disabled"
+        inner = (
+            "<p><b>Страница-заглушка:</b> только оформление как в sa_client, "
+            "логика будет добавлена отдельно.</p>"
+            "<fieldset><legend><b>Рутованные станции</b></legend>"
+            "<p>Привязка станций к серверу: commandslistener шлёт локальные фразы "
+            "на веб этого моста, squeezelite станции подключается к плееру. Кнопка "
+            "<b>«Обновить»</b> обновит статус всех станций и, если IP сервера сменился, "
+            "перепропишет адреса и перезапустит сервисы. Ничего автоматического "
+            "не происходит.</p>"
+            "<table border=1 cellpadding=4 cellspacing=0 style=\"width:100%\">"
+            "<tr><th>Станция</th><th>Адрес</th><th>Комната</th><th>Плеер (пульт)</th>"
+            "<th>squeezelite</th><th>AirPlay</th><th>лок.команды</th><th>пульт</th><th></th></tr>"
+            "<tr><td colspan=9>станции не заданы — заглушка, логика будет позже</td></tr>"
+            "</table><br>"
+            f"<button type=button{disabled}>Обновить</button>"
+            "</fieldset>"
+            "<fieldset><legend><b>Поиск и добавление станций</b></legend>"
+            f"<button type=button{disabled}>Найти станции с рутом в сети</button> "
+            "<small>Скан подсети: :2222 открыт = рут (ssh), :5555 = adb; "
+            "остальные живые хосты — по MAC.</small><br><br>"
+            "Добавить вручную (скан не видит — другая подсеть): "
+            f"<input type=text size=16 placeholder='192.168.1.115'{disabled}> "
+            f"<button type=button{disabled}>Добавить</button>"
+            "<h3>Доступ</h3>"
+            "SSH-пароль root станций: "
+            f"<input type=text size=20{disabled}> "
+            "<small>(хранится в конфиге провайдера)</small> "
+            f"<button type=button{disabled}>Сохранить</button>"
+            "<p><b>Нет рута на станции?</b> Комплект для самостоятельной установки "
+            "с ноутбука (Linux): "
+            "<a href='https://raw.githubusercontent.com/knovash/lyrion-yandex-bridge/main/alice-root-wizard.zip'>"
+            "Скачать скрипты получения рут (zip)</a> — распакуйте и действуйте по "
+            "<a href='https://raw.githubusercontent.com/knovash/lyrion-yandex-bridge/main/alice-root-wizard/manual.txt'>"
+            "manual.txt</a>.</p>"
+            "</fieldset>"
+        )
+        return web.Response(
+            text=_page_shell("/stations", "root Ястанции", inner),
+            content_type="text/html",
+        )
+
+    async def _handle_tasker(self, request: web.Request) -> web.Response:
+        """GET /tasker — «Tasker», заглушка в оформлении SettingsTasker sa_client
+        (переключатели обновления виджетов, IP:Port Tasker). Логики пока нет."""
+        disabled = " disabled"
+        inner = (
+            "<p><b>Страница-заглушка:</b> только оформление как в sa_client, "
+            "логика будет добавлена отдельно.</p>"
+            "<fieldset style='opacity:0.5'><legend><b>Отправлять запрос в Tasker "
+            "для обновления виджетов после каждого действия</b></legend>"
+            f"<select name=TASKER_TOGGLE_REFRESH{disabled}>"
+            "<option value=\"true\" selected>вкл</option>"
+            "<option value=\"false\">выкл</option></select> "
+            "<span style=\"font-size:0.8em;color:gray;\">TASKER_TOGGLE_REFRESH</span>"
+            "</fieldset><br>"
+            "<fieldset style='opacity:0.5'><legend><b>Добавлять имя плеера к комнате "
+            "(Гостиная - HomePod)</b></legend>"
+            f"<select name=TASKER_ADD_PLAYER_NAME{disabled}>"
+            "<option value=\"true\">вкл</option>"
+            "<option value=\"false\" selected>выкл</option></select> "
+            "<span style=\"font-size:0.8em;color:gray;\">TASKER_ADD_PLAYER_NAME</span>"
+            "</fieldset><br>"
+            "<fieldset><legend><b>Tasker (IP:Port)</b></legend>"
+            "ещё не сообщал (ожидание первого обновления виджетов)"
+            "<br><span style=\"font-size:0.8em;color:gray;\">Tasker сам присылает адрес "
+            "через action=tasker_ip при каждом запросе рефреша виджетов</span>"
+            "</fieldset><br>"
+            f"<button type=button{disabled}>Сохранить все</button>"
+        )
+        return web.Response(
+            text=_page_shell("/tasker", "Tasker", inner),
             content_type="text/html",
         )
 

@@ -83,7 +83,11 @@ sa_client (Java): `UUID.nameUUIDFromBytes(("музыка|" + uid + "|" + room).g
 - **Свои команды** (`/commands`) — справочник «Своих команд Алисы» (фича
   localcommands рутованных станций: фраза → GET /cmd → плеер комнаты);
 - **BT remote** (`/btremote`) — раскладка кнопок BT-пультов + поддерживаемые
-  пульты (как renderBtSettings sa_client).
+  пульты (как renderBtSettings sa_client);
+- **root Ястанции** (`/stations`) — заглушка в оформлении PageStations sa_client
+  (таблица станций, скан сети, SSH-доступ; кнопки disabled, логика позже);
+- **Tasker** (`/tasker`) — заглушка в оформлении SettingsTasker sa_client
+  (переключатели обновления виджетов, IP:Port Tasker; логика позже).
 
 Пока это только оформление-справка; логика настроек на новых вкладках будет
 добавляться отдельно.
