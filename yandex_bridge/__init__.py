@@ -67,8 +67,13 @@ class YandexBridgeProvider(PluginProvider):
         self.id_gen_uid: str = str(self.get_config_value(CONF_YANDEX_UID) or "")
 
     async def get_config_entries(self) -> tuple[ConfigEntry, ...]:
-        """Настройки провайдера (UI MA: Настройки → Провайдеры)."""
-        return (
+        """Настройки провайдера (UI MA: Настройки → Провайдеры).
+
+        Для КАЖДОГО MA-плеера генерируется отдельное поле «Комната УДЯ» —
+        значение сохраняется по ключу room_<player_id>. Старое общее поле
+        CONF_ROOMS (строка «Комната:player_id, ...») читается как fallback.
+        """
+        entries: list[ConfigEntry] = [
             ConfigEntry(
                 key=CONF_CLOUD_URL,
                 type=ConfigEntryType.STRING,
@@ -97,18 +102,45 @@ class YandexBridgeProvider(PluginProvider):
                 description="Числовой uid владельца (входит в seed id устройств)",
                 default_value="",
             ),
-            ConfigEntry(
-                key=CONF_ROOMS,
-                type=ConfigEntryType.STRING,
-                label="Комнаты",
-                description=(
-                    "MA-комнаты в формате Комната:player_id через запятую, напр.: "
-                    "«Душ:ap1e2cdbba4f30,Улица:apaeac9ae1902f». player_id смотри в логе "
-                    "провайдера (строка «MA players available») после сохранения настроек."
-                ),
-                default_value="",
-            ),
-        )
+        ]
+
+        legacy = parse_rooms_string(str(self.get_config_value(CONF_ROOMS) or ""))
+        try:
+            players = sorted(self.mass.players.all_players(), key=lambda p: p.name)
+        except Exception as exc:  # noqa: BLE001
+            LOGGER.warning("players listing failed: %s", exc)
+            players = []
+        for p in players:
+            stored = str(self.get_config_value(f"room_{p.player_id}") or "").strip()
+            if not stored:
+                stored = legacy.get(p.player_id, "")
+            entries.append(
+                ConfigEntry(
+                    key=f"room_{p.player_id}",
+                    type=ConfigEntryType.STRING,
+                    label=f"Комната УДЯ — {p.name}",
+                    description=f"player_id: {p.player_id}",
+                    default_value=stored,
+                )
+            )
+        return tuple(entries)
+
+    def _collect_rooms(self) -> dict[str, str]:
+        """Собрать комнаты: room_<player_id> по живым плеерам, fallback — legacy CONF_ROOMS."""
+        rooms: dict[str, str] = {}
+        legacy = parse_rooms_string(str(self.get_config_value(CONF_ROOMS) or ""))
+        try:
+            players = self.mass.players.all_players()
+        except Exception as exc:  # noqa: BLE001
+            LOGGER.warning("players listing failed: %s", exc)
+            return dict(legacy)  # legacy: player_id -> room
+        for p in players:
+            room = str(self.get_config_value(f"room_{p.player_id}") or "").strip()
+            if not room:
+                room = legacy.get(p.player_id, "").strip()
+            if room:
+                rooms[room] = p.player_id
+        return rooms
 
     async def handle_async_init(self) -> None:
         """Асинхронная инициализация: собрать контекст и стартовать WS к облаку."""
@@ -121,7 +153,7 @@ class YandexBridgeProvider(PluginProvider):
         url = str(self.get_config_value(CONF_CLOUD_URL) or "").strip()
         token = str(self.get_config_value(CONF_CLOUD_TOKEN) or "").strip()
         self.id_gen_uid = str(self.get_config_value(CONF_YANDEX_UID) or "").strip()
-        rooms = parse_rooms_string(str(self.get_config_value(CONF_ROOMS) or ""))
+        rooms = self._collect_rooms()
 
         from .context import MassBridgeContext
 
