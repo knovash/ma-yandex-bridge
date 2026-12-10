@@ -129,7 +129,16 @@ class YandexBridgeProvider(PluginProvider):
         «недоступно», пока какой-то не включится — выбор пересматривается при re-init).
         """
         rooms: dict[str, str] = {}
-        legacy_by_pid = invert_rooms(parse_rooms_string(str(self.get_config_value(CONF_ROOMS) or "")))
+        legacy_by_pid = invert_rooms(
+            parse_rooms_string(
+                str(
+                    self.mass.config.get_raw_provider_config_value(
+                        self.instance_id, CONF_ROOMS
+                    )
+                    or ""
+                )
+            )
+        )
         candidates: dict[str, list[tuple[str, bool]]] = {}
         try:
             players = self.mass.players.all_players()
@@ -137,7 +146,12 @@ class YandexBridgeProvider(PluginProvider):
             LOGGER.warning("players listing failed: %s", exc)
             return dict(legacy_by_pid)
         for p in players:
-            room = str(self.get_config_value(f"room_{p.player_id}") or "").strip()
+            room = str(
+                self.mass.config.get_raw_provider_config_value(
+                    self.instance_id, f"room_{p.player_id}"
+                )
+                or ""
+            ).strip()
             if not room:
                 room = legacy_by_pid.get(p.player_id, "").strip()
             if not room:
