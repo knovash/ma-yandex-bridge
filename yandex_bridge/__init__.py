@@ -106,6 +106,7 @@ class YandexBridgeProvider(PluginProvider):
         ]
 
         legacy = parse_rooms_string(str(self.get_config_value(CONF_ROOMS) or ""))
+        legacy_by_pid = invert_rooms(legacy)
         try:
             players = sorted(self.mass.players.all_players(), key=lambda p: p.name)
         except Exception as exc:  # noqa: BLE001
