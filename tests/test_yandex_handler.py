@@ -125,6 +125,10 @@ def test_user_devices_echoes_request_id() -> None:
 
     response = asyncio.run(run())
     assert response["request_id"] == XID
+    # payload.user_id обязателен по спеке УДЯ: без него приложение отвечает
+    # «Не удалось обновить список устройств» (регрессия 10.12.2026; прод-
+    # sa_client всегда слал user_id = yandexUid — ProviderUserDevices.java).
+    assert response["payload"]["user_id"] == UID
     devices = response["payload"]["devices"]
     assert {d["id"] for d in devices} == {ctx.device_id(r) for r in ("Душ", "Улица")}
     for dev in devices:

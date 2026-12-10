@@ -109,10 +109,18 @@ def _device_json(ctx: BridgeContext, room: str) -> dict[str, Any]:
 
 
 async def _user_devices(ctx: BridgeContext, request_id: str | None = None) -> dict[str, Any]:
-    """Список устройств ma_client — только его комнаты."""
+    """Список устройств ma_client — только его комнаты.
+
+    payload.user_id ОБЯЗАТЕЛЕН по спеке УДЯ: без него приложение Яндекса
+    отвечает «Не удалось обновить список устройств» (регрессия 10.12.2026;
+    прод-sa_client всегда слал user_id — ProviderUserDevices.java:42).
+    """
     devices = [_device_json(ctx, room) for room in ctx.rooms]
     LOGGER.info("УДЯ /user/devices: %d устройств (%s)", len(devices), ", ".join(ctx.rooms))
-    return {"request_id": request_id, "payload": {"devices": devices}}
+    return {
+        "request_id": request_id,
+        "payload": {"user_id": str(ctx.uid), "devices": devices},
+    }
 
 
 # --- /query и /action -----------------------------------------------------------
