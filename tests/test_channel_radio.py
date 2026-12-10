@@ -1,7 +1,8 @@
 """Тесты цифровых каналов УДЯ 1..9 → Избранное радио MA (Discover → Favorite Radio station).
 
 ma_api.play_radio_channel: N-е radio из library_items(favorite=True) → play_media(uri).
-context.do_command("channel"): absolute → радио, relative ±1 → next/prev трека.
+context.do_command("channel"): absolute → запись источника, relative ±1 → листание
+источника (последний канал комнаты ± 1, кламп 1..размер, память per комнату).
 Запуск: python3 tests/test_channel_radio.py  (или pytest)
 
 ma_api/context грузятся по файлу (вне MA-окружения), приём scripts/local_run.py.
@@ -236,14 +237,65 @@ def test_do_command_absolute_channel_routes_to_radio() -> None:
     assert mass.players.next_calls == [] and mass.players.prev_calls == []
 
 
-def test_do_command_relative_channel_keeps_next_prev() -> None:
-    mass, _ = _mass_with_favorites(9)
+def test_do_command_relative_channel_steps_source() -> None:
+    """relative ±1 листает источник: последний канал комнаты ± 1 (кламп 1..N)."""
+    mass, favorites = _mass_with_favorites(3)
     ctx = MassBridgeContext(_FakeProvider(mass))
+    # «вперёд» до любого канала → канал 1
     assert asyncio.run(ctx.do_command("Душ", "channel", 1, True)) is True
+    assert mass.player_queues.played == [("p1", favorites[0].uri)]
+    assert ctx.current_channel("Душ") == 1
+    # вперёд → 2, назад → 1
+    assert asyncio.run(ctx.do_command("Душ", "channel", 1, True)) is True
+    assert mass.player_queues.played[-1] == ("p1", favorites[1].uri)
+    assert ctx.current_channel("Душ") == 2
     assert asyncio.run(ctx.do_command("Душ", "channel", -1, True)) is True
-    assert mass.players.next_calls == ["p1"]
-    assert mass.players.prev_calls == ["p1"]
-    assert mass.player_queues.played == []  # радио не задевается
+    assert mass.player_queues.played[-1] == ("p1", favorites[0].uri)
+    assert ctx.current_channel("Душ") == 1
+    # вниз от первого — кламп: остаёмся на канале 1
+    assert asyncio.run(ctx.do_command("Душ", "channel", -1, True)) is True
+    assert ctx.current_channel("Душ") == 1
+    # вверх до конца списка и дальше — кламп на последнюю запись
+    assert asyncio.run(ctx.do_command("Душ", "channel", 5, False)) is True
+    assert asyncio.run(ctx.do_command("Душ", "channel", 1, True)) is True
+    assert asyncio.run(ctx.do_command("Душ", "channel", 1, True)) is True
+    assert ctx.current_channel("Душ") == 3
+    assert mass.player_queues.played[-1] == ("p1", favorites[2].uri)
+    # очередь (next/prev треков) листанием каналов не задевается
+    assert mass.players.next_calls == [] and mass.players.prev_calls == []
+
+
+def test_do_command_absolute_updates_channel_memory() -> None:
+    """Абсолютный «канал N» запоминается per комнату (для /query и ±1)."""
+    mass, favorites = _mass_with_favorites(9)
+    ctx = MassBridgeContext(_FakeProvider(mass))
+    assert asyncio.run(ctx.do_command("Душ", "channel", 2, False)) is True
+    assert ctx.current_channel("Душ") == 2
+    assert asyncio.run(ctx.do_command("Душ", "channel", 5, False)) is True
+    assert ctx.current_channel("Душ") == 5
+    assert mass.player_queues.played[-1] == ("p1", favorites[4].uri)
+
+
+def test_do_command_relative_channel_per_room_memory() -> None:
+    """Память канала per комнату: листание в одной не двигает другую."""
+    mass, favorites = _mass_with_favorites(9)
+    provider = _FakeProvider(mass)
+    provider._collect_rooms = lambda: {"Душ": "p1", "Улица": "p2"}  # type: ignore[method-assign]
+    mass.players._players["p2"] = _FakePlayer("p2")
+    ctx = MassBridgeContext(provider)
+    assert asyncio.run(ctx.do_command("Улица", "channel", 3, False)) is True
+    assert asyncio.run(ctx.do_command("Улица", "channel", 1, True)) is True
+    assert ctx.current_channel("Улица") == 4
+    assert ctx.current_channel("Душ") == 1  # «Душ» не задета
+    assert mass.player_queues.played[-1] == ("p2", favorites[3].uri)
+
+
+def test_do_command_relative_empty_source_fails() -> None:
+    """Пустой источник каналов: relative ±1 → False, без падений."""
+    mass, _ = _mass_with_favorites(0)
+    ctx = MassBridgeContext(_FakeProvider(mass))
+    assert asyncio.run(ctx.do_command("Душ", "channel", 1, True)) is False
+    assert mass.player_queues.played == []
 
 
 # --- источник Shortcuts (закладки пользователя MA, prefs sidebar.shortcuts) ----
@@ -374,6 +426,24 @@ def test_do_command_channel_uses_provider_source() -> None:
     assert getattr(getattr(mass.music, "radios", None), "last_order_by", None) is None
 
 
+def test_do_command_relative_steps_shortcuts() -> None:
+    """±1 листает Shortcuts-источник так же, как избранное радио."""
+    uris = ["library://radio/1", "library://radio/5", "library://radio/16"]
+
+    def resolver(uri):
+        return _FakeRadio(uri, f"radio://real/{uri.rsplit('/', 1)[1]}")
+
+    mass = _shortcut_mass([_FakeUser({"sidebar.shortcuts": uris})], resolver)
+    ctx = MassBridgeContext(_FakeProviderWithSource(mass, "shortcuts"))
+    assert asyncio.run(ctx.do_command("Душ", "channel", 1, True)) is True  # → канал 1
+    assert mass.player_queues.played == [("p1", "radio://real/1")]
+    assert asyncio.run(ctx.do_command("Душ", "channel", 1, True)) is True  # → канал 2
+    assert mass.player_queues.played[-1] == ("p1", "radio://real/5")
+    assert asyncio.run(ctx.do_command("Душ", "channel", -1, True)) is True  # → канал 1
+    assert mass.player_queues.played[-1] == ("p1", "radio://real/1")
+    assert ctx.current_channel("Душ") == 1
+
+
 if __name__ == "__main__":
     test_channel_plays_nth_favorite()
     test_channel_clamps_to_available_favorites()
@@ -388,10 +458,15 @@ if __name__ == "__main__":
     test_channel_shortcuts_missing_prefs_fails_clean()
     test_config_channel_source()
     test_do_command_absolute_channel_routes_to_radio()
-    test_do_command_relative_channel_keeps_next_prev()
+    test_do_command_relative_channel_steps_source()
+    test_do_command_absolute_updates_channel_memory()
+    test_do_command_relative_channel_per_room_memory()
+    test_do_command_relative_empty_source_fails()
     test_do_command_channel_uses_provider_radio_order()
     test_do_command_channel_uses_provider_source()
+    test_do_command_relative_steps_shortcuts()
     print(
         "OK: каналы УДЯ 1..9 → источник (favorite_radios: порядок-настройка | "
-        "shortcuts: закладки Home→Shortcuts как в UI); relative ±1 → next/prev трека"
+        "shortcuts: закладки Home→Shortcuts как в UI); relative ±1 → листание "
+        "источника (память канала per комнату, кламп 1..N)"
     )

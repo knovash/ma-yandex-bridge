@@ -10,8 +10,10 @@
 - DELETE/POST /v1.0/user/unlink  → сброс состояния ma_client
 
 Структура устройства и capabilities повторяет sa_client (прод .131):
-devices.types.media_device.receiver + range(volume 1-100) + range(channel 1-200,
-next/prev через relative) + on_off.
+devices.types.media_device.receiver + range(volume 1-100) + range(channel 1-200:
+«канал N» — N-я запись источника (Shortcuts/Favorite), relative ±1 — листание
+источника) + on_off. /query возвращает последний сыгранный канал комнаты
+(ctx.current_channel, дефолт 1).
 Ответ: {"correlationId": ..., "request_id": ..., "payload": {...}} — correlationId
 сверху нужен облаку для матчинга, Яндекс остальные поля игнорирует/берёт свои.
 """
@@ -163,7 +165,7 @@ async def _query(request_id: str | None, body: dict[str, Any], ctx: BridgeContex
                     },
                     {
                         "type": "devices.capabilities.range",
-                        "state": {"instance": "channel", "value": 1},
+                        "state": {"instance": "channel", "value": ctx.current_channel(room)},
                     },
                 ],
             }

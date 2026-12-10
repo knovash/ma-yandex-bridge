@@ -75,6 +75,10 @@ class BridgeContext:
         """Состояние комнаты: volume, playback, available."""
         return {"volume": 0, "playback": "idle", "available": False}
 
+    def current_channel(self, room: str) -> int:
+        """Последний сыгранный абсолютный канал комнаты (для УДЯ /query)."""
+        return 1
+
     # --- команды (переопределяется наследниками) ---
 
     async def do_command(self, room: str, instance: str, value, relative: bool) -> bool:
@@ -93,6 +97,11 @@ class MassBridgeContext(BridgeContext):
     def __init__(self, provider) -> None:
         super().__init__(uid=provider.id_gen_uid, rooms={}, mass=provider.mass)
         self.provider = provider
+        self._last_channel: dict[str, int] = {}  # комната → последний канал (листание ±1)
+
+    def current_channel(self, room: str) -> int:
+        """Последний сыгранный канал комнаты (после рестарта — 1)."""
+        return self._last_channel.get(room, 1)
 
     def _player_by_id(self, player_id: str):
         """Player объект по id или None."""
@@ -178,19 +187,45 @@ class MassBridgeContext(BridgeContext):
                     value = max(1, min(100, cur + int(value or 0)))
                 return await ma_api.volume_set(self.mass, player_id, int(value))
             if instance == "channel":
+                source = channel_source(getattr(self.provider, "channel_source", None))
+                order_by = radio_order_key(getattr(self.provider, "radio_order", None))
                 if relative:
-                    if (value or 0) > 0:
-                        return await ma_api.next_track(self.mass, player_id)
-                    return await ma_api.previous_track(self.mass, player_id)
+                    # ±1 («канал вперёд/назад») — листание ПО ИСТОЧНИКУ
+                    # (Shortcuts/Favorite radio), а не next/prev трека очереди:
+                    # последний сыгранный канал комнаты ± 1 с клампом
+                    # 1..размер списка («дыры» сохраняют нумерацию)
+                    items = await ma_api.channel_list(
+                        self.mass, source=source, order_by=order_by
+                    )
+                    count = len(items)
+                    if not count:
+                        LOGGER.warning("channel ±1: источник %s пуст — игнор", source)
+                        return False
+                    base = self._last_channel.get(room, 0)
+                    target = max(1, min(count, base + (1 if (value or 0) > 0 else -1)))
+                    done = await ma_api.play_radio_channel(
+                        self.mass, player_id, target, order_by=order_by, source=source
+                    )
+                    if done:
+                        self._last_channel[room] = target
+                    LOGGER.info(
+                        "channel %s [%s]: %s → %s (комната %s)",
+                        "вперёд" if (value or 0) > 0 else "назад",
+                        source, base, target, room,
+                    )
+                    return done
                 # абсолютный канал 1..9 → N-я запись выбранного источника:
                 # Favorite Radio stations (порядок radio_order) или Shortcuts MA
-                return await ma_api.play_radio_channel(
+                done = await ma_api.play_radio_channel(
                     self.mass,
                     player_id,
                     int(value or 0),
-                    order_by=radio_order_key(getattr(self.provider, "radio_order", None)),
-                    source=channel_source(getattr(self.provider, "channel_source", None)),
+                    order_by=order_by,
+                    source=source,
                 )
+                if done:
+                    self._last_channel[room] = int(value or 0)
+                return done
             if instance == "on":
                 if value:
                     # включение: если другая комната уже играет — присоединяем
@@ -232,6 +267,7 @@ class LocalSimContext(BridgeContext):
         super().__init__(uid=uid, rooms={room: f"sim_{i}" for i, room in enumerate(rooms)})
         self.volume = {room: default_volume for room in rooms}
         self.playback = {room: "paused" for room in rooms}
+        self.channel: dict[str, int] = {}
 
     async def get_state(self, room: str) -> dict:
         return {
@@ -248,11 +284,24 @@ class LocalSimContext(BridgeContext):
             LOGGER.info("SIM [%s] volume: %s -> %s", room, cur, new)
             return True
         if instance == "channel":
-            direction = "next" if (value or 0) > 0 else "previous"
-            LOGGER.info("SIM [%s] track %s", room, direction)
+            if relative:
+                base = self.channel.get(room, 0)
+                self.channel[room] = max(1, min(9, base + (1 if (value or 0) > 0 else -1)))
+                LOGGER.info(
+                    "SIM [%s] канал %s: %s → %s",
+                    room, "вперёд" if (value or 0) > 0 else "назад",
+                    base, self.channel[room],
+                )
+            else:
+                self.channel[room] = max(1, min(9, int(value or 1)))
+                LOGGER.info("SIM [%s] канал → %s", room, self.channel[room])
             return True
         if instance == "on":
             LOGGER.info("SIM [%s] power %s", room, "on" if value else "off(=pause)")
             return True
         LOGGER.warning("SIM [%s] неизвестная команда %s=%s", room, instance, value)
         return False
+
+    def current_channel(self, room: str) -> int:
+        """Последний канал сим-комнаты (для /query)."""
+        return self.channel.get(room, 1)

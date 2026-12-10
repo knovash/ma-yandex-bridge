@@ -115,6 +115,29 @@ def test_query_accepts_bare_yandex_body() -> None:
     assert instances == ["on", "volume", "channel"]
 
 
+def test_query_reports_current_channel() -> None:
+    """/query возвращает последний сыгранный канал комнаты (была статичная 1)."""
+    ctx = _ctx()
+    asyncio.run(ctx.do_command("Душ", "channel", 4, False))  # sim: канал → 4
+    body = {"devices": [{"id": ctx.device_id("Душ")}, {"id": ctx.device_id("Улица")}]}
+
+    async def run():
+        return await _query(XID, body, ctx)
+
+    response = asyncio.run(run())
+    душ, улица = response["payload"]["devices"]
+
+    def ch_value(dev):
+        return next(
+            c["state"]["value"]
+            for c in dev["capabilities"]
+            if c["state"]["instance"] == "channel"
+        )
+
+    assert ch_value(душ) == 4
+    assert ch_value(улица) == 1  # без памяти → дефолт
+
+
 
 def test_user_devices_echoes_request_id() -> None:
     """Список устройств: request_id больше не null, capabilities без state."""
@@ -144,5 +167,9 @@ if __name__ == "__main__":
     test_request_id_missing_returns_none()
     test_query_response_parity()
     test_query_accepts_bare_yandex_body()
+    test_query_reports_current_channel()
     test_user_devices_echoes_request_id()
-    print("OK: yandex_handler — request_id чистый, query без toggle + голое тело УДЯ, список с эхом request_id")
+    print(
+        "OK: yandex_handler — request_id чистый, query без toggle + голое тело УДЯ, "
+        "список с эхом request_id, /query возвращает текущий канал комнаты"
+    )

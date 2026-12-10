@@ -206,6 +206,24 @@ async def sidebar_shortcuts(mass: MusicAssistant, limit: int = 9) -> list:
         return []
 
 
+async def channel_list(
+    mass: MusicAssistant,
+    source: str = "favorite_radios",
+    order_by: str = "sort_name",
+    limit: int = 9,
+) -> list:
+    """Записи выбранного источника каналов БЕЗ воспроизведения.
+
+    source = favorite_radios → Избранное радио MA (порядок order_by);
+    source = shortcuts → закладки пользователя MA в порядке UI.
+    Используется в context.do_command для клампа относительного
+    листания каналов ±1 и подсчёта доступных каналов.
+    """
+    if source == "shortcuts":
+        return await sidebar_shortcuts(mass, limit=limit)
+    return await radio_favorites(mass, limit=limit, order_by=order_by)
+
+
 async def play_radio_channel(
     mass: MusicAssistant,
     player_id: str,
@@ -227,16 +245,10 @@ async def play_radio_channel(
     if channel < 1:
         LOGGER.warning("radio channel %s < 1 — игнор", channel)
         return False
-    if source == "shortcuts":
-        items = await sidebar_shortcuts(mass, limit=max(channel, 9))
-        if not items:
-            LOGGER.warning("radio channel %s: закладок Shortcuts нет", channel)
-            return False
-    else:
-        items = await radio_favorites(mass, limit=max(channel, 9), order_by=order_by)
-        if not items:
-            LOGGER.warning("radio channel %s: избранных радио нет", channel)
-            return False
+    items = await channel_list(mass, source=source, order_by=order_by, limit=max(channel, 9))
+    if not items:
+        LOGGER.warning("radio channel %s: источник %s пуст", channel, source)
+        return False
     item = items[min(channel, len(items)) - 1]
     uri = getattr(item, "uri", None)
     name = getattr(item, "name", uri)
