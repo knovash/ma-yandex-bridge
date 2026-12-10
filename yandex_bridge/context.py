@@ -104,14 +104,22 @@ class MassBridgeContext(BridgeContext):
 
     def _find_playing_other(self, exclude_pid: str) -> str | None:
         """Другая комната, которая сейчас играет (кандидат в лидеры группы)."""
-        for room, pid in self.rooms.items():
+        rooms_now = self.rooms
+        LOGGER.info("find_playing: rooms_now=%s exclude=%s", rooms_now, exclude_pid)
+        for room, pid in rooms_now.items():
             if pid == exclude_pid:
                 continue
             player = self._player_by_id(pid)
-            if player is None or not getattr(player, "available", True):
+            available = getattr(player, "available", None) if player is not None else None
+            state = getattr(player, "state", None) if player is not None else None
+            state_val = getattr(state, "value", None) or str(state) if state is not None else None
+            LOGGER.info(
+                "find_playing: room=%s pid=%s player=%r available=%r state=%r",
+                room, pid, player, available, state_val,
+            )
+            if player is None or not available:
                 continue
-            state = getattr(player, "state", None)
-            if getattr(state, "value", None) == "playing":
+            if state_val == "playing":
                 return pid
         return None
 
