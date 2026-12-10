@@ -84,7 +84,11 @@ class YandexBridgeProvider(PluginProvider):
                 key=CONF_ROOMS,
                 type=ConfigEntryType.STRING,
                 label="Комнаты",
-                description="MA-комнаты через запятую, напр.: Душ,Улица",
+                description=(
+                    "MA-комнаты в формате Комната:player_id через запятую, напр.: "
+                    "«Душ:ap1e2cdbba4f30,Улица:apaeac9ae1902f». player_id смотри в логе "
+                    "провайдера (строка «MA players available») после сохранения настроек."
+                ),
                 default_value="",
             ),
         )
@@ -116,6 +120,20 @@ class YandexBridgeProvider(PluginProvider):
         self.ctx: MassBridgeContext = MassBridgeContext(
             uid=self.id_gen_uid, rooms=rooms, mass=self.mass
         )
+
+        # подсказка для настройки «Комнаты»: все MA-плееры с их player_id
+        try:
+            players_info = [
+                f"{p.name} = {p.player_id}" for p in self.mass.players.all_players()
+            ]
+            if players_info:
+                LOGGER.info(
+                    "MA players available (для поля «Комнаты»: Комната:player_id):\n\t%s",
+                    "\n\t".join(players_info),
+                )
+        except Exception as exc:  # noqa: BLE001
+            LOGGER.debug("players listing failed: %s", exc)
+
         LOGGER.info(
             "YandexBridge init: uid=%s rooms=%s cloud=%s",
             self.id_gen_uid,
