@@ -30,3 +30,8 @@ def parse_rooms_string(raw: str | None) -> dict[str, str]:
 def rooms_string(rooms: dict[str, str]) -> str:
     """Обратное преобразование {room: player_id} → строка для CONF_ROOMS."""
     return ",".join(f"{room}:{pid}" for room, pid in rooms.items())
+
+
+def invert_rooms(rooms: dict[str, str]) -> dict[str, str]:
+    """{room: player_id} → {player_id: room} (для поиска комнаты плеера)."""
+    return {pid: room for room, pid in rooms.items()}

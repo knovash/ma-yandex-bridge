@@ -28,6 +28,7 @@ from .config import (
     CONF_ROOMS,
     CONF_YANDEX_UID,
     KNOWN_ROOMS,
+    invert_rooms,
     parse_rooms_string,
     rooms_string,
 )
@@ -113,7 +114,7 @@ class YandexBridgeProvider(PluginProvider):
         for p in players:
             stored = str(self.get_config_value(f"room_{p.player_id}") or "").strip()
             if not stored:
-                stored = legacy.get(p.player_id, "")
+                stored = legacy_by_pid.get(p.player_id, "")
             entries.append(
                 ConfigEntry(
                     key=f"room_{p.player_id}",
@@ -128,16 +129,16 @@ class YandexBridgeProvider(PluginProvider):
     def _collect_rooms(self) -> dict[str, str]:
         """Собрать комнаты: room_<player_id> по живым плеерам, fallback — legacy CONF_ROOMS."""
         rooms: dict[str, str] = {}
-        legacy = parse_rooms_string(str(self.get_config_value(CONF_ROOMS) or ""))
+        legacy_by_pid = invert_rooms(parse_rooms_string(str(self.get_config_value(CONF_ROOMS) or "")))
         try:
             players = self.mass.players.all_players()
         except Exception as exc:  # noqa: BLE001
             LOGGER.warning("players listing failed: %s", exc)
-            return dict(legacy)  # legacy: player_id -> room
+            return dict(legacy_by_pid)
         for p in players:
             room = str(self.get_config_value(f"room_{p.player_id}") or "").strip()
             if not room:
-                room = legacy.get(p.player_id, "").strip()
+                room = legacy_by_pid.get(p.player_id, "").strip()
             if room:
                 rooms[room] = p.player_id
         return rooms
