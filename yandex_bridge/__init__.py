@@ -91,6 +91,12 @@ class YandexBridgeProvider(PluginProvider):
 
     async def handle_async_init(self) -> None:
         """Асинхронная инициализация: собрать контекст и стартовать WS к облаку."""
+        # при повторной инициализации (update_config) — гасим старый коннектор,
+        # иначе останутся два параллельных WS (старый продолжит цикл reconnect)
+        if getattr(self, "_connector", None):
+            await self._connector.stop()
+            self._connector = None
+
         url = str(self.get_config_value(CONF_CLOUD_URL) or "").strip()
         token = str(self.get_config_value(CONF_CLOUD_TOKEN) or "").strip()
         self.id_gen_uid = str(self.get_config_value(CONF_YANDEX_UID) or "").strip()
