@@ -19,6 +19,28 @@ CONF_PHRASES_PORT = "phrases_port"
 # (гибкость для dev/варианта B), иначе используется константа.
 DEFAULT_CLOUD_URL = "wss://lyrion-yandex-bridge-novash.msk1.amvera.tech/ws"
 
+# http-база того же домена (OAuth-брокер sa_server: GET /authorize, GET /token).
+DEFAULT_CLOUD_HTTP_URL = "https://lyrion-yandex-bridge-novash.msk1.amvera.tech"
+
+
+def cloud_http_url(cloud_url: str | None) -> str:
+    """wss://host[/ws] → https://host — база OAuth-брокера sa_server.
+
+    «Логин в яндекс» (phrases.py /auth) ведёт на <cloud_http>/authorize?state=...
+    и опрашивает <cloud_http>/token?state=... (как LocalAuthBase у sa_client).
+    """
+    from urllib.parse import urlsplit
+
+    raw = (cloud_url or "").strip()
+    if not raw:
+        return DEFAULT_CLOUD_HTTP_URL
+    if raw.startswith("wss://"):
+        raw = "https://" + raw[len("wss://"):]
+    elif raw.startswith("ws://"):
+        raw = "http://" + raw[len("ws://"):]
+    parts = urlsplit(raw)  # отрезаем путь релея (/ws): OAuth-эндпоинты на корне домена
+    return f"{parts.scheme}://{parts.netloc}"
+
 # известные комнаты для подсказок (datalist) на странице провайдера
 KNOWN_ROOMS = ["Душ", "Улица", "Спальня", "Гостиная", "Гараж", "Веранда", "Кухня", "Зал"]
 

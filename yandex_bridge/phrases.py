@@ -11,22 +11,49 @@
 redirect=<path> → 302 (как в java: Таскер открывает URL из ответа).
 Запуск: из провайдера (__init__.py → PhraseServer(ctx, port)), MA в host-network,
 поэтому порт слушается прямо на хосте .112.
+
+GET / — страница статуса (как главная sa_client): «Логин в яндекс» (кнопка → /auth),
+состояние WS к облаку, комнаты, плееры MA.
+GET /auth — OAuth-вход через брокер sa_server (как LocalAuthYandex.java): 302 на
+<cloud>/authorize?state=<uuid>, фон опрашивает <cloud>/token?state=... (3 мин),
+пришедший токен сохраняется в конфиг провайдера, WS-коннектор перезапускается.
 """
 
 from __future__ import annotations
 
+import asyncio
+import html as html_mod
 import logging
+import uuid
 
+import aiohttp
 from aiohttp import web
 
 try:
     from . import ma_api
+    from .config import (
+        CONF_CLOUD_TOKEN,
+        CONF_CLOUD_URL,
+        CONF_YANDEX_UID,
+        DEFAULT_CLOUD_URL,
+        cloud_http_url,
+    )
 except ImportError:  # standalone-загрузка модуля по файлу (тесты, scripts/local_run.py)
     import ma_api  # type: ignore[no-redef]
+    from config import (  # type: ignore[no-redef]
+        CONF_CLOUD_TOKEN,
+        CONF_CLOUD_URL,
+        CONF_YANDEX_UID,
+        DEFAULT_CLOUD_URL,
+        cloud_http_url,
+    )
 
 LOGGER = logging.getLogger(__name__)
 
 VOL_STEP = 10  # шаг ma_vol_up/ma_vol_dn
+# поллинг /token после входа через Яндекс (как LocalAuthBase sa_client: 3с × 60 = 3 мин)
+AUTH_POLL_INTERVAL_S = 3
+AUTH_POLL_ATTEMPTS = 60
 
 
 class PhraseServer:
@@ -37,11 +64,13 @@ class PhraseServer:
         self.ctx = ctx
         self.port = int(port)
         self._runner: web.AppRunner | None = None
+        self._auth_tasks: set[asyncio.Task] = set()
 
     async def start(self) -> bool:
         """Поднять HTTP-сервер. False = не удалось занять порт (не роняет провайдер)."""
         app = web.Application()
         app.router.add_get("/cmd", self._handle_cmd)
+        app.router.add_get("/auth", self._handle_auth)
         app.router.add_get("/", self._handle_root)
         self._runner = web.AppRunner(app)
         try:
@@ -57,6 +86,9 @@ class PhraseServer:
 
     async def stop(self) -> None:
         """Остановить HTTP-сервер (restарт провайдера / выгрузка MA)."""
+        for task in list(self._auth_tasks):
+            task.cancel()
+        self._auth_tasks.clear()
         if self._runner is not None:
             await self._runner.cleanup()
             self._runner = None
@@ -77,12 +109,186 @@ class PhraseServer:
         return web.Response(text=text, content_type="text/plain")
 
     async def _handle_root(self, request: web.Request) -> web.Response:
-        """GET / — заглушка-паспорт (удобно curl'ом проверять живость)."""
-        return web.Response(
-            text=f"MA phrase server (yandex_bridge), port {self.port}\n"
-            "GET /cmd?action=...&room=...&value=...\n",
-            content_type="text/plain",
+        """GET / — страница статуса: Yandex-логин, облако, комнаты, плееры MA."""
+        provider = getattr(self.ctx, "provider", None)
+        token = ""
+        if provider is not None:
+            try:
+                token = str(provider.get_config_value(CONF_CLOUD_TOKEN) or "").strip()
+            except Exception:  # noqa: BLE001 — страница не должна падать
+                token = ""
+        if token:
+            name = await self._check_yandex_name(token)
+            if name:
+                yandex_cell = (
+                    f"<span style='color:green'>подключен</span> {html_mod.escape(name)} "
+                    f"<small>(<a href='/auth'>перелогиниться</a>)</small>"
+                )
+            else:
+                yandex_cell = (
+                    "<span style='color:red'>токен не отвечает</span> "
+                    "<a class=btn href='/auth'>Логин в яндекс</a>"
+                )
+        else:
+            yandex_cell = "<a class=btn href='/auth'>Логин в яндекс</a>"
+
+        connected = bool(getattr(getattr(provider, "_connector", None), "connected", False))
+        cloud_cell = (
+            "<span style='color:green'>connected</span>"
+            if connected
+            else "<span style='color:red'>отключен</span>"
         )
+        rooms_cell = html_mod.escape(", ".join(self.ctx.rooms) or "нет")
+        page = f"""<!doctype html><html lang=ru><head><meta charset=utf-8>
+<meta name=viewport content="width=device-width, initial-scale=1">
+<title>Yandex Bridge (MA) — статус</title><style>
+body{{font-family:Arial,Helvetica,sans-serif;font-size:14px;color:#222;background:#f7f7f7;margin:0;padding:16px}}
+table{{border-collapse:collapse;background:#fff;box-shadow:0 1px 3px #0002}}
+td{{border:1px solid #ddd;padding:8px 10px;vertical-align:top}}
+td:first-child{{font-weight:bold;color:#444;width:200px}}
+th{{border:1px solid #ddd;padding:6px 10px;background:#eee;text-align:left}}
+a{{color:#005a9e;text-decoration:none}} a:hover{{text-decoration:underline}}
+.btn{{display:inline-block;background:#4a76a8;color:#fff;padding:8px 18px;border-radius:4px;cursor:pointer}}
+.btn:hover{{background:#3d6288;text-decoration:none}}
+h3{{margin:4px 0 12px}} small{{color:#888}}
+</style></head><body>
+<h3>Lyrion Yandex Bridge — MA-провайдер</h3>
+<table>
+<tr><td><b>Yandex</b></td><td>{yandex_cell}</td></tr>
+<tr><td><b>Облако (WS sa_server)</b></td><td>{cloud_cell}</td></tr>
+<tr><td><b>Комнаты</b></td><td>{rooms_cell}</td></tr>
+<tr><td><b>Плееры MA</b></td><td>{self._players_html()}</td></tr>
+</table>
+<p><small>phrase server :{self.port} — GET /cmd?action=...&amp;room=...&amp;value=...</small></p>
+</body></html>"""
+        return web.Response(text=page, content_type="text/html")
+
+    def _players_html(self) -> str:
+        """Плееры MA таблицей (имя | состояние | vol | player_id) или «-»."""
+        mass = getattr(self.ctx, "mass", None)
+        if mass is None:
+            return "-"
+        try:
+            players = sorted(mass.players.all_players(), key=lambda p: p.name)
+        except Exception:  # noqa: BLE001
+            return "-"
+        if not players:
+            return "-"
+        rows = "".join(
+            f"<tr><td>{html_mod.escape(p.name)}</td>"
+            f"<td>{html_mod.escape(_playback_str(p))}</td>"
+            f"<td>{int(getattr(p, 'volume_level', 0) or 0)}</td>"
+            f"<td><small style='color:#888'>{html_mod.escape(p.player_id)}</small></td></tr>"
+            for p in players
+        )
+        return (
+            "<table style='margin:0'><tr><th>плеер</th><th>состояние</th><th>vol</th>"
+            f"<th>player_id</th></tr>{rows}</table>"
+        )
+
+    async def _handle_auth(self, request: web.Request) -> web.Response:
+        """GET /auth — «Логин в яндекс»: 302 в OAuth sa_server + фоновый поллинг /token."""
+        state = uuid.uuid4().hex
+        auth_url = f"{self._cloud_http()}/authorize?state={state}"
+        task = asyncio.create_task(self._poll_auth_token(state), name=f"auth-poll-{state[:8]}")
+        self._auth_tasks.add(task)
+        task.add_done_callback(self._auth_tasks.discard)
+        LOGGER.info("/auth: redirect → %s", auth_url)
+        raise web.HTTPFound(auth_url)
+
+    async def _poll_auth_token(self, state: str) -> None:
+        """Опрашивать <cloud>/token?state=... до выдачи пакета (3 мин, как sa_client)."""
+        url = f"{self._cloud_http()}/token?state={state}"
+        LOGGER.info("auth poll: жду пакет токенов (%s)", url)
+        timeout = aiohttp.ClientTimeout(total=10)
+        for _ in range(AUTH_POLL_ATTEMPTS):
+            await asyncio.sleep(AUTH_POLL_INTERVAL_S)
+            try:
+                async with aiohttp.ClientSession(timeout=timeout) as session:
+                    async with session.get(url) as resp:
+                        if resp.status != 200:
+                            continue  # авторизация ещё не завершена
+                        data = await resp.json()
+                token = str(data.get("token") or "").strip()
+                if not token:
+                    continue
+                await self._apply_auth(
+                    token,
+                    str(data.get("uid") or "").strip(),
+                    str(data.get("name") or "").strip(),
+                )
+                return
+            except asyncio.CancelledError:
+                raise
+            except Exception as exc:  # noqa: BLE001 — поллинг переживает всё
+                LOGGER.warning("auth poll error: %s", exc)
+        LOGGER.warning("auth poll: токен не получен за 3 мин (state=%s)", state)
+
+    async def _apply_auth(self, token: str, uid: str, name: str) -> None:
+        """Сохранить токен/uid в конфиг провайдера и перезапустить WS-коннектор."""
+        provider = getattr(self.ctx, "provider", None)
+        if provider is None:
+            LOGGER.info(
+                "auth: токен получен (uid=%s name=%s), провайдера нет (sim) — только лог",
+                uid, name,
+            )
+            return
+        # CONF_CLOUD_TOKEN — SECURE_STRING: храним зашифрованным, как при вводе в UI
+        provider._update_config_value(CONF_CLOUD_TOKEN, token, encrypted=True, immediate=True)
+        if uid:
+            provider._update_config_value(CONF_YANDEX_UID, uid, immediate=True)
+            provider.id_gen_uid = uid
+        if name:
+            provider.yandex_name = name  # runtime-кэш (страница статуса берёт имя из API)
+        LOGGER.info("AUTH OK: uid=%s name=%s — токен сохранён в конфиг провайдера", uid, name)
+        # перезапуск WS с новым токеном (PhraseServer не трогаем — работаем внутри него)
+        old = getattr(provider, "_connector", None)
+        if old is not None:
+            await old.stop()
+            provider._connector = None
+        url = str(provider.get_config_value(CONF_CLOUD_URL) or "").strip() or DEFAULT_CLOUD_URL
+        if url:
+            try:
+                from .cloud import CloudConnector
+            except ImportError:  # standalone-загрузка модуля по файлу
+                from cloud import CloudConnector  # type: ignore[no-redef]
+            provider._connector = CloudConnector(self.ctx, url, token)
+            provider._connector.start()
+            LOGGER.info("auth: cloud connector перезапущен (%s)", url)
+
+    async def _check_yandex_name(self, token: str) -> str | None:
+        """display_name владельца токена (login.yandex.ru/info) или None, если токен мёртв."""
+        try:
+            timeout = aiohttp.ClientTimeout(total=5)
+            async with aiohttp.ClientSession(timeout=timeout) as session:
+                async with session.get(
+                    "https://login.yandex.ru/info?format=json",
+                    headers={"Authorization": f"OAuth {token}"},
+                ) as resp:
+                    if resp.status != 200:
+                        return None
+                    data = await resp.json()
+            return str(data.get("display_name") or data.get("login") or "").strip() or None
+        except Exception as exc:  # noqa: BLE001
+            LOGGER.debug("yandex token check failed: %s", exc)
+            return None
+
+    def _cloud_http(self) -> str:
+        """http-база облака (OAuth-брокер): из CONF_CLOUD_URL провайдера или дефолт."""
+        provider = getattr(self.ctx, "provider", None)
+        raw = ""
+        if provider is not None:
+            try:
+                raw = str(provider.get_config_value(CONF_CLOUD_URL) or "").strip()
+            except Exception:  # noqa: BLE001
+                raw = ""
+        return cloud_http_url(raw)
+
+
+def _playback_str(player) -> str:
+    """Человекочитаемое состояние плеера MA для страницы статуса."""
+    state = str(getattr(player, "playback_state", "")).rsplit(".", maxsplit=1)[-1].lower()
+    return {"playing": "играет", "paused": "пауза", "idle": "простаивает"}.get(state, state or "-")
 
 
 # --- роутинг фраз (чистая логика, тестируется без aiohttp) --------------------

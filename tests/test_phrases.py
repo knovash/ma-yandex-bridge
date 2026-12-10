@@ -16,6 +16,7 @@ from pathlib import Path
 
 BASE = Path(__file__).resolve().parent.parent
 BRIDGE = BASE / "yandex_bridge"
+sys.path.insert(0, str(BRIDGE))  # from config import ... в phrases.py (standalone-режим)
 
 
 def _load(name: str):
