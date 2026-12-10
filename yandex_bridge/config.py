@@ -10,6 +10,9 @@ CONF_CLOUD_TOKEN = "cloud_token"
 CONF_YANDEX_UID = "yandex_uid"
 # комнаты ma_client: «Комната:player_id» через запятую («Душ:ap1e2cdbba4f30,Улица:...»)
 CONF_ROOMS = "rooms"
+# порт HTTP-приёмника фраз станций /cmd (phrases.py); 0 = выключено.
+# 8888 — порт java sa_client (совместимость bt.conf станций; MA в host-network).
+CONF_PHRASES_PORT = "phrases_port"
 
 # адрес облака-релея (sa_server на amvera). Не меняется — пользователю не показывается.
 # Хранится в конфиге провайдера (CONF_CLOUD_URL): если значение там есть — оно приоритетно

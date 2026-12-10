@@ -25,6 +25,7 @@ from music_assistant.models.plugin import PluginProvider
 from .config import (
     CONF_CLOUD_TOKEN,
     CONF_CLOUD_URL,
+    CONF_PHRASES_PORT,
     CONF_ROOMS,
     CONF_YANDEX_UID,
     DEFAULT_CLOUD_URL,
@@ -66,6 +67,7 @@ class YandexBridgeProvider(PluginProvider):
         """Инициализация экземпляра провайдера."""
         super().__init__(mass, manifest, config, supported_features)
         self._cloud_task = None
+        self._phrase_server = None
         self.id_gen_uid: str = str(self.get_config_value(CONF_YANDEX_UID) or "")
 
     async def get_config_entries(self) -> tuple[ConfigEntry, ...]:
@@ -96,6 +98,19 @@ class YandexBridgeProvider(PluginProvider):
                 label="Yandex UID",
                 description="Числовой uid владельца (входит в seed id устройств)",
                 default_value="",
+            ),
+            ConfigEntry(
+                key=CONF_PHRASES_PORT,
+                type=ConfigEntryType.INTEGER,
+                label="Порт фраз /cmd",
+                description=(
+                    "HTTP-приёмник фраз станций (замена sa_client :8888). "
+                    "Станция шлёт GET /cmd?action=...&room=...&value=... и озвучивает "
+                    "ответ. 8888 — как у sa_client (переключение bt.conf станций на "
+                    "этот ip:порт); 0 — приёмник выключен. Порт занят чем-то другим — "
+                    "провайдер продолжит работать без фраз."
+                ),
+                default_value=8888,
             ),
         ]
 
@@ -218,15 +233,43 @@ class YandexBridgeProvider(PluginProvider):
         else:
             LOGGER.info("YandexBridge: cloud url/token не заданы — коннектор не стартует")
 
+        # приёмник фраз станций /cmd (замена sa_client :8888; рестарт при re-init)
+        if getattr(self, "_phrase_server", None):
+            await self._phrase_server.stop()
+            self._phrase_server = None
+        raw_port = self.get_config_value(CONF_PHRASES_PORT)
+        try:
+            # None = ключа нет в сохранённом конфиге (старый инсталл) → дефолт 8888;
+            # 0 = явно выключено пользователем
+            phrases_port = 8888 if raw_port is None else int(raw_port)
+        except (TypeError, ValueError):
+            phrases_port = 8888
+        if phrases_port > 0:
+            from .phrases import PhraseServer
+
+            self._phrase_server = PhraseServer(self.ctx, phrases_port)
+            if await self._phrase_server.start():
+                LOGGER.info(
+                    "YandexBridge: phrase server запущен на :%s (/cmd) — станции: server=<ip>:%s",
+                    phrases_port, phrases_port,
+                )
+            else:
+                self._phrase_server = None
+        else:
+            LOGGER.info("YandexBridge: phrases_port=0 — приёмник фраз выключен")
+
     async def loaded_in_mass(self) -> None:
         """Вызывается после полной загрузки провайдера."""
         LOGGER.info("YandexBridge loaded")
 
     async def unload(self, is_removed: bool = False) -> None:
-        """Остановка: закрыть WS к облаку."""
+        """Остановка: закрыть WS к облаку и HTTP-приёмник фраз."""
         if getattr(self, "_connector", None):
             await self._connector.stop()
             self._connector = None
+        if getattr(self, "_phrase_server", None):
+            await self._phrase_server.stop()
+            self._phrase_server = None
         LOGGER.info("YandexBridge unloaded (is_removed=%s)", is_removed)
 
     async def update_config(self, config: ProviderConfig, changed_keys: set[str]) -> None:

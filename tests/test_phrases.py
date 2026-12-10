@@ -1,0 +1,380 @@
+"""Тесты приёмника фраз /cmd (phrases.py) — порт sa_client на python.
+
+phrases.handle_phrase: spotify_*/favorite_name → ma_api (search/top_tracks/favorites),
+toggle/next/prev/volume/whats_playing/switch_room → ma_api + transfer_queue,
+ma_* команды (порт MaCommands.java). ma_api/context/phrases грузятся по файлу
+(вне MA-окружения), приём tests/test_channel_radio.py.
+Запуск: python3 tests/test_phrases.py  (или pytest)
+"""
+
+from __future__ import annotations
+
+import asyncio
+import importlib.util
+import sys
+from pathlib import Path
+
+BASE = Path(__file__).resolve().parent.parent
+BRIDGE = BASE / "yandex_bridge"
+
+
+def _load(name: str):
+    spec = importlib.util.spec_from_file_location(name, BRIDGE / f"{name}.py")
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[name] = module  # обязателен для fallback-импортов (context→ma_api)
+    spec.loader.exec_module(module)
+    return module
+
+
+ma_api = _load("ma_api")
+device_ids = _load("device_ids")
+context = _load("context")
+phrases = _load("phrases")
+
+handle_phrase = phrases.handle_phrase
+MassBridgeContext = context.MassBridgeContext
+
+
+class _State:
+    def __init__(self, value: str) -> None:
+        self.value = value
+
+
+class _FakePlayer:
+    def __init__(self, pid: str, name: str, playback: str = "idle",
+                 available: bool = True, volume: int = 10) -> None:
+        self.player_id = pid
+        self.name = name
+        self.available = available
+        self.volume_level = volume
+        self.playback_state = _State(playback)
+
+
+class _FakePlayers:
+    def __init__(self, players: list[_FakePlayer]) -> None:
+        self._players = {p.player_id: p for p in players}
+        self.next_calls: list[str] = []
+        self.prev_calls: list[str] = []
+        self.play_pause_calls: list[str] = []
+        self.pause_calls: list[str] = []
+        self.play_calls: list[str] = []
+        self.volume_calls: list[tuple[str, int]] = []
+
+    def all_players(self) -> list[_FakePlayer]:
+        return list(self._players.values())
+
+    def get_player(self, pid: str):
+        return self._players.get(pid)
+
+    async def cmd_next_track(self, pid: str) -> None:
+        self.next_calls.append(pid)
+
+    async def cmd_previous_track(self, pid: str) -> None:
+        self.prev_calls.append(pid)
+
+    async def cmd_play_pause(self, pid: str) -> None:
+        self.play_pause_calls.append(pid)
+
+    async def cmd_play(self, pid: str) -> None:
+        self.play_calls.append(pid)
+
+    async def cmd_pause(self, pid: str) -> None:
+        self.pause_calls.append(pid)
+
+    async def cmd_volume_set(self, pid: str, level: int) -> None:
+        self.volume_calls.append((pid, level))
+
+
+class _FakeArtist:
+    def __init__(self, name: str, uri: str, item_id: str = "a1", provider: str = "spotify") -> None:
+        self.name = name
+        self.uri = uri
+        self.item_id = item_id
+        self.provider = provider
+
+
+class _FakeTrack:
+    def __init__(self, name: str, uri: str) -> None:
+        self.name = name
+        self.uri = uri
+
+
+class _FakeResults:
+    def __init__(self, artists=None, tracks=None, albums=None, playlists=None) -> None:
+        self.artists = artists or []
+        self.tracks = tracks or []
+        self.albums = albums or []
+        self.playlists = playlists or []
+
+
+class _FakeArtists:
+    def __init__(self, by_id: dict) -> None:
+        self._by_id = by_id
+
+    async def top_tracks(self, item_id: str, provider: str) -> list[_FakeTrack]:
+        return self._by_id.get((item_id, provider), [])
+
+
+class _FakeLibraryCtl:
+    """Контроллер favorites (library_items): playlists/radios/tracks/albums."""
+
+    def __init__(self, items: list) -> None:
+        self._items = items
+        self.calls: list[dict] = []
+
+    async def library_items(self, favorite=None, **kwargs):
+        self.calls.append({"favorite": favorite, **kwargs})
+        return list(self._items)
+
+
+class _FakeMusic:
+    def __init__(self, search_results: _FakeResults, top_by_id: dict, favorites: dict) -> None:
+        self.search_results = search_results
+        self.artists = _FakeArtists(top_by_id)
+        self.playlists = _FakeLibraryCtl(favorites.get("playlists", []))
+        self.radios = _FakeLibraryCtl(favorites.get("radios", []))
+        self.tracks = _FakeLibraryCtl(favorites.get("tracks", []))
+        self.albums = _FakeLibraryCtl(favorites.get("albums", []))
+
+    async def search(self, search_query, media_types=None, limit=None, **kwargs):
+        return self.search_results
+
+
+class _FakeQueue:
+    def __init__(self, current_item) -> None:
+        self.current_item = current_item
+
+
+class _FakeQueueItem:
+    def __init__(self, name: str, artist: str = "") -> None:
+        self.name = name
+        self.artist = artist
+
+
+class _FakeQueues:
+    def __init__(self) -> None:
+        self.played: list[tuple[str, object]] = []
+        self.transfers: list[tuple[str, str, bool]] = []
+        self.queue: _FakeQueue | None = None
+
+    async def play_media(self, queue_id: str, media, option=None) -> None:
+        self.played.append((queue_id, media))
+
+    async def transfer_queue(self, source: str, target: str, auto_play=None) -> None:
+        self.transfers.append((source, target, bool(auto_play)))
+
+    def get_active_queue(self, player_id: str):  # СИНХРОННЫЙ, как в MA
+        return self.queue
+
+
+class _FakeMass:
+    def __init__(self, players: list[_FakePlayer], search_results=None,
+                 top_by_id=None, favorites=None) -> None:
+        self.players = _FakePlayers(players)
+        self.music = _FakeMusic(
+            search_results or _FakeResults(), top_by_id or {}, favorites or {}
+        )
+        self.player_queues = _FakeQueues()
+
+
+class _FakeProvider:
+    def __init__(self, mass) -> None:
+        self.id_gen_uid = "409821939"
+        self.mass = mass
+
+    def _collect_rooms(self):
+        return {"Душ": "p1", "Гараж": "p2"}
+
+
+def _ctx(mass) -> MassBridgeContext:
+    return MassBridgeContext(_FakeProvider(mass))
+
+
+def _search_ctx():
+    """Mass: плееры p1(Душ)/p2(Гараж), поиск артист+топ-3 (один трек без uri)."""
+    mass = _FakeMass(
+        [_FakePlayer("p1", "Душ-спикер"), _FakePlayer("p2", "Гараж-спикер")],
+        search_results=_FakeResults(artists=[_FakeArtist("Depeche Mode", "spotify://artist/dm")]),
+        top_by_id={("a1", "spotify"): [
+            _FakeTrack("T1", "spotify://t1"),
+            _FakeTrack("bad", ""),
+            _FakeTrack("T2", "spotify://t2"),
+        ]},
+    )
+    return mass, _ctx(mass)
+
+
+def test_spotify_artist_plays_all_top_tracks() -> None:
+    mass, ctx = _search_ctx()
+    text = asyncio.run(handle_phrase(ctx, {
+        "action": "spotify_artist", "room": "Душ", "value": "Depeche Mode",
+    }))
+    assert text.startswith("MA: играю топ-треки (2 шт., начну с «T1») «Depeche Mode»")
+    assert mass.player_queues.played == [("p1", ["spotify://t1", "spotify://t2"])]
+
+
+def test_spotify_artist_fallback_to_artist_uri() -> None:
+    mass, ctx = _search_ctx()
+    mass.music.artists = _FakeArtists({})  # топ не находится
+    text = asyncio.run(handle_phrase(ctx, {
+        "action": "spotify_artist", "room": "Душ", "value": "Depeche Mode",
+    }))
+    assert text == "MA: играю артиста «Depeche Mode» на MA-плеере комнаты"
+    assert mass.player_queues.played == [("p1", "spotify://artist/dm")]
+
+
+def test_artist_not_found() -> None:
+    mass, ctx = _search_ctx()
+    mass.music.search_results = _FakeResults(artists=[])
+    text = asyncio.run(handle_phrase(ctx, {
+        "action": "spotify_artist", "room": "Душ", "value": "Nobody",
+    }))
+    assert text.startswith("ERROR ma search: артист «Nobody» не найден")
+
+
+def test_unknown_room_includes_players_list() -> None:
+    _, ctx = _search_ctx()
+    text = asyncio.run(handle_phrase(ctx, {
+        "action": "spotify_artist", "room": "Спальня", "value": "X",
+    }))
+    assert text.startswith("ERROR: комната не найдена или плеер недоступен (room=Спальня)")
+    assert "Душ-спикер" in text and "Гараж-спикер" in text
+
+
+def test_no_action() -> None:
+    _, ctx = _search_ctx()
+    assert asyncio.run(handle_phrase(ctx, {})) == "BAD REQUEST NO ACTION IN QUERY"
+
+
+def test_spotify_track_plays_first_result() -> None:
+    mass = _FakeMass(
+        [_FakePlayer("p1", "Душ-спикер")],
+        search_results=_FakeResults(tracks=[_FakeTrack("Enjoy The Silence", "spotify://ets")]),
+    )
+    text = asyncio.run(handle_phrase(_ctx(mass), {
+        "action": "spotify_track", "room": "Душ", "value": "Enjoy+The Silence",
+    }))
+    assert text == "MA: играю трек «Enjoy The Silence» на MA-плеере комнаты"
+    assert mass.player_queues.played == [("p1", "spotify://ets")]
+
+
+def test_favorite_name_finds_radio() -> None:
+    mass = _FakeMass(
+        [_FakePlayer("p1", "Душ-спикер")],
+        favorites={"radios": [_FakeTrack("Европа Плюс", "radio://europa")]},
+    )
+    text = asyncio.run(handle_phrase(_ctx(mass), {
+        "action": "favorite_name", "room": "Душ", "value": "европа",
+    }))
+    assert text == "MA: играю радио «Европа Плюс» на MA-плеере комнаты"
+    assert mass.player_queues.played == [("p1", "radio://europa")]
+    assert mass.music.radios.calls[0]["favorite"] is True
+
+
+def test_favorite_name_not_found() -> None:
+    mass = _FakeMass(
+        [_FakePlayer("p1", "Душ-спикер")],
+        favorites={"radios": [_FakeTrack("Ретро FM", "radio://retro")]},
+    )
+    text = asyncio.run(handle_phrase(_ctx(mass), {
+        "action": "favorite_name", "room": "Душ", "value": "джаз",
+    }))
+    assert text == "ERROR ma favorites: «джаз» не найдено в Избранном"
+    assert mass.player_queues.played == []
+
+
+def test_toggle_music_pauses_when_playing() -> None:
+    mass = _FakeMass([_FakePlayer("p1", "Душ-спикер", playback="playing")])
+    text = asyncio.run(handle_phrase(_ctx(mass), {"action": "toggle_music", "room": "Душ"}))
+    assert text == "MA: пауза"
+    assert mass.players.pause_calls == ["p1"] and mass.players.play_calls == []
+
+
+def test_toggle_music_plays_when_paused() -> None:
+    mass = _FakeMass([_FakePlayer("p1", "Душ-спикер", playback="paused")])
+    text = asyncio.run(handle_phrase(_ctx(mass), {"action": "toggle_music", "room": "Душ"}))
+    assert text == "MA: играем"
+    assert mass.players.play_calls == ["p1"]
+
+
+def test_whats_playing() -> None:
+    mass = _FakeMass([_FakePlayer("p1", "Душ-спикер", playback="playing")])
+    mass.player_queues.queue = _FakeQueue(_FakeQueueItem("Personal Jesus", "Depeche Mode"))
+    text = asyncio.run(handle_phrase(_ctx(mass), {"action": "whats_playing", "room": "Душ"}))
+    assert text == "MA: сейчас играет «Personal Jesus» — Depeche Mode"
+
+
+def test_whats_playing_nothing() -> None:
+    mass = _FakeMass([_FakePlayer("p1", "Душ-спикер")])
+    text = asyncio.run(handle_phrase(_ctx(mass), {"action": "title", "room": "Душ"}))
+    assert text == "MA: сейчас ничего не играет"
+
+
+def test_whats_playing_paused_queue() -> None:
+    """current_item в очереди есть, но плеер на паузе → «на паузе», не «играет»."""
+    mass = _FakeMass([_FakePlayer("p1", "Душ-спикер", playback="paused")])
+    mass.player_queues.queue = _FakeQueue(_FakeQueueItem("The Model", "Kraftwerk"))
+    text = asyncio.run(handle_phrase(_ctx(mass), {"action": "whats_playing", "room": "Душ"}))
+    assert text == "MA: на паузе «The Model»"
+
+
+def test_ma_next_by_player_name() -> None:
+    mass = _FakeMass([_FakePlayer("p1", "Душ-спикер")])
+    text = asyncio.run(handle_phrase(_ctx(mass), {"action": "ma_next", "player": "Душ-спикер"}))
+    assert text == "ma next OK (Душ-спикер)"
+    assert mass.players.next_calls == ["p1"]
+
+
+def test_ma_volume_set_and_bounds() -> None:
+    mass = _FakeMass([_FakePlayer("p1", "Душ-спикер")])
+    text = asyncio.run(handle_phrase(_ctx(mass), {
+        "action": "ma_volume", "player": "p1", "value": "30",
+    }))
+    assert text == "ma volume_set 30 OK (Душ-спикер)"
+    assert mass.players.volume_calls == [("p1", 30)]
+    bad = asyncio.run(handle_phrase(_ctx(mass), {
+        "action": "ma_volume", "player": "p1", "value": "150",
+    }))
+    assert bad.startswith("ERROR ma_volume")
+
+
+def test_ma_vol_up_dn_step() -> None:
+    mass = _FakeMass([_FakePlayer("p1", "Душ-спикер", volume=15)])
+    up = asyncio.run(handle_phrase(_ctx(mass), {"action": "ma_vol_up", "player": "p1"}))
+    dn = asyncio.run(handle_phrase(_ctx(mass), {"action": "ma_vol_dn", "player": "p1"}))
+    assert "15→25" in up and "15→5" in dn
+    assert mass.players.volume_calls == [("p1", 25), ("p1", 5)]
+
+
+def test_switch_room_transfers_playing() -> None:
+    mass = _FakeMass([
+        _FakePlayer("p1", "Душ-спикер", playback="playing"),
+        _FakePlayer("p2", "Гараж-спикер"),
+    ])
+    text = asyncio.run(handle_phrase(_ctx(mass), {
+        "action": "switch_room", "room": "Душ", "value": "Гараж",
+    }))
+    assert text == "MA: перенёс воспроизведение из «Душ» в «Гараж»"
+    assert mass.player_queues.transfers == [("p1", "p2", True)]
+
+
+def test_switch_transfer_without_playing_source() -> None:
+    mass = _FakeMass([_FakePlayer("p1", "Душ-спикер"), _FakePlayer("p2", "Гараж-спикер")])
+    text = asyncio.run(handle_phrase(_ctx(mass), {
+        "action": "switch_room", "room": "Душ", "value": "Гараж",
+    }))
+    assert text == "ERROR ma transfer: нет играющей комнаты для переноса"
+    assert mass.player_queues.transfers == []
+
+
+def test_unknown_action() -> None:
+    _, ctx = _search_ctx()
+    text = asyncio.run(handle_phrase(ctx, {"action": "favorites_add", "room": "Душ"}))
+    assert text == "ERROR unknown action: favorites_add"
+
+
+if __name__ == "__main__":
+    tests = [v for k, v in sorted(globals().items()) if k.startswith("test_")]
+    for t in tests:
+        t()
+    print(f"OK: {len(tests)} тестов handle_phrase (phrases.py) прошли")
