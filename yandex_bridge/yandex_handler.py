@@ -129,13 +129,16 @@ async def _query(request_id: str | None, body: dict[str, Any], ctx: BridgeContex
             LOGGER.warning("УДЯ query: неизвестный id %s", dev_id)
             continue
         state = await ctx.get_state(room)
+        powered = state.get("powered")
+        if powered is None:
+            powered = state.get("playback", "idle") != "idle"
         out.append(
             {
                 "id": dev_id,
                 "capabilities": [
                     {
                         "type": "devices.capabilities.on_off",
-                        "state": {"instance": "on", "value": True},
+                        "state": {"instance": "on", "value": bool(powered)},
                     },
                     {
                         "type": "devices.capabilities.range",

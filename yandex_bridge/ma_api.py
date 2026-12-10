@@ -84,10 +84,10 @@ async def pause(mass: MusicAssistant, player_id: str) -> bool:
 
 
 def player_state(mass: MusicAssistant, player_id: str) -> dict:
-    """Текущее состояние плеера: volume, playback, available."""
+    """Текущее состояние плеера: volume, playback, powered, available."""
     player = mass.players.get_player(player_id)
     if player is None:
-        return {"volume": 0, "playback": "idle", "available": False}
+        return {"volume": 0, "playback": "idle", "available": False, "powered": False}
     try:
         state = getattr(player, "state", None)
         playback = getattr(state, "value", None) or str(state or "idle")
@@ -95,7 +95,8 @@ def player_state(mass: MusicAssistant, player_id: str) -> dict:
             "volume": int(getattr(player, "volume_level", 0) or 0),
             "playback": playback,
             "available": bool(getattr(player, "available", False)),
+            "powered": getattr(player, "powered", None),
         }
     except Exception as exc:  # noqa: BLE001
         LOGGER.warning("MA player_state(%s) failed: %s", player_id, exc)
-        return {"volume": 0, "playback": "idle", "available": False}
+        return {"volume": 0, "playback": "idle", "available": False, "powered": False}
