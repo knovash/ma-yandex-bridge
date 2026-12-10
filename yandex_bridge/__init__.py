@@ -173,9 +173,7 @@ class YandexBridgeProvider(PluginProvider):
 
         from .context import MassBridgeContext
 
-        self.ctx: MassBridgeContext = MassBridgeContext(
-            uid=self.id_gen_uid, rooms=rooms, mass=self.mass
-        )
+        self.ctx: MassBridgeContext = MassBridgeContext(provider=self)
 
         # подсказка для настройки «Комнаты»: все MA-плееры с их player_id
         try:

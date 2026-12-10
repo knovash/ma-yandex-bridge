@@ -1,17 +1,14 @@
 """Контекст ma_client: комнаты, id устройств, состояния, команды.
 
-Две реализации:
-- YandexBridgeProvider (M2): состояния/команды через mass API (провайдер внутри MA)
-- LocalSimContext (scripts/local_run.py): стенд без MA для отработки релея —
-  состояния статичны, команды печатаются в лог.
+Реализации:
+- MassBridgeContext: провайдер ВНУТРИ MA — комнаты собираются ДИНАМИЧЕСКИ
+  при каждом запросе УДЯ (provider._collect_rooms()), чтобы привязки
+  переживали включение/выключение плееров без рестарта MA
+- LocalSimContext (scripts/local_run.py): стенд без MA для отработки релея
 """
 
 from __future__ import annotations
 
-import logging
-from dataclasses import dataclass, field
-
-import importlib.util
 import logging
 from dataclasses import dataclass, field
 
@@ -38,7 +35,8 @@ class BridgeContext:
 
     def device_id(self, room: str) -> str:
         """Детерминированный id «музыка|uid|room» — совпадает с sa_client."""
-        return music_device_id(self.uid, room)
+        uid = getattr(getattr(self, "provider", None), "id_gen_uid", None) or self.uid
+        return music_device_id(uid, room)
 
     def room_by_device_id(self, dev_id: str) -> str | None:
         """Комната по id устройства (вычислением, без таблицы)."""
@@ -65,7 +63,29 @@ class BridgeContext:
 
 
 class MassBridgeContext(BridgeContext):
-    """Контекст с РЕАЛЬНЫМ MA: состояния и команды через mass API (провайдер внутри MA)."""
+    """Контекст с РЕАЛЬНЫМ MA: комнаты/состояния/команды через mass API.
+
+    rooms — динамическое свойство: при каждом обращении пересобирается
+    через provider._collect_rooms() (плееры включаются/выключаются —
+    привязки следуют за доступностью без рестарта MA).
+    """
+
+    def __init__(self, provider) -> None:
+        super().__init__(uid=provider.id_gen_uid, rooms={}, mass=provider.mass)
+        self.provider = provider
+
+    @property
+    def rooms(self) -> dict[str, str]:
+        """room -> player_id, пересобирается при каждом обращении."""
+        try:
+            return self.provider._collect_rooms()
+        except Exception as exc:  # noqa: BLE001
+            LOGGER.warning("rooms collection failed: %s", exc)
+            return {}
+
+    @rooms.setter
+    def rooms(self, value: dict[str, str]) -> None:
+        """No-op: rooms динамические (родительский __init__ присваивает {})."""
 
     async def get_state(self, room: str) -> dict:
         player_id = self.rooms.get(room)
