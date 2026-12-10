@@ -417,11 +417,61 @@ def test_config_entries_include_channel_source_dropdown() -> None:
     assert order is not None, "entry «Порядок каналов 1–9» остаётся на месте"
 
 
+# --- тесты закладок страницы (каркас как pageOuter java sa_client) ------------
+
+
+def test_page_shell_tabs_on_all_pages() -> None:
+    """Шапка + три закладки на всех страницах; активная = текущая."""
+    srv = _server(_FakeCtx(provider=None, players=[]))
+    root = asyncio.run(srv._handle_root(_FakeRequest())).text
+    cmds = asyncio.run(srv._handle_commands(_FakeRequest())).text
+    bt = asyncio.run(srv._handle_btremote(_FakeRequest())).text
+    for page in (root, cmds, bt):
+        assert 'class="lms-header"' in page and "Music Assistant Yandex Bridge" in page
+        for href, title in (
+            ("/", "General"),
+            ("/commands", "Свои команды"),
+            ("/btremote", "BT remote"),
+        ):
+            assert f'href="{href}">{title}</a>' in page
+    assert 'class="lms-tab active" href="/">General</a>' in root
+    assert 'class="lms-tab active" href="/commands">Свои команды</a>' in cmds
+    assert 'class="lms-tab active" href="/btremote">BT remote</a>' in bt
+
+
+def test_commands_page_lists_localcommands() -> None:
+    """«Свои команды» — таблица localcommands: фраза / action / что делает."""
+    srv = _server(_FakeCtx(provider=None, players=[]))
+    page = asyncio.run(srv._handle_commands(_FakeRequest())).text
+    assert "<th>Фраза (сказать Алисе)</th>" in page
+    for action in (
+        "toggle_music",
+        "next",
+        "whats_playing_text",
+        "switch_here",
+        "switch_room",
+        "spotify_artist",
+        "favorite_name",
+    ):
+        assert f"<code>{action}</code>" in page, f"action {action} в таблице команд"
+
+
+def test_btremote_page_lists_keys() -> None:
+    """«BT remote» — раскладка кнопок пульта + поддерживаемые пульты."""
+    srv = _server(_FakeCtx(provider=None, players=[]))
+    page = asyncio.run(srv._handle_btremote(_FakeRequest())).text
+    assert "<th>Кнопка пульта</th>" in page
+    assert "<b>OK</b>" in page and "Play / Pause" in page
+    assert "<b>Home</b>" in page and "«Что играет»" in page
+    for remote in ("G20S PRO", "ATV Remote 3", "BPR2S"):
+        assert remote in page
+
+
 def main() -> None:
     tests = [v for k, v in sorted(globals().items()) if k.startswith("test_")]
     for t in tests:
         t()
-    print(f"OK: {len(tests)} тестов (:8888 комнаты + источник каналов 1–9) прошли")
+    print(f"OK: {len(tests)} тестов (:8888 комнаты + каналы + закладки General/Свои команды/BT remote) прошли")
 
 
 if __name__ == "__main__":

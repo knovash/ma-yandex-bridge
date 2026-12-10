@@ -74,6 +74,78 @@ AUTH_POLL_ATTEMPTS = 60
 # УДЯ API: комнаты и устройства владельца (как sa_client Yandex.java)
 YANDEX_IOT_INFO_URL = "https://api.iot.yandex.net/v1.0/user/info"
 
+PAGE_TITLE = "Music Assistant Yandex Bridge"
+# ряд закладок в шапке (как pageOuter java sa_client): General = статус-страница
+PAGE_TABS = (
+    ("/", "General"),
+    ("/commands", "Свои команды"),
+    ("/btremote", "BT remote"),
+)
+# раскладка кнопок BT-пультов рутованных станций (как renderBtSettings sa_client)
+BT_REMOTE_KEYS = (
+    ("OK", "Play / Pause"),
+    ("VOL+ / VOL−", "Громкость плеера комнаты +/−"),
+    ("◀ (влево)", "Предыдущий трек"),
+    ("▶ (вправо)", "Следующий трек"),
+    ("▲ (вверх)", "Предыдущий канал"),
+    ("▼ (вниз)", "Следующий канал"),
+    ("Home", "«Переключи сюда» (музыку в эту комнату)"),
+    ("Search", "«Что играет» (голосовой ответ)"),
+    ("1 … 9, 0", "Каналы №1…№10"),
+)
+
+
+def _page_shell(active: str, subheader: str, inner: str) -> str:
+    """Каркас страницы как в java sa_client (PageIndex.pageOuter): тёмная шапка,
+    ряд закладок .lms-tabs (активная подсвечена), подзаголовок страницы и белый
+    контейнер контента."""
+    tabs = "".join(
+        f'<a class="lms-tab{" active" if href == active else ""}" '
+        f'href="{href}">{html_mod.escape(title)}</a>'
+        for href, title in PAGE_TABS
+    )
+    return f"""<!doctype html><html lang="ru"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>{PAGE_TITLE}</title><style>
+body{{font-family:Arial,Helvetica,sans-serif;font-size:13px;color:#333;margin:0;padding:0;background:#f4f4f4}}
+.lms-header{{background:#222;padding:10px 20px;color:#fff;display:flex;align-items:center}}
+.lms-header h1{{font-size:18px;margin:0;font-weight:normal;letter-spacing:1px}}
+.lms-tabs{{background:#333;padding:0 20px;display:flex;flex-wrap:wrap;gap:2px}}
+.lms-tab{{padding:8px 15px;color:#ccc;background:#444;font-size:12px;cursor:pointer;border-bottom:2px solid transparent;text-decoration:none}}
+.lms-tab:hover{{color:#fff;background:#4d4d4d}}
+.lms-tab.active{{background:#555;color:#fff;border-bottom:2px solid #fff}}
+.lms-subheader{{background:#555;color:#fff;padding:8px 20px;font-weight:bold;font-size:14px}}
+.lms-container{{background:#fff;margin:20px;padding:20px;border:1px solid #ccc;box-shadow:0 1px 3px rgba(0,0,0,0.1)}}
+fieldset{{border:1px solid #ccc;margin-bottom:20px;padding:15px}}
+legend{{font-weight:bold;color:#333;padding:0 5px;font-size:14px}}
+table{{border-collapse:collapse;background:#fff}}
+td{{border:1px solid #ddd;padding:8px 10px;vertical-align:top}}
+td:first-child{{font-weight:bold;color:#444;width:250px}}
+th{{border:1px solid #ddd;padding:6px 10px;background:#eee;text-align:left}}
+a{{color:#005a9e;text-decoration:none}} a:hover{{text-decoration:underline}}
+p{{margin:8px 0}}
+code{{background:#f0f0f0;padding:1px 5px;border-radius:3px}}
+.btn{{display:inline-block;background:#4a76a8;color:#fff;padding:8px 18px;border-radius:4px;cursor:pointer}}
+.btn:hover{{background:#3d6288;text-decoration:none}}
+.btn-s{{padding:2px 10px;border:1px solid #4a76a8;background:#eef3fa;color:#333;border-radius:4px;cursor:pointer}}
+select{{padding:4px;font-size:13px}}
+h3{{margin:4px 0 12px}} small{{color:#888}}
+</style></head><body>
+<div class="lms-header"><h1>{PAGE_TITLE}</h1></div>
+<div class="lms-tabs">{tabs}</div>
+<div class="lms-subheader">{html_mod.escape(subheader)}</div>
+<div class="lms-container">{inner}
+</div></body></html>"""
+
+
+def _cmd_row(phrase: str, action: str, what: str) -> str:
+    """Строка таблицы «Свои команды»: фраза | action /cmd | описание."""
+    return (
+        f"<tr><td>{html_mod.escape(phrase)}</td>"
+        f"<td><code>{html_mod.escape(action)}</code></td>"
+        f"<td>{html_mod.escape(what)}</td></tr>"
+    )
+
 
 class PhraseServer:
     """aiohttp-сервер /cmd внутри MA ( host-network → станции бьют напрямую)."""
@@ -93,6 +165,8 @@ class PhraseServer:
         app.router.add_post("/rooms", self._handle_room_set)
         app.router.add_post("/channels", self._handle_channel_set)
         app.router.add_get("/", self._handle_root)
+        app.router.add_get("/commands", self._handle_commands)
+        app.router.add_get("/btremote", self._handle_btremote)
         self._runner = web.AppRunner(app)
         try:
             await self._runner.setup()
@@ -167,31 +241,91 @@ class PhraseServer:
         rooms_cell = html_mod.escape(
             ", ".join(yandex_rooms) or ", ".join(self.ctx.rooms) or "нет"
         )
-        page = f"""<!doctype html><html lang=ru><head><meta charset=utf-8>
-<meta name=viewport content="width=device-width, initial-scale=1">
-<title>Music Assistant Yandex Bridge — статус</title><style>
-body{{font-family:Arial,Helvetica,sans-serif;font-size:14px;color:#222;background:#f7f7f7;margin:0;padding:16px}}
-table{{border-collapse:collapse;background:#fff;box-shadow:0 1px 3px #0002}}
-td{{border:1px solid #ddd;padding:8px 10px;vertical-align:top}}
-td:first-child{{font-weight:bold;color:#444;width:200px}}
-th{{border:1px solid #ddd;padding:6px 10px;background:#eee;text-align:left}}
-a{{color:#005a9e;text-decoration:none}} a:hover{{text-decoration:underline}}
-.btn{{display:inline-block;background:#4a76a8;color:#fff;padding:8px 18px;border-radius:4px;cursor:pointer}}
-.btn:hover{{background:#3d6288;text-decoration:none}}
-.btn-s{{padding:2px 10px;border:1px solid #4a76a8;background:#eef3fa;color:#333;border-radius:4px;cursor:pointer}}
-select{{padding:4px;font-size:13px}}
-h3{{margin:4px 0 12px}} small{{color:#888}}
-</style></head><body>
-<h3>Music Assistant Yandex Bridge</h3>
-<table>
+        page = _page_shell(
+            "/",
+            "General — статус моста",
+            f"""<table>
 <tr><td><b>Yandex</b></td><td>{yandex_cell}</td></tr>
 <tr><td><b>Облако (WS sa_server)</b></td><td>{cloud_cell}</td></tr>
 <tr><td><b>Комнаты УДЯ</b></td><td>{rooms_cell}</td></tr>
 <tr><td><b>Каналы</b></td><td>{self._channels_html()}</td></tr>
 <tr><td><b>Плееры MA</b></td><td>{self._players_html(yandex_rooms)}</td></tr>
-</table>
-</body></html>"""
+</table>""",
+        )
         return web.Response(text=page, content_type="text/html")
+
+    async def _handle_commands(self, request: web.Request) -> web.Response:
+        """GET /commands — справочник «Свои команды Алисы» (фича localcommands
+        рутованных станций: фраза перехватывается на колонке → GET /cmd).
+        Пока только справка, без настроек."""
+        rows = "".join(
+            _cmd_row(phrase, action, what)
+            for phrase, action, what in (
+                ("«музыка»", "toggle_music", "включить/выключить музыку комнаты (тумблер)"),
+                ("«включи музыку»", "play", "играть на плеере комнаты"),
+                ("«пауза»", "pause", "пауза плеера комнаты"),
+                ("«дальше»", "next", "следующий трек плейлиста"),
+                ("«назад»", "prev", "предыдущий трек"),
+                ("«громкость сорок»", "volume", "громкость комнаты (value 0–100)"),
+                ("«что играет»", "whats_playing_text", "голосовой ответ, что играет в комнате"),
+                ("«переключи сюда»", "switch_here", "перенести играющую музыку в комнату колонки"),
+                (
+                    "«переключи музыку в/на X»",
+                    "switch_room",
+                    "перенести музыку в комнату X (комната УДЯ или имя плеера, нечётко)",
+                ),
+                ("«спотифай X»", "spotify_artist", "включить исполнителя X на плеере комнаты"),
+                (
+                    "«спотифай X альбом/трек/плейлист Y»",
+                    "spotify_album / spotify_track / spotify_playlist",
+                    "поиск и включение альбома/трека/плейлиста",
+                ),
+                ("«избранное X»", "favorite_name", "закладка Избранного MA по названию (нечётко)"),
+            )
+        )
+        inner = (
+            "<fieldset><legend><b>Свои команды Алисы</b></legend>"
+            "<p>Фразы распознаются на самой колонке (рут-станция перехватывает локальное "
+            "распознавание) — срабатывают быстрее ответа облака и работают без подписок. "
+            "Действуют на плеер комнаты, в которой стоит колонка (как в УДЯ), ответ "
+            "озвучивается станцией.</p>"
+            "<table border=1 cellpadding=4 cellspacing=0 style=\"width:100%\">"
+            "<tr><th>Фраза (сказать Алисе)</th><th>action /cmd</th><th>Что делает</th></tr>"
+            f"{rows}</table></fieldset>"
+        )
+        return web.Response(
+            text=_page_shell("/commands", "Свои команды Алисы", inner),
+            content_type="text/html",
+        )
+
+    async def _handle_btremote(self, request: web.Request) -> web.Response:
+        """GET /btremote — раскладка кнопок BT-пультов рутованных станций
+        (как renderBtSettings sa_client). Пока только справка, без настроек."""
+        rows = "".join(
+            f"<tr><td><b>{html_mod.escape(btn)}</b></td>"
+            f"<td>{html_mod.escape(cmd)}</td></tr>"
+            for btn, cmd in BT_REMOTE_KEYS
+        )
+        inner = (
+            "<fieldset><legend><b>BT пульт</b></legend>"
+            "<h3>Стандартная раскладка кнопок BT-пульта</h3>"
+            "<p>Раскладка одинакова для всех пультов, подключённых к рутованным станциям. "
+            "Если на пульте реально нет какой-то кнопки — её команда просто недоступна.</p>"
+            "<table border=1 cellpadding=4 cellspacing=0 style=\"width:100%\">"
+            "<tr><th>Кнопка пульта</th><th>Команда</th></tr>"
+            f"{rows}</table><br>"
+            "<p><b>Поддерживаемые пульты</b> (подключение кнопкой «Подключить пульт» "
+            "в списке станций или bt-connect.sh на колонке):</p>"
+            "<ul><li><b>G20S PRO</b></li><li><b>ATV Remote 3</b></li>"
+            "<li><b>BPR2S</b></li></ul>"
+            "<p><b>Подключение нового пульта:</b> переведите пульт в режим сопряжения "
+            "(LED мигает) → колонка пикнет (один длинный бип) = подключено.</p>"
+            "</fieldset>"
+        )
+        return web.Response(
+            text=_page_shell("/btremote", "BT remote", inner),
+            content_type="text/html",
+        )
 
     def _bindings_by_pid(self) -> dict[str, str]:
         """RAW-привязки {player_id: комната} для страницы (fallback/sim — инверт ctx.rooms)."""
