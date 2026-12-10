@@ -108,9 +108,28 @@ async def pause(mass: MusicAssistant, player_id: str) -> bool:
 
 
 async def radio_favorites(mass: MusicAssistant, limit: int = 9) -> list:
-    """Избранные радио MA (Discover → Favorite Radio station), порядок как в списке UI."""
+    """Избранные радио MA (Discover → Favorite Radio station), порядок как в списке UI.
+
+    ma_client работает в двух режимах, и «mass» в них разные:
+    - standalone: MusicAssistantClient → mass.music.radios.library_items;
+    - интегрированный (внутри сервера MA): серверный MusicAssistant, у его
+      MusicController НЕТ атрибута .radios (регрессия 10.12: «'MusicController'
+      object has no attribute 'radios'») → серверный эквивалент:
+      mass.music.get_controller(MediaType.RADIO).library_items.
+    Сортировка по умолчанию у обоих — sort_name (= порядок списка в UI MA).
+    """
     try:
-        items = await mass.music.radios.library_items(favorite=True)
+        music = getattr(mass, "music", None)
+        radios = getattr(music, "radios", None)
+        if radios is not None:
+            items = await radios.library_items(favorite=True)
+        elif music is not None:
+            from music_assistant_models.enums import MediaType  # noqa: PLC0415
+
+            items = await music.get_controller(MediaType.RADIO).library_items(favorite=True)
+        else:
+            LOGGER.warning("MA radio_favorites: у mass нет .music")
+            return []
         return list(items or [])[:limit]
     except Exception as exc:  # noqa: BLE001
         LOGGER.warning("MA radio_favorites failed: %s", exc)

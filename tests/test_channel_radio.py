@@ -142,6 +142,42 @@ def test_channel_beyond_nine_plays_nth_favorite() -> None:
     assert mass.player_queues.played == [("p1", favorites[11].uri)]
 
 
+def _install_models_stub() -> None:
+    """Заглушка music_assistant_models.enums (в тестовом окружении пакет не установлен)."""
+    import types
+
+    enums = types.ModuleType("music_assistant_models.enums")
+
+    class _MediaType:
+        RADIO = "radio"
+
+    enums.MediaType = _MediaType
+    models = types.ModuleType("music_assistant_models")
+    models.enums = enums
+    sys.modules.setdefault("music_assistant_models", models)
+    sys.modules.setdefault("music_assistant_models.enums", enums)
+
+
+class _FakeServerMusic:
+    """Серверный MusicController: атрибута .radios НЕТ, есть get_controller(MediaType.RADIO)."""
+
+    def __init__(self, radios: _FakeRadios) -> None:
+        self._radios = radios
+
+    def get_controller(self, media_type):
+        return self._radios
+
+
+def test_radio_favorites_server_mode() -> None:
+    """Интегрированный режим: масс без .music.radios → get_controller(MediaType.RADIO)."""
+    _install_models_stub()
+    favorites = [_FakeRadio("Radio server", "radio://srv/1")]
+    mass = _FakeMass({"p1": _FakePlayer("p1")}, [])
+    mass.music = _FakeServerMusic(_FakeRadios(favorites))
+    assert asyncio.run(play_radio_channel(mass, "p1", 1)) is True
+    assert mass.player_queues.played == [("p1", "radio://srv/1")]
+
+
 def test_do_command_absolute_channel_routes_to_radio() -> None:
     mass, favorites = _mass_with_favorites(9)
     ctx = MassBridgeContext(_FakeProvider(mass))
@@ -165,6 +201,7 @@ if __name__ == "__main__":
     test_channel_clamps_to_available_favorites()
     test_channel_out_of_range_and_empty_favorites()
     test_channel_beyond_nine_plays_nth_favorite()
+    test_radio_favorites_server_mode()
     test_do_command_absolute_channel_routes_to_radio()
     test_do_command_relative_channel_keeps_next_prev()
-    print("OK: каналы УДЯ 1..9 → Избранное радио MA; relative ±1 → next/prev трека")
+    print("OK: каналы УДЯ 1..9 → Избранное радио MA (клиент и сервер); relative ±1 → next/prev трека")
