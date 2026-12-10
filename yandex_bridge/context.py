@@ -111,14 +111,15 @@ class MassBridgeContext(BridgeContext):
                 continue
             player = self._player_by_id(pid)
             available = getattr(player, "available", None) if player is not None else None
-            state = getattr(player, "state", None) if player is not None else None
-            state_val = getattr(state, "value", None) or str(state) if state is not None else None
-            LOGGER.info(
-                "find_playing: room=%s pid=%s available=%r state=%r",
-                room, pid, available, state_val,
-            )
             if player is None or not available:
                 continue
+            # Отрисовка состояния через playback_state (как в sa_client: isPlaying())
+            playback_state = getattr(player, "playback_state", None)
+            state_val = playback_state.value if playback_state else None
+            LOGGER.info(
+                "find_playing: room=%s pid=%s available=%r state_val=%s",
+                room, pid, available, state_val,
+            )
             if state_val == "playing":
                 LOGGER.info("find_playing: НАЙДЕНА играющая комната %s (%s)", room, pid)
                 return pid
@@ -161,9 +162,13 @@ class MassBridgeContext(BridgeContext):
                     value = max(1, min(100, cur + int(value or 0)))
                 return await ma_api.volume_set(self.mass, player_id, int(value))
             if instance == "channel":
-                if (value or 0) > 0:
-                    return await ma_api.next_track(self.mass, player_id)
-                return await ma_api.previous_track(self.mass, player_id)
+                if relative:
+                    if (value or 0) > 0:
+                        return await ma_api.next_track(self.mass, player_id)
+                    return await ma_api.previous_track(self.mass, player_id)
+                # абсолютный канал 1..9 → N-е радио из Избранного MA
+                # (Discover → Favorite Radio station)
+                return await ma_api.play_radio_channel(self.mass, player_id, int(value or 0))
             if instance == "on":
                 if value:
                     # включение: если другая комната уже играет — присоединяем

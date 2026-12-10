@@ -2,7 +2,10 @@
 
 Пути из облака (sa_server пересылает as-is):
 - GET  /v1.0/user/devices        → список устройств ma_client (его комнаты)
-- POST /v1.0/user/devices/query  → состояния (volume, on, pause)
+- POST /v1.0/user/devices/query  → состояния (volume, on); ТОЛЬКО объявленные
+  capabilities (паритет с прод-sa_client), request_id — эхо X-Request-Id
+  (релей шлёт заголовки строкой-дампом «name=[v]» — чистим скобки, иначе
+  Яндекс может отбросить ответ целиком и состояния в УДЯ не обновятся)
 - POST /v1.0/user/devices/action → команды (volume_set, channel next/prev, on_off)
 - DELETE/POST /v1.0/user/unlink  → сброс состояния ma_client
 
@@ -47,7 +50,7 @@ async def handle_envelope(envelope: dict[str, Any], ctx: BridgeContext) -> dict[
     LOGGER.info("УДЯ %s %s (request_id=%s)", method, path, request_id)
 
     if path == "/v1.0/user/devices":
-        response = await _user_devices(ctx)
+        response = await _user_devices(ctx, request_id)
     elif path == "/v1.0/user/devices/query":
         response = await _query(request_id, body, ctx)
     elif path == "/v1.0/user/devices/action":
@@ -76,7 +79,6 @@ def _device_json(ctx: BridgeContext, room: str) -> dict[str, Any]:
         "capabilities": [
             {
                 "type": "devices.capabilities.range",
-                "state": {"instance": "volume"},
                 "retrievable": True,
                 "reportable": True,
                 "parameters": {
@@ -87,7 +89,6 @@ def _device_json(ctx: BridgeContext, room: str) -> dict[str, Any]:
             },
             {
                 "type": "devices.capabilities.range",
-                "state": {"instance": "channel"},
                 "retrievable": True,
                 "reportable": True,
                 "parameters": {
@@ -98,7 +99,6 @@ def _device_json(ctx: BridgeContext, room: str) -> dict[str, Any]:
             },
             {
                 "type": "devices.capabilities.on_off",
-                "state": {"instance": "on"},
                 "retrievable": True,
                 "reportable": True,
                 "parameters": {"instance": "on", "random_access": False},
@@ -108,11 +108,11 @@ def _device_json(ctx: BridgeContext, room: str) -> dict[str, Any]:
     }
 
 
-async def _user_devices(ctx: BridgeContext) -> dict[str, Any]:
+async def _user_devices(ctx: BridgeContext, request_id: str | None = None) -> dict[str, Any]:
     """Список устройств ma_client — только его комнаты."""
     devices = [_device_json(ctx, room) for room in ctx.rooms]
     LOGGER.info("УДЯ /user/devices: %d устройств (%s)", len(devices), ", ".join(ctx.rooms))
-    return {"request_id": None, "payload": {"devices": devices}}
+    return {"request_id": request_id, "payload": {"devices": devices}}
 
 
 # --- /query и /action -----------------------------------------------------------
@@ -130,6 +130,13 @@ async def _query(request_id: str | None, body: dict[str, Any], ctx: BridgeContex
             continue
         state = await ctx.get_state(room)
         playing = state.get("playback") == "playing"
+        LOGGER.info(
+            "УДЯ query %s: on=%s volume=%s playback=%s",
+            room, playing, state.get("volume"), state.get("playback"),
+        )
+        # паритет с прод-sa_client: возвращаем ТОЛЬКО объявленные в списке
+        # устройств capabilities (on_off, volume, channel); необъявленный
+        # toggle-pause Яндекс игнорирует/может отбросить весь ответ
         out.append(
             {
                 "id": dev_id,
@@ -143,11 +150,8 @@ async def _query(request_id: str | None, body: dict[str, Any], ctx: BridgeContex
                         "state": {"instance": "volume", "value": state["volume"]},
                     },
                     {
-                        "type": "devices.capabilities.toggle",
-                        "state": {
-                            "instance": "pause",
-                            "value": state["playback"] == "paused",
-                        },
+                        "type": "devices.capabilities.range",
+                        "state": {"instance": "channel", "value": 1},
                     },
                 ],
             }
@@ -200,16 +204,23 @@ async def _action(request_id: str | None, body: dict[str, Any], ctx: BridgeConte
 
 
 def _request_id(headers: Any) -> str | None:
-    """X-Request-Id из заголовков конверта (УДЯ требует вернуть в ответе)."""
+    """X-Request-Id из заголовков конверта (УДЯ требует вернуть в ответе).
+
+    Релей (sa_server) передаёт headers СТРОКОЙ-дампом «name=[v1, v2]; name2=[v]»:
+    значение в квадратных скобках. Чистим []"' и пробелы по краям — Яндекс ждёт
+    сырой request_id, с мусорной "[" ответы могут отбрасываться целиком
+    (состояния в УДЯ не обновляются).
+    """
+    clean = lambda raw: str(raw).strip().strip('[]"\' ').split(",")[0].strip() or None
     if isinstance(headers, dict):
         for key, value in headers.items():
             if key.lower() == "x-request-id":
                 if isinstance(value, str):
-                    return value
+                    return clean(value)
                 if isinstance(value, list) and value:
-                    return str(value[0])
+                    return clean(value[0])
     if isinstance(headers, str) and "x-request-id" in headers.lower():
-        match = re.search(r"x-request-id=([^,\]]+)", headers, re.IGNORECASE)
+        match = re.search(r"x-request-id=([^;]+)", headers, re.IGNORECASE)
         if match:
-            return match.group(1).strip().strip("}")
+            return clean(match.group(1))
     return None

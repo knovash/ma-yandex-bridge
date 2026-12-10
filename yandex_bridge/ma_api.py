@@ -9,7 +9,7 @@ self.mass.players.* (вместо WS-клиента MaClient из sa_client).
 - @api_command("players/cmd/next")        → cmd_next_track(player_id)
 - @api_command("players/cmd/previous")    → cmd_previous_track(player_id)
 - @api_command("players/cmd/play|pause")  → cmd_play / cmd_pause
-- mass.players.get_player(player_id) → Player (.state, .volume_level, .available, .name)
+- mass.players.get_player(player_id) → Player (.playback_state, .volume_level, .available, .name)
 """
 
 from __future__ import annotations
@@ -107,19 +107,91 @@ async def pause(mass: MusicAssistant, player_id: str) -> bool:
         return False
 
 
+async def radio_favorites(mass: MusicAssistant, limit: int = 9) -> list:
+    """Избранные радио MA (Discover → Favorite Radio station), порядок как в списке UI."""
+    try:
+        items = await mass.music.radios.library_items(favorite=True)
+        return list(items or [])[:limit]
+    except Exception as exc:  # noqa: BLE001
+        LOGGER.warning("MA radio_favorites failed: %s", exc)
+        return []
+
+
+async def play_media(mass: MusicAssistant, player_id: str, uri: str) -> bool:
+    """Играть медиа по uri на плеере (queue_id плеера == player_id)."""
+    try:
+        try:
+            from music_assistant_models.enums import QueueOption  # noqa: PLC0415
+
+            option = QueueOption.PLAY
+        except ImportError:  # standalone-загрузка вне MA (тесты)
+            option = "play"
+        await mass.player_queues.play_media(player_id, uri, option)
+        return True
+    except Exception as exc:  # noqa: BLE001
+        LOGGER.warning("MA play_media(%s, %s) failed: %s", player_id, uri, exc)
+        return False
+
+
+async def play_radio_channel(mass: MusicAssistant, player_id: str, channel: int) -> bool:
+    """Цифровой канал УДЯ → N-е радио из Избранного MA (Discover → Favorite Radio station).
+
+    Каналы 1..9 соответствуют первым 9 позициям списка; если избранных меньше,
+    чем номер канала, играется последнее доступное.
+    """
+    channel = int(channel or 0)
+    if channel < 1:
+        LOGGER.warning("radio channel %s < 1 — игнор", channel)
+        return False
+    favorites = await radio_favorites(mass, limit=max(channel, 9))
+    if not favorites:
+        LOGGER.warning("radio channel %s: избранных радио нет", channel)
+        return False
+    radio = favorites[min(channel, len(favorites)) - 1]
+    uri = getattr(radio, "uri", None)
+    name = getattr(radio, "name", uri)
+    LOGGER.info("radio channel %s → %s (%s)", channel, name, uri)
+    if not uri:
+        LOGGER.warning("radio channel %s: у «%s» нет uri", channel, name)
+        return False
+    return await play_media(mass, player_id, uri)
+
+
 def player_state(mass: MusicAssistant, player_id: str) -> dict:
-    """Текущее состояние плеера: volume, playback, powered, available."""
+    """Текущее состояние плеера: volume, playback, powered, available.
+
+    ВАЖНО: состояние читается через player.playback_state (УДЯ on = «играет
+    ли сейчас»). Устаревший player.state возвращает repr Player-объекта —
+    та же ловушка, что в _find_playing_other (см. план 2026-12-10).
+    Плеер в синхрогруппе (synced_to) считается играющим, если играет лидер:
+    после group() follower может ещё не получить собственный PLAYING.
+    """
     player = mass.players.get_player(player_id)
     if player is None:
         return {"volume": 0, "playback": "idle", "available": False, "powered": False}
     try:
-        state = getattr(player, "state", None)
-        playback = getattr(state, "value", None) or str(state or "idle")
+        playback_state = getattr(player, "playback_state", None)
+        playback = playback_state.value if playback_state is not None else "idle"
+        if playback != "playing":
+            synced_to = getattr(player, "synced_to", None)
+            if synced_to:
+                leader = mass.players.get_player(synced_to)
+                leader_state = getattr(leader, "playback_state", None) if leader else None
+                leader_playing = bool(
+                    leader_state is not None and leader_state.value == "playing"
+                )
+                LOGGER.info(
+                    "player_state(%s): playback=%s synced_to=%s leader_playing=%s",
+                    player_id, playback, synced_to, leader_playing,
+                )
+                if leader_playing:
+                    playback = "playing"
+        playing = playback == "playing"
         return {
             "volume": int(getattr(player, "volume_level", 0) or 0),
             "playback": playback,
             "available": bool(getattr(player, "available", False)),
-            "powered": getattr(player, "powered", None),
+            "powered": playing,
         }
     except Exception as exc:  # noqa: BLE001
         LOGGER.warning("MA player_state(%s) failed: %s", player_id, exc)
