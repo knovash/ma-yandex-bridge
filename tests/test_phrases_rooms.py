@@ -421,14 +421,21 @@ def test_config_entries_include_channel_source_dropdown() -> None:
 
 
 def test_page_shell_tabs_on_all_pages() -> None:
-    """Шапка + пять закладок на всех страницах; активная = текущая."""
+    """Шапка + десять закладок на всех страницах; активная = текущая."""
     srv = _server(_FakeCtx(provider=None, players=[]))
-    root = asyncio.run(srv._handle_root(_FakeRequest())).text
-    cmds = asyncio.run(srv._handle_commands(_FakeRequest())).text
-    bt = asyncio.run(srv._handle_btremote(_FakeRequest())).text
-    stations = asyncio.run(srv._handle_stations(_FakeRequest())).text
-    tasker = asyncio.run(srv._handle_tasker(_FakeRequest())).text
-    for page in (root, cmds, bt, stations, tasker):
+    pages = {
+        "/": asyncio.run(srv._handle_root(_FakeRequest())).text,
+        "/commands": asyncio.run(srv._handle_commands(_FakeRequest())).text,
+        "/btremote": asyncio.run(srv._handle_btremote(_FakeRequest())).text,
+        "/stations": asyncio.run(srv._handle_stations(_FakeRequest())).text,
+        "/tasker": asyncio.run(srv._handle_tasker(_FakeRequest())).text,
+        "/settings_buttons": asyncio.run(srv._handle_buttons(_FakeRequest())).text,
+        "/settings_voice": asyncio.run(srv._handle_voice(_FakeRequest())).text,
+        "/ya_cookies": asyncio.run(srv._handle_ya_cookies(_FakeRequest())).text,
+        "/requests": asyncio.run(srv._handle_requests(_FakeRequest())).text,
+        "/settings": asyncio.run(srv._handle_tests(_FakeRequest())).text,
+    }
+    for page in pages.values():
         assert 'class="lms-header"' in page and "Music Assistant Yandex Bridge" in page
         for href, title in (
             ("/", "General"),
@@ -436,13 +443,15 @@ def test_page_shell_tabs_on_all_pages() -> None:
             ("/btremote", "BT remote"),
             ("/stations", "root Ястанции"),
             ("/tasker", "Tasker"),
+            ("/settings_buttons", "Устройства-Действия"),
+            ("/settings_voice", "Голосовые уведомления"),
+            ("/ya_cookies", "cookies яндекс"),
+            ("/requests", "Голосовые запросы"),
+            ("/settings", "тесты"),
         ):
             assert f'href="{href}">{title}</a>' in page
-    assert 'class="lms-tab active" href="/">General</a>' in root
-    assert 'class="lms-tab active" href="/commands">Свои команды</a>' in cmds
-    assert 'class="lms-tab active" href="/btremote">BT remote</a>' in bt
-    assert 'class="lms-tab active" href="/stations">root Ястанции</a>' in stations
-    assert 'class="lms-tab active" href="/tasker">Tasker</a>' in tasker
+    for href, page in pages.items():
+        assert f'class="lms-tab active" href="{href}"' in page, href
 
 
 def test_commands_page_lists_localcommands() -> None:
@@ -498,11 +507,77 @@ def test_tasker_page_stub() -> None:
     assert "<form" not in page, "форм нет — логики ещё нет"
 
 
+def test_buttons_page_stub() -> None:
+    """«Устройства-Действия» — заглушка: 10 тумблеров SettingsButtons disabled."""
+    srv = _server(_FakeCtx(provider=None, players=[]))
+    page = asyncio.run(srv._handle_buttons(_FakeRequest())).text
+    for key in (
+        "TOGGLE_BUTTON_SWITCH_HERE",
+        "TOGGLE_BUTTON_WHAT_PLAYS",
+        "TOGGLE_BUTTON_NEXT",
+        "TOGGLE_BUTTON_CONNECT_REMOTE",
+    ):
+        assert f"name={key} disabled" in page, key
+    assert "Переключи сюда" in page and "Подключи пульт" in page
+    assert page.count(" disabled") >= 10, "все 10 тумблеров неактивны"
+    assert "<form" not in page, "форм нет — логики ещё нет"
+
+
+def test_voice_page_stub() -> None:
+    """«Голосовые уведомления» — заглушка: тумблеры + числа SettingsVoice."""
+    srv = _server(_FakeCtx(provider=None, players=[]))
+    page = asyncio.run(srv._handle_voice(_FakeRequest())).text
+    assert "VOICE_TOGGLE_VOICE_TO_LMS" in page
+    assert "VOICE_TOGGLE_LMS_SAY_CHANNEL_NAME" in page
+    assert "VOICE_VALUE_DELAY_AFTER_NOTIFICATION" in page
+    assert "value=2000" in page, "default задержки 2000 мс как в java-enum"
+    assert "VOICE_VALUE_WAIT_FOR_NOTIFICATION_COMPLITED" in page and "value=15" in page
+    assert "<form" not in page, "форм нет — логики ещё нет"
+
+
+def test_ya_cookies_page_stub() -> None:
+    """«cookies яндекс» — заглушка: поле кук, QR-вход, справка как в PageYaCookies."""
+    srv = _server(_FakeCtx(provider=None, players=[]))
+    page = asyncio.run(srv._handle_ya_cookies(_FakeRequest())).text
+    assert "Ключ из cookie Яндекса" in page
+    assert "textarea" in page and "ya_cookies" in page
+    assert "Войти по коду с телефона" in page and "ya_qr_code" in page
+    assert "Session_id" in page, "список нужных кук в справке"
+    assert "Как найти ключ" in page and "Безопасность" in page
+    assert " disabled" in page and "<form" not in page
+
+
+def test_requests_page_stub() -> None:
+    """«Голосовые запросы» — заглушка: журнал «включи …» пуст."""
+    srv = _server(_FakeCtx(provider=None, players=[]))
+    page = asyncio.run(srv._handle_requests(_FakeRequest())).text
+    assert "История запросов «включи …»" in page
+    assert "monospace" in page and "пока пусто" in page
+    assert "<form" not in page
+
+
+def test_tests_page_stub() -> None:
+    """«тесты» — заглушка: тумблеры/число/строки Settings, disabled."""
+    srv = _server(_FakeCtx(provider=None, players=[]))
+    page = asyncio.run(srv._handle_tests(_FakeRequest())).text
+    assert "name=TOGGLE_WAKE disabled" in page
+    assert "TOGGLE_HLS_CHECK" in page and "(не активно)" in page
+    assert "VALUE_LOG_RESET_DAYS" in page and "value=5" in page
+    assert "STRING_DEFAULT_CHANNEL" in page and 'value="1"' in page
+    assert "STRING_DEFAULT_LINK" in page
+    assert "opml.radiotime.com" in page
+    assert "<form" not in page, "форм нет — логики ещё нет"
+
+
 def main() -> None:
     tests = [v for k, v in sorted(globals().items()) if k.startswith("test_")]
     for t in tests:
         t()
-    print(f"OK: {len(tests)} тестов (:8888 комнаты + каналы + закладки General/Свои команды/BT remote) прошли")
+    print(
+        f"OK: {len(tests)} тестов (:8888 комнаты + каналы + 10 закладок General/"
+        "Свои команды/BT remote/root Ястанции/Tasker/Устройства-Действия/"
+        "Голосовые уведомления/cookies яндекс/Голосовые запросы/тесты) прошли"
+    )
 
 
 if __name__ == "__main__":
