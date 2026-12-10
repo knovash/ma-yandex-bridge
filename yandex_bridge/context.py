@@ -15,11 +15,11 @@ from typing import TYPE_CHECKING
 
 try:
     from . import ma_api
-    from .config import radio_order_key
+    from .config import channel_source, radio_order_key
 except ImportError:  # standalone-загрузка модуля по файлу (tests, scripts/local_run.py)
     import ma_api  # type: ignore[no-redef]
     try:
-        from config import radio_order_key  # type: ignore[no-redef]
+        from config import channel_source, radio_order_key  # type: ignore[no-redef]
     except ImportError:  # пофайловая загрузка без sys.path на yandex_bridge
         import importlib.util
         import sys as _sys
@@ -32,6 +32,7 @@ except ImportError:  # standalone-загрузка модуля по файлу 
         _sys.modules["bridge_config"] = _cfg_mod
         _cfg_spec.loader.exec_module(_cfg_mod)
         radio_order_key = _cfg_mod.radio_order_key  # type: ignore[attr-defined]
+        channel_source = _cfg_mod.channel_source  # type: ignore[attr-defined]
 
 if TYPE_CHECKING:
     from . import YandexBridgeProvider
@@ -181,13 +182,14 @@ class MassBridgeContext(BridgeContext):
                     if (value or 0) > 0:
                         return await ma_api.next_track(self.mass, player_id)
                     return await ma_api.previous_track(self.mass, player_id)
-                # абсолютный канал 1..9 → N-е радио из Избранного MA
-                # (Discover → Favorite Radio station)
+                # абсолютный канал 1..9 → N-я запись выбранного источника:
+                # Favorite Radio stations (порядок radio_order) или Shortcuts MA
                 return await ma_api.play_radio_channel(
                     self.mass,
                     player_id,
                     int(value or 0),
                     order_by=radio_order_key(getattr(self.provider, "radio_order", None)),
+                    source=channel_source(getattr(self.provider, "channel_source", None)),
                 )
             if instance == "on":
                 if value:

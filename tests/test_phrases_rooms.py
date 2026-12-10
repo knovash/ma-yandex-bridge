@@ -53,7 +53,11 @@ class _ProviderConfig:
 
 _ma_models_config_entries = types.ModuleType("music_assistant_models.config_entries")
 _ma_models_config_entries.ConfigEntry = _ConfigEntry
-_ma_models_config_entries.ConfigValueOption = type("ConfigValueOption", (), {})
+_ma_models_config_entries.ConfigValueOption = type(
+    "ConfigValueOption",
+    (),
+    {"__init__": lambda self, value=None, title=None: setattr(self, "value", value)},
+)
 _ma_models_config_entries.ProviderConfig = _ProviderConfig
 _ma_models_enums = types.ModuleType("music_assistant_models.enums")
 _ma_models_enums.ConfigEntryType = type(
@@ -156,11 +160,18 @@ class _FakeMass:
 class _FakeProvider:
     """Стаб провайдера для HTTP-тестов страницы (token, привязки, вызовы set)."""
 
-    def __init__(self, token: str = "tok", by_pid: dict[str, str] | None = None) -> None:
+    def __init__(
+        self,
+        token: str = "tok",
+        by_pid: dict[str, str] | None = None,
+        channel_source: str = "favorite_radios",
+    ) -> None:
         self._token = token
         self._by_pid = dict(by_pid or {})
         self._connector = None
+        self.channel_source = channel_source
         self.set_calls: list[tuple[str, str]] = []
+        self.channel_source_calls: list[str] = []
 
     def get_config_value(self, key: str, default=None):
         return self._token if key == "cloud_token" else default
@@ -176,6 +187,12 @@ class _FakeProvider:
         else:
             self._by_pid.pop(player_id, None)
         return dict(self._by_pid)
+
+    async def set_channel_source(self, value: str) -> str:
+        """Как реальный provider.set_channel_source: персист + property."""
+        self.channel_source_calls.append(value)
+        self.channel_source = value
+        return value
 
 
 class _FakeCtx:
@@ -277,6 +294,52 @@ def test_post_room_sim_updates_ctx_rooms() -> None:
     assert ctx.rooms == {"Улица": "sim_1"}, "отвязка в sim тоже работает"
 
 
+# --- тесты «Каналы»: источник каналов УДЯ 1–9 (GET / + POST /channels) --------
+
+
+def _post_channels(srv: PhraseServer, form: dict[str, str]) -> str:
+    try:
+        asyncio.run(srv._handle_channel_set(_FakeRequest(form)))
+    except web.HTTPFound as found:
+        return found.headers["Location"]
+    raise AssertionError("POST /channels должен редиректить (HTTPFound)")
+
+
+def test_root_renders_channel_source_select() -> None:
+    """Строка «Каналы»: select с двумя источниками, текущее значение выбрано."""
+    provider = _FakeProvider(channel_source="shortcuts")
+    srv = _server(_FakeCtx(provider, [_FakePlayer("ap_dush", "HomePod2")]))
+    srv._yandex_iot_info = lambda token: asyncio.sleep(0, result=[])
+    page = asyncio.run(srv._handle_root(_FakeRequest())).text
+    assert "<select name='channel_source'>" in page
+    assert "action='/channels'" in page, "форма сохранения источника на странице"
+    assert "value='shortcuts' selected" in page, "выбран сохранённый Shortcuts"
+    assert "value='favorite_radios'>Favorite Radio stations</option>" in page
+    provider2 = _FakeProvider()  # дефолт — Избранное радио
+    srv2 = _server(_FakeCtx(provider2, []))
+    srv2._yandex_iot_info = lambda token: asyncio.sleep(0, result=[])
+    page2 = asyncio.run(srv2._handle_root(_FakeRequest())).text
+    assert "value='favorite_radios' selected" in page2
+
+
+def test_post_channels_saves_and_redirects() -> None:
+    provider = _FakeProvider()
+    srv = _server(_FakeCtx(provider, []))
+    assert _post_channels(srv, {"channel_source": "shortcuts", "back": "/"}) == "/"
+    assert provider.channel_source_calls == ["shortcuts"]
+    assert provider.channel_source == "shortcuts", "стаб применяет выбор (как персист)"
+
+
+def test_post_channels_sim_provider_none() -> None:
+    """Без провайдера (sim) — просто редирект, без падений."""
+    srv = _server(_FakeCtx(provider=None, players=[]))
+    assert _post_channels(srv, {"channel_source": "shortcuts"}) == "/"
+    assert _post_channels(srv, {"channel_source": "мусор", "back": "/x"}) == "/x"
+    assert _post_channels(srv, {"channel_source": "", "back": "http://evil"}) == "/", (
+        "внешний back подменяется на /"
+    )
+
+
 # --- тесты чистой логики merge ------------------------------------------------
 
 
@@ -330,11 +393,35 @@ def test_set_player_room_bind_and_rebind() -> None:
     assert "Кухня" not in store["rooms"], "старая комната ушла из legacy"
 
 
+def test_provider_channel_source_property_and_set() -> None:
+    """channel_source: дефолт favorite_radios; set_channel_source персистит без рестарта."""
+    prov = _provider([_FakePlayer("ap1", "HomePod2")])
+    assert prov.channel_source == "favorite_radios", "дефолт — Избранное радио"
+    assert asyncio.run(prov.set_channel_source("shortcuts")) == "shortcuts"
+    assert prov.mass.config.store["channel_source"] == "shortcuts"
+    assert prov.channel_source == "shortcuts", "property читает сохранённое (рестарт не нужен)"
+    asyncio.run(prov.set_channel_source("мусор"))
+    assert prov.channel_source == "favorite_radios", "неизвестное значение → дефолт"
+
+
+def test_config_entries_include_channel_source_dropdown() -> None:
+    """Настройка «Каналы» с двумя вариантами в UI MA (Настройки → Провайдеры)."""
+    prov = _provider([_FakePlayer("ap1", "HomePod2")])
+    entries = asyncio.run(prov.get_config_entries())
+    by_key = {e.key: e for e in entries}
+    src = by_key.get("channel_source")
+    assert src is not None, "entry «Каналы» должна быть в настройках"
+    assert [o.value for o in src.options] == ["favorite_radios", "shortcuts"]
+    assert src.default_value == "favorite_radios"
+    order = by_key.get("radio_order")
+    assert order is not None, "entry «Порядок каналов 1–9» остаётся на месте"
+
+
 def main() -> None:
     tests = [v for k, v in sorted(globals().items()) if k.startswith("test_")]
     for t in tests:
         t()
-    print(f"OK: {len(tests)} тестов выбора комнат (:8888 → set_player_room) прошли")
+    print(f"OK: {len(tests)} тестов (:8888 комнаты + источник каналов 1–9) прошли")
 
 
 if __name__ == "__main__":

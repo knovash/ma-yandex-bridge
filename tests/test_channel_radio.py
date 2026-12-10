@@ -12,6 +12,7 @@ from __future__ import annotations
 import asyncio
 import importlib.util
 import sys
+import types
 from pathlib import Path
 
 BASE = Path(__file__).resolve().parent.parent
@@ -245,6 +246,134 @@ def test_do_command_relative_channel_keeps_next_prev() -> None:
     assert mass.player_queues.played == []  # радио не задевается
 
 
+# --- источник Shortcuts (закладки пользователя MA, prefs sidebar.shortcuts) ----
+
+
+class _FakeRole:
+    def __init__(self, value: str) -> None:
+        self.value = value
+
+
+class _FakeUser:
+    def __init__(self, prefs: dict, role: str = "admin") -> None:
+        self.preferences = prefs
+        self.role = _FakeRole(role)
+
+
+class _FakeAuth:
+    def __init__(self, users: list[_FakeUser]) -> None:
+        self._users = users
+
+    async def list_users(self) -> list[_FakeUser]:
+        return list(self._users)
+
+
+class _ShortcutMusic:
+    """music для shortcut-пути: get_item_by_uri (radio_favorites не задевается)."""
+
+    def __init__(self, resolver) -> None:
+        self._resolver = resolver
+        self.resolved: list[str] = []  # все URI, пришедшие на разрешение
+
+    async def get_item_by_uri(self, uri: str):
+        self.resolved.append(uri)
+        item = self._resolver(uri)
+        if item is None:
+            raise LookupError(uri)
+        return item
+
+
+def _shortcut_mass(users: list[_FakeUser], resolver) -> _FakeMass:
+    mass = _FakeMass({"p1": _FakePlayer("p1")}, [])  # избранного нет — путь другой
+    mass.webserver = types.SimpleNamespace(auth=_FakeAuth(users))
+    mass.music = _ShortcutMusic(resolver)
+    return mass
+
+
+def test_channel_shortcuts_source_plays_nth_shortcut() -> None:
+    """source=shortcuts: канал N = N-я закладка (Home → Shortcuts, порядок как в UI)."""
+    uris = [f"library://radio/{n}" for n in (1, 5, 16, 7, 40, 12, 22, 27, 39)]
+    resolver = lambda uri: _FakeRadio(
+        f"Short {uri.rsplit('/', 1)[1]}", f"radio://real/{uri.rsplit('/', 1)[1]}"
+    )
+    mass = _shortcut_mass([_FakeUser({"sidebar.shortcuts": uris})], resolver)
+    assert asyncio.run(play_radio_channel(mass, "p1", 3, source="shortcuts")) is True
+    assert mass.player_queues.played == [("p1", "radio://real/16")]
+    assert mass.music.resolved == uris, "закладки запрашиваются по порядку prefs"
+
+
+def test_channel_shortcuts_admin_user_first() -> None:
+    """Несколько пользователей: берётся admin с непустым списком (первым)."""
+    uris = ["library://radio/1", "library://radio/5"]
+
+    def resolver(uri):
+        return _FakeRadio(uri, f"radio://real/{uri.rsplit('/', 1)[1]}")
+
+    mass = _shortcut_mass(
+        [
+            _FakeUser({}, role="service"),  # пусто — пропускается
+            _FakeUser({}, role="user"),  # пусто — пропускается
+            _FakeUser({"sidebar.shortcuts": uris}, role="admin"),
+        ],
+        resolver,
+    )
+    assert asyncio.run(play_radio_channel(mass, "p1", 2, source="shortcuts")) is True
+    assert mass.player_queues.played == [("p1", "radio://real/5")]
+
+
+def test_channel_shortcuts_hole_keeps_numbering() -> None:
+    """Неразрешившаяся закладка = дыра: номера остальных каналов не сдвигаются."""
+    uris = ["library://radio/1", "library://radio/5", "library://radio/16"]
+    resolver = lambda uri: (
+        None if uri.endswith("/5") else _FakeRadio(uri, uri)
+    )
+    mass = _shortcut_mass([_FakeUser({"sidebar.shortcuts": uris})], resolver)
+    assert asyncio.run(play_radio_channel(mass, "p1", 2, source="shortcuts")) is False
+    assert asyncio.run(play_radio_channel(mass, "p1", 3, source="shortcuts")) is True
+    assert mass.player_queues.played == [("p1", "library://radio/16")]
+
+
+def test_channel_shortcuts_missing_prefs_fails_clean() -> None:
+    """Ни у одного пользователя нет sidebar.shortcuts → False, без падений."""
+    mass = _shortcut_mass([_FakeUser({"sidebar.menu": {}})], lambda uri: None)
+    assert asyncio.run(play_radio_channel(mass, "p1", 1, source="shortcuts")) is False
+    assert mass.player_queues.played == []
+
+
+def test_config_channel_source() -> None:
+    """config.channel_source: настройка → favorite_radios|shortcuts (неизвестное → дефолт)."""
+    config = _load("config")
+    assert config.channel_source(None) == "favorite_radios"
+    assert config.channel_source("") == "favorite_radios"
+    assert config.channel_source("shortcuts") == "shortcuts"
+    assert config.channel_source(" favorite_radios ") == "favorite_radios"
+    assert config.channel_source("мусор") == "favorite_radios"
+    assert set(config.CHANNEL_SOURCES) == {"favorite_radios", "shortcuts"}
+
+
+class _FakeProviderWithSource(_FakeProvider):
+    """Провайдер с выбором источника каналов (как после чтения конфига)."""
+
+    def __init__(self, mass, channel_source: str) -> None:
+        super().__init__(mass)
+        self.channel_source = channel_source
+
+
+def test_do_command_channel_uses_provider_source() -> None:
+    """do_command(channel, absolute) берёт источник из provider.channel_source."""
+    uris = ["library://radio/1", "library://radio/5"]
+
+    def resolver(uri):
+        return _FakeRadio(uri, f"radio://real/{uri.rsplit('/', 1)[1]}")
+
+    mass = _shortcut_mass([_FakeUser({"sidebar.shortcuts": uris})], resolver)
+    ctx = MassBridgeContext(_FakeProviderWithSource(mass, "shortcuts"))
+    assert asyncio.run(ctx.do_command("Душ", "channel", 2, False)) is True
+    assert mass.player_queues.played == [("p1", "radio://real/5")]
+    # избранное при этом не запрашивается
+    assert getattr(getattr(mass.music, "radios", None), "last_order_by", None) is None
+
+
 if __name__ == "__main__":
     test_channel_plays_nth_favorite()
     test_channel_clamps_to_available_favorites()
@@ -253,7 +382,16 @@ if __name__ == "__main__":
     test_radio_favorites_server_mode()
     test_channel_order_by_passthrough()
     test_config_radio_order_key()
+    test_channel_shortcuts_source_plays_nth_shortcut()
+    test_channel_shortcuts_admin_user_first()
+    test_channel_shortcuts_hole_keeps_numbering()
+    test_channel_shortcuts_missing_prefs_fails_clean()
+    test_config_channel_source()
     test_do_command_absolute_channel_routes_to_radio()
     test_do_command_relative_channel_keeps_next_prev()
     test_do_command_channel_uses_provider_radio_order()
-    print("OK: каналы УДЯ 1..9 → Избранное радио MA (клиент и сервер); relative ±1 → next/prev трека; порядок — настройка")
+    test_do_command_channel_uses_provider_source()
+    print(
+        "OK: каналы УДЯ 1..9 → источник (favorite_radios: порядок-настройка | "
+        "shortcuts: закладки Home→Shortcuts как в UI); relative ±1 → next/prev трека"
+    )

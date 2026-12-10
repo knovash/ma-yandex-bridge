@@ -161,30 +161,91 @@ async def play_media(mass: MusicAssistant, player_id: str, uri: str | list[str])
         return False
 
 
-async def play_radio_channel(
-    mass: MusicAssistant, player_id: str, channel: int, order_by: str = "sort_name"
-) -> bool:
-    """Цифровой канал УДЯ → N-е радио из Избранного MA (Discover → Favorite Radio station).
+PREF_SIDEBAR_SHORTCUTS = "sidebar.shortcuts"  # ключ в preferences auth-пользователя MA
 
-    Каналы 1..9 соответствуют первым 9 позициям списка (порядок — order_by,
-    по умолчанию sort_name = алфавит); если избранных меньше, чем номер
-    канала, играется последнее доступное.
+
+async def sidebar_shortcuts(mass: MusicAssistant, limit: int = 9) -> list:
+    """Закладки пользователя MA (UI: Home → Shortcuts), в порядке как в UI.
+
+    Сервер MA хранит их в preferences auth-пользователей (список URI вида
+    «library://radio/<item_id>», auth-контроллер: PREF_SIDEBAR_SHORTCUTS).
+    Брётся первый пользователь с непустым списком (admin проверяется первым —
+    закладки обычно у владельца). Каждый URI разрешается через
+    mass.music.get_item_by_uri → медиа-объект (name + игропригодный uri);
+    несерсолвившийся URI оставляет «дыру» (None), чтобы не сдвигать номера
+    остальных каналов.
+    """
+    try:
+        auth = getattr(getattr(mass, "webserver", None), "auth", None)
+        if auth is None or not hasattr(auth, "list_users"):
+            LOGGER.warning("MA shortcuts: у mass нет webserver.auth.list_users")
+            return []
+        users = list(await auth.list_users())
+        users.sort(
+            key=lambda u: str(getattr(getattr(u, "role", ""), "value", u.role)) != "admin"
+        )
+        uris: list = []
+        for user in users:
+            prefs = getattr(user, "preferences", None) or {}
+            uris = list(prefs.get(PREF_SIDEBAR_SHORTCUTS) or [])
+            if uris:
+                break
+        if not uris:
+            LOGGER.warning("MA shortcuts: ни у одного пользователя нет sidebar.shortcuts")
+            return []
+        items: list = []
+        for uri in uris[:limit]:
+            try:
+                items.append(await mass.music.get_item_by_uri(uri))
+            except Exception as exc:  # noqa: BLE001 — дыра вместо сдвига каналов
+                LOGGER.warning("MA shortcut %s не разрешился: %s", uri, exc)
+                items.append(None)
+        return items
+    except Exception as exc:  # noqa: BLE001
+        LOGGER.warning("MA sidebar_shortcuts failed: %s", exc)
+        return []
+
+
+async def play_radio_channel(
+    mass: MusicAssistant,
+    player_id: str,
+    channel: int,
+    order_by: str = "sort_name",
+    source: str = "favorite_radios",
+) -> bool:
+    """Цифровой канал УДЯ → N-я запись выбранного источника (source).
+
+    source = favorite_radios (по умолчанию): Избранное радио MA
+    (Discover → Favorite Radio station), порядок — order_by;
+    source = shortcuts: закладки пользователя MA (Home → Shortcuts),
+    порядок — как в UI (prefs sidebar.shortcuts).
+
+    Каналы 1..9 соответствуют первым 9 позициям списка; если записей
+    меньше, чем номер канала, играется последняя доступная.
     """
     channel = int(channel or 0)
     if channel < 1:
         LOGGER.warning("radio channel %s < 1 — игнор", channel)
         return False
-    favorites = await radio_favorites(mass, limit=max(channel, 9), order_by=order_by)
-    if not favorites:
-        LOGGER.warning("radio channel %s: избранных радио нет", channel)
+    if source == "shortcuts":
+        items = await sidebar_shortcuts(mass, limit=max(channel, 9))
+        if not items:
+            LOGGER.warning("radio channel %s: закладок Shortcuts нет", channel)
+            return False
+    else:
+        items = await radio_favorites(mass, limit=max(channel, 9), order_by=order_by)
+        if not items:
+            LOGGER.warning("radio channel %s: избранных радио нет", channel)
+            return False
+    item = items[min(channel, len(items)) - 1]
+    uri = getattr(item, "uri", None)
+    name = getattr(item, "name", uri)
+    if item is None or not uri:
+        LOGGER.warning(
+            "radio channel %s (%s): запись не разрешилась (%r)", channel, source, name
+        )
         return False
-    radio = favorites[min(channel, len(favorites)) - 1]
-    uri = getattr(radio, "uri", None)
-    name = getattr(radio, "name", uri)
-    LOGGER.info("radio channel %s → %s (%s)", channel, name, uri)
-    if not uri:
-        LOGGER.warning("radio channel %s: у «%s» нет uri", channel, name)
-        return False
+    LOGGER.info("radio channel %s [%s] → %s (%s)", channel, source, name, uri)
     return await play_media(mass, player_id, uri)
 
 

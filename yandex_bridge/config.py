@@ -32,6 +32,25 @@ def radio_order_key(value: str | None) -> str:
     key = (value or "").strip() or DEFAULT_RADIO_ORDER
     return RADIO_ORDERS.get(key, RADIO_ORDERS[DEFAULT_RADIO_ORDER])
 
+
+# Источник цифровых каналов УДЯ 1–9 (радио): избранное радио MA или закладки
+# пользователя MA (Home → Shortcuts; prefs auth-пользователя sidebar.shortcuts).
+CONF_CHANNEL_SOURCE = "channel_source"
+
+# ключ значения → подпись (title) для dropdown'а в настройках провайдера и
+# страницы статуса :8888 (названия — как в UI MA).
+CHANNEL_SOURCES = {
+    "favorite_radios": "Favorite Radio stations",
+    "shortcuts": "Shortcuts",
+}
+DEFAULT_CHANNEL_SOURCE = "favorite_radios"
+
+
+def channel_source(value: str | None) -> str:
+    """Нормализовать значение источника каналов; неизвестное → favorite_radios."""
+    key = (value or "").strip() or DEFAULT_CHANNEL_SOURCE
+    return key if key in CHANNEL_SOURCES else DEFAULT_CHANNEL_SOURCE
+
 # адрес облака-релея (sa_server на amvera). Не меняется — пользователю не показывается.
 # Хранится в конфиге провайдера (CONF_CLOUD_URL): если значение там есть — оно приоритетно
 # (гибкость для dev/варианта B), иначе используется константа.

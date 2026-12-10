@@ -27,6 +27,8 @@ from music_assistant_models.enums import ConfigEntryType, ProviderFeature
 from music_assistant.models.plugin import PluginProvider
 
 from .config import (
+    CHANNEL_SOURCES,
+    CONF_CHANNEL_SOURCE,
     CONF_CLOUD_TOKEN,
     CONF_CLOUD_URL,
     CONF_PHRASES_PORT,
@@ -35,6 +37,7 @@ from .config import (
     CONF_YANDEX_UID,
     DEFAULT_CLOUD_URL,
     KNOWN_ROOMS,
+    channel_source,
     invert_rooms,
     merge_room_bindings,
     parse_rooms_string,
@@ -82,11 +85,40 @@ class YandexBridgeProvider(PluginProvider):
 
         «name» — по алфавиту (по умолчанию), «added_desc» — «недавно
         добавленные» (как сортировка по умолчанию страницы Radio в UI MA).
+        Важен только для источника favorite_radios (CONF_CHANNEL_SOURCE).
         """
         try:
             return str(self.get_config_value(CONF_RADIO_ORDER) or "").strip() or "name"
         except Exception:  # noqa: BLE001 — конфиг ещё не загружен
             return "name"
+
+    @property
+    def channel_source(self) -> str:
+        """Источник цифровых каналов УДЯ 1..9 (конфиг CONF_CHANNEL_SOURCE).
+
+        «favorite_radios» — Избранное радио MA (по умолчанию), «shortcuts» —
+        закладки пользователя MA (Home → Shortcuts, prefs sidebar.shortcuts).
+        RAW-чтение из store (как player_rooms_raw): не зависит от того,
+        populated ли config.values на момент вызова.
+        """
+        try:
+            raw = self.mass.config.get_raw_provider_config_value(
+                self.instance_id, CONF_CHANNEL_SOURCE
+            )
+            return channel_source(str(raw or ""))
+        except Exception:  # noqa: BLE001 — конфиг ещё не загружен
+            return channel_source(None)
+
+    async def set_channel_source(self, value: str) -> str:
+        """Сохранить источник каналов (POST /channels страницы :8888).
+
+        Рестарт НЕ нужен: источник читается при каждой команде «канал N»
+        (context.do_command → provider.channel_source).
+        """
+        normalized = channel_source(value)
+        self._update_config_value(CONF_CHANNEL_SOURCE, normalized, immediate=True)
+        LOGGER.info("channel source → %s", normalized)
+        return normalized
 
     async def get_config_entries(self) -> tuple[ConfigEntry, ...]:
         """Настройки провайдера (UI MA: Настройки → Провайдеры).
@@ -131,15 +163,33 @@ class YandexBridgeProvider(PluginProvider):
                 default_value=8888,
             ),
             ConfigEntry(
+                key=CONF_CHANNEL_SOURCE,
+                type=ConfigEntryType.STRING,
+                label="Каналы",
+                description=(
+                    "Источник цифровых каналов УДЯ 1–9 («канал N» в УДЯ). "
+                    "Favorite Radio stations — избранное радио MA (Discover → "
+                    "Favorite Radio station); Shortcuts — закладки пользователя "
+                    "MA (плитки Shortcuts на главной UI MA). Тот же выбор есть "
+                    "на странице статуса моста (:8888)."
+                ),
+                default_value="favorite_radios",
+                options=[
+                    ConfigValueOption(value=key, title=title)
+                    for key, title in CHANNEL_SOURCES.items()
+                ],
+            ),
+            ConfigEntry(
                 key=CONF_RADIO_ORDER,
                 type=ConfigEntryType.STRING,
                 label="Порядок каналов 1–9",
                 description=(
-                    "Каким по счёту избранным радио соответствует «канал N» в УДЯ "
-                    "(избранное = Radio station → Favorite в UI MA). "
-                    "По алфавиту — стабильно; «недавно добавленные» — как сортировка "
-                    "по умолчанию на странице Radio в UI MA (новое в избранном "
-                    "становится каналом 1 и сдвигает остальные)."
+                    "Какой по счёту записей соответствует «канал N» для источника "
+                    "Favorite Radio stations (избранное = Radio station → Favorite "
+                    "в UI MA). По алфавиту — стабильно; «недавно добавленные» — как "
+                    "сортировка по умолчанию на странице Radio в UI MA (новое в "
+                    "избранном становится каналом 1 и сдвигает остальные). "
+                    "Для Shortcuts порядок всегда как в UI MA."
                 ),
                 default_value="name",
                 options=[

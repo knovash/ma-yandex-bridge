@@ -48,7 +48,7 @@ tests/
 | — | PhraseServer :8888/cmd (фразы станций — замена sa_client) + статус-страница | ✅ git 9d64c6e/299a6db |
 | — | zombie-защита: idle-watchdog в cloud.py (нет входящих 15 мин → reconnect) | ✅ git f3af762 |
 | — | выбор комнат УДЯ для плееров на статус-странице :8888 (POST /rooms → конфиг MA, без рестарта) | ✅ задеплоено .112, живой bind/unbind |
-| — | каналы УДЯ 1–9 → «Избранное радио» MA (absolute → станция, ±1 → next/prev) | ✅ git 72d0a73 (server-mode фикс) |
+| — | каналы УДЯ 1–9: источник «Каналы» на :8888 — Favorite Radio stations (порядок-настройка) или Shortcuts MA (закладки, как в UI); absolute → станция, ±1 → next/prev | ✅ git (этот коммит) |
 | M3 | push состояний (подписка PLAYERS_UPDATED) | TODO |
 | M5 | упаковка: свой GitHub → PR в каталог MA | TODO |
 
@@ -105,20 +105,31 @@ ma_client: `yandex_handler._user_devices` → `user_id = str(ctx.uid)`.
 
 ## Цифровые каналы УДЯ 1–9 → «Избранное радио» MA
 
-«Канал N» (абсолютный, не ±1) играет N-ю радиостанцию из избранного MA
-(Radio station → Favorite в UI). Источник списка — library_items:
+«Канал N» (абсолютный, не ±1) играет N-ю запись выбранного источника.
+Источник — настройка провайдера «Каналы» (`channel_source`, выбор также на
+странице статуса :8888, POST /channels, без рестарта):
 
-- standalone-режим: `mass.music.radios.library_items(...)`;
-- интегрированный (провайдер внутри сервера MA): у серверного
-  MusicController НЕТ `.radios` →
-  `mass.music.get_controller(MediaType.RADIO).library_items(...)`
-  (регрессия 10.12: `'MusicController' object has no attribute 'radios'`).
+- **Favorite Radio stations** (по умолчанию): избранное радио MA
+  (Radio station → Favorite в UI). Источник списка — library_items:
+  - standalone-режим: `mass.music.radios.library_items(...)`;
+  - интегрированный (провайдер внутри сервера MA): у серверного
+    MusicController НЕТ `.radios` →
+    `mass.music.get_controller(MediaType.RADIO).library_items(...)`
+    (регрессия 10.12: `'MusicController' object has no attribute 'radios'`).
+- **Shortcuts**: закладки пользователя MA (плитки Shortcuts на главной UI;
+  сервер хранит их в preferences auth-пользователя, ключ
+  `sidebar.shortcuts`, список URI вида `library://radio/<id>`). Порядок
+  каналов — как в UI (порядок списка); URI разрешаются через
+  `mass.music.get_item_by_uri`, не разрешившаяся закладка оставляет «дыру»
+  (номера остальных каналов не сдвигаются). Закладки берутся у первого
+  пользователя с непустым списком (admin — первым).
 
-Порядок каналов — настройка провайдера «Порядок каналов 1–9»
-(`radio_order`): `name` — по алфавиту (sort_name, по умолчанию, стабильно);
-`added_desc` — «недавно добавленные» (timestamp_added_desc, порядок
-сортировки по умолчанию на странице Radio в UI MA; UI передаёт её в каждом
-запросе сам — сервер ничего не «помнит», поэтому ma_client передаёт её явно).
+Порядок для Favorite Radio stations — настройка провайдера
+«Порядок каналов 1–9» (`radio_order`): `name` — по алфавиту (sort_name,
+по умолчанию, стабильно); `added_desc` — «недавно добавленные»
+(timestamp_added_desc, порядок сортировки по умолчанию на странице Radio
+в UI MA; UI передаёт её в каждом запросе сам — сервер ничего не «помнит»,
+поэтому ma_client передаёт её явно). Для Shortcuts настройка не действует.
 Внимание: при added_desc новая станция в избранном становится каналом 1
 и сдвигает остальные. Относительные ±1 — это next/prev трека очереди,
 к избранному отношения не имеют.

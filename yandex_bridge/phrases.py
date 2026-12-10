@@ -16,6 +16,8 @@ GET / — страница статуса (как главная sa_client): «�
 состояние WS к облаку, комнаты, плееры MA с ВЫПАДАЮЩИМ СПИСКОМ комнат УДЯ
 (как PageGeneral.playerRooms sa_client): комната → player_id сохраняется POST /rooms
 (provider.set_player_room: room_<player_id> + legacy CONF_ROOMS, рестарт не нужен).
+Строка «Каналы» — источник цифровых каналов УДЯ 1–9 (Favorite Radio stations |
+Shortcuts, как в UI MA), сохраняется POST /channels (provider.set_channel_source).
 Комнаты для списков — из УДЯ GET /user/info (Authorization: OAuth <token>, как
 Yandex.java sa_client); устройства скилла в этом ответе НЕ видны, поэтому
 отдельного индикатора «в УДЯ» нет — см. подсказку на странице.
@@ -37,22 +39,28 @@ from aiohttp import web
 try:
     from . import ma_api
     from .config import (
+        CHANNEL_SOURCES,
         CONF_CLOUD_TOKEN,
         CONF_CLOUD_URL,
         CONF_YANDEX_UID,
+        DEFAULT_CHANNEL_SOURCE,
         DEFAULT_CLOUD_URL,
         KNOWN_ROOMS,
+        channel_source,
         cloud_http_url,
         invert_rooms,
     )
 except ImportError:  # standalone-загрузка модуля по файлу (тесты, scripts/local_run.py)
     import ma_api  # type: ignore[no-redef]
     from config import (  # type: ignore[no-redef]
+        CHANNEL_SOURCES,
         CONF_CLOUD_TOKEN,
         CONF_CLOUD_URL,
         CONF_YANDEX_UID,
+        DEFAULT_CHANNEL_SOURCE,
         DEFAULT_CLOUD_URL,
         KNOWN_ROOMS,
+        channel_source,
         cloud_http_url,
         invert_rooms,
     )
@@ -83,6 +91,7 @@ class PhraseServer:
         app.router.add_get("/cmd", self._handle_cmd)
         app.router.add_get("/auth", self._handle_auth)
         app.router.add_post("/rooms", self._handle_room_set)
+        app.router.add_post("/channels", self._handle_channel_set)
         app.router.add_get("/", self._handle_root)
         self._runner = web.AppRunner(app)
         try:
@@ -174,6 +183,7 @@ h3{{margin:4px 0 12px}} small{{color:#888}}
 <tr><td><b>Yandex</b></td><td>{yandex_cell}</td></tr>
 <tr><td><b>Облако (WS sa_server)</b></td><td>{cloud_cell}</td></tr>
 <tr><td><b>Комнаты</b></td><td>{rooms_cell}</td></tr>
+<tr><td><b>Каналы</b></td><td>{self._channels_html()}</td></tr>
 <tr><td><b>Плееры MA</b></td><td>{self._players_html(yandex_rooms)}</td></tr>
 </table>
 <p><small>phrase server :{self.port} — GET /cmd?action=...&amp;room=...&amp;value=...</small></p>
@@ -239,6 +249,33 @@ h3{{margin:4px 0 12px}} small{{color:#888}}
             f"<th>Комната УДЯ</th><th>player_id</th></tr>{''.join(rows)}</table>"
             "<p><small>Выбор комнаты = «музыка» в этой комнате отвечает на команды "
             "УДЯ. После сохранения обнови устройства в приложении Яндекса.</small></p>"
+        )
+
+    def _current_channel_source(self) -> str:
+        """Текущий источник каналов (property провайдера; sim — favorite_radios)."""
+        provider = getattr(self.ctx, "provider", None)
+        try:
+            return channel_source(str(getattr(provider, "channel_source", None) or ""))
+        except Exception as exc:  # noqa: BLE001 — страница переживает всё
+            LOGGER.warning("channel_source read failed: %s", exc)
+            return DEFAULT_CHANNEL_SOURCE
+
+    def _channels_html(self) -> str:
+        """Выбор источника каналов УДЯ 1–9 (форма: Favorite Radio stations |
+        Shortcuts, названия — как в UI MA; сохранение POST /channels)."""
+        cur = self._current_channel_source()
+        opts = [
+            f"<option value='{key}'{' selected' if key == cur else ''}>"
+            f"{html_mod.escape(title)}</option>"
+            for key, title in CHANNEL_SOURCES.items()
+        ]
+        return (
+            "<form method='POST' action='/channels' style='display:inline'>"
+            f"<select name='channel_source'>{''.join(opts)}</select> "
+            "<button type='submit' class='btn-s'>ok</button></form> "
+            "<small style='color:#888'>— что играет на «канал N» в УДЯ "
+            "(Favorite Radio stations = Избранное радио MA, Shortcuts = закладки "
+            "на главной MA; порядок Shortcuts — как в UI)</small>"
         )
 
     async def _handle_auth(self, request: web.Request) -> web.Response:
@@ -389,6 +426,34 @@ h3{{margin:4px 0 12px}} small{{color:#888}}
                 if room:
                     self.ctx.rooms[room] = player_id
                 LOGGER.info("rooms (sim): %s → «%s»; комнаты: %s", player_id, room, dict(self.ctx.rooms))
+        raise web.HTTPFound(back)
+
+    async def _handle_channel_set(self, request: web.Request) -> web.Response:
+        """POST /channels — источник каналов УДЯ 1–9 (форма на странице статуса).
+
+        channel_source (favorite_radios|shortcuts) → provider.set_channel_source
+        (персист в конфиг MA, рестарт не нужен) → 302 назад на страницу.
+        Без провайдера (standalone/sim) — только лог (персиста нет).
+        """
+        form = await request.post()
+        value = str(form.get("channel_source") or "").strip()
+        back = str(form.get("back") or "/")
+        if not back.startswith("/"):
+            back = "/"
+        provider = getattr(self.ctx, "provider", None)
+        if provider is None:
+            LOGGER.info("channels (sim): POST /channels %s — провайдера нет", value or "(пусто)")
+        else:
+            try:
+                saved = await provider.set_channel_source(value)
+                LOGGER.info("channels: POST /channels → %s — сохранено в конфиг MA", saved)
+            except Exception as exc:
+                LOGGER.exception("channels: сохранение не удалось")
+                return web.Response(
+                    text=f"ERROR save channel source: {exc}",
+                    status=500,
+                    content_type="text/plain",
+                )
         raise web.HTTPFound(back)
 
     def _cloud_http(self) -> str:
