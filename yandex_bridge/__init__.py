@@ -122,25 +122,37 @@ class YandexBridgeProvider(PluginProvider):
         return tuple(entries)
 
     def _collect_rooms(self) -> dict[str, str]:
-        """Собрать комнаты: room_<player_id> по живым плеерам, fallback — legacy CONF_ROOMS."""
+        """Собрать комнаты: room_<player_id> по живым плеерам, fallback — legacy CONF_ROOMS.
+
+        При дублях имён (два «Yandex-Station-Street-E7EV») комната предпочитает
+        доступный (available) плеер; если все недоступны — первого (вернёт
+        «недоступно», пока какой-то не включится — выбор пересматривается при re-init).
+        """
         rooms: dict[str, str] = {}
         legacy_by_pid = invert_rooms(parse_rooms_string(str(self.get_config_value(CONF_ROOMS) or "")))
+        candidates: dict[str, list[tuple[str, bool]]] = {}
         try:
             players = self.mass.players.all_players()
         except Exception as exc:  # noqa: BLE001
             LOGGER.warning("players listing failed: %s", exc)
             return dict(legacy_by_pid)
         for p in players:
-            if not getattr(p, "available", True):
-                # недоступный плеер (напр. universal_player офлайн) — не привязываем,
-                # чтобы комната не досталась мёртвому плееру при дублях имён
-                LOGGER.info("players: пропускаю недоступный %s (%s)", p.name, p.player_id)
-                continue
             room = str(self.get_config_value(f"room_{p.player_id}") or "").strip()
             if not room:
                 room = legacy_by_pid.get(p.player_id, "").strip()
-            if room:
-                rooms[room] = p.player_id
+            if not room:
+                continue
+            candidates.setdefault(room, []).append(
+                (p.player_id, bool(getattr(p, "available", True)))
+            )
+        for room, cands in candidates.items():
+            available = [c for c in cands if c[1]]
+            rooms[room] = (available or cands)[0][0]
+            if len(cands) > 1:
+                LOGGER.info(
+                    "rooms: «%s» у %d плееров с одним именем — выбран %s (available=%s)",
+                    room, len(cands), rooms[room], bool(available),
+                )
         return rooms
 
     async def handle_async_init(self) -> None:
