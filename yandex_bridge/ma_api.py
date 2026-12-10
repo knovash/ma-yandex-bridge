@@ -43,6 +43,30 @@ async def play_pause(mass: MusicAssistant, player_id: str) -> bool:
         return False
 
 
+async def group(mass: MusicAssistant, player_id: str, target_player_id: str) -> bool:
+    """Присоединить плеер к синхрогруппе/лидеру (players/cmd/group).
+
+    Присоединённый плеер начинает играть тот же поток, что и лидер
+    (аналог LMS sync при включении второй колонки).
+    """
+    try:
+        await mass.players.cmd_group(player_id, target_player_id)
+        return True
+    except Exception as exc:  # noqa: BLE001
+        LOGGER.warning("MA group(%s → %s) failed: %s", player_id, target_player_id, exc)
+        return False
+
+
+async def ungroup(mass: MusicAssistant, player_id: str) -> bool:
+    """Вывести плеер из синхрогруппы (players/cmd/ungroup)."""
+    try:
+        await mass.players.cmd_ungroup(player_id)
+        return True
+    except Exception as exc:  # noqa: BLE001
+        LOGGER.warning("MA ungroup(%s) failed: %s", player_id, exc)
+        return False
+
+
 async def next_track(mass: MusicAssistant, player_id: str) -> bool:
     """Следующий трек (УДЯ: range instance=channel, relative=+1)."""
     try:

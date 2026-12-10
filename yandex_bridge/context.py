@@ -17,6 +17,9 @@ try:
 except ImportError:  # standalone-загрузка модуля по файлу (scripts/local_run.py)
     import ma_api  # type: ignore[no-redef]
 
+if TYPE_CHECKING:
+    from . import YandexBridgeProvider
+
 try:
     from .device_ids import music_device_id
 except ImportError:  # standalone-загрузка модуля по файлу (scripts/local_run.py)
@@ -74,6 +77,48 @@ class MassBridgeContext(BridgeContext):
         super().__init__(uid=provider.id_gen_uid, rooms={}, mass=provider.mass)
         self.provider = provider
 
+    def _player_by_id(self, player_id: str):
+        """Player объект по id или None."""
+        try:
+            return self.mass.players.get_player(player_id)
+        except Exception as exc:  # noqa: BLE001
+            LOGGER.debug("get_player(%s) failed: %s", player_id, exc)
+            return None
+
+    def resolve_player_id(self, room: str) -> str | None:
+        """player_id комнаты: если назначенный плеер недоступен — доступный с тем же именем."""
+        pid = self.rooms.get(room)
+        if not pid:
+            return None
+        player = self._player_by_id(pid)
+        if player is not None and getattr(player, "available", True):
+            return pid
+        name = getattr(player, "name", None)
+        if name:
+            for p in self.mass.players.all_players():
+                if p.name == name and p.player_id != pid and getattr(p, "available", True):
+                    LOGGER.info("resolve: %s недоступен — берём %s (%s)", pid, p.player_id, p.name)
+                    return p.player_id
+        return pid
+
+    def _find_playing_other(self, exclude_pid: str) -> str | None:
+        """Другая комната, которая сейчас играет (кандидат в лидеры группы)."""
+        for room, pid in self.rooms.items():
+            if pid == exclude_pid:
+                continue
+            player = self._player_by_id(pid)
+            if player is None or not getattr(player, "available", True):
+                continue
+            state = getattr(player, "state", None)
+            if getattr(state, "value", None) == "playing":
+                return pid
+        return None
+
+    def _is_grouped(self, player_id: str) -> bool:
+        """Плеер сейчас в синхрогруппе/синхронизирован с лидером."""
+        player = self._player_by_id(player_id)
+        return bool(player is not None and getattr(player, "synced_to", None))
+
     @property
     def rooms(self) -> dict[str, str]:
         """room -> player_id, пересобирается при каждом обращении."""
@@ -88,19 +133,19 @@ class MassBridgeContext(BridgeContext):
         """No-op: rooms динамические (родительский __init__ присваивает {})."""
 
     async def get_state(self, room: str) -> dict:
-        player_id = self.rooms.get(room)
+        player_id = self.resolve_player_id(room)
         if not player_id or self.mass is None:
-            return {"volume": 0, "playback": "idle", "available": False}
+            return {"volume": 0, "playback": "idle", "available": False, "powered": False}
         return ma_api.player_state(self.mass, player_id)
 
     async def do_command(self, room: str, instance: str, value, relative: bool) -> bool:
-        player_id = self.rooms.get(room)
+        player_id = self.resolve_player_id(room)
         if not player_id or self.mass is None:
             return False
         try:
             if instance == "volume":
                 if relative:
-                    player = self.mass.players.get_player(player_id)
+                    player = self._player_by_id(player_id)
                     cur = int(getattr(player, "volume_level", 0) or 0) if player else 0
                     value = max(1, min(100, cur + int(value or 0)))
                 return await ma_api.volume_set(self.mass, player_id, int(value))
@@ -109,11 +154,22 @@ class MassBridgeContext(BridgeContext):
                     return await ma_api.next_track(self.mass, player_id)
                 return await ma_api.previous_track(self.mass, player_id)
             if instance == "on":
-                return (
-                    await ma_api.play(self.mass, player_id)
-                    if value
-                    else await ma_api.pause(self.mass, player_id)
-                )
+                if value:
+                    # включение: если другая комната уже играет — присоединяем
+                    # плеер к её синхрогруппе (подхватит тот же поток, как LMS);
+                    # иначе обычный play (продолжит последнюю очередь)
+                    playing_other = self._find_playing_other(player_id)
+                    if playing_other and not self._is_grouped(player_id):
+                        LOGGER.info(
+                            "ON %s: играющая комната найдена — группируем с %s",
+                            player_id, playing_other,
+                        )
+                        return await ma_api.group(self.mass, player_id, playing_other)
+                    return await ma_api.play(self.mass, player_id)
+                # выключение: выходим из группы (чтобы не паузить остальных) и пауза
+                if self._is_grouped(player_id):
+                    await ma_api.ungroup(self.mass, player_id)
+                return await ma_api.pause(self.mass, player_id)
             if instance == "pause":
                 return await ma_api.play_pause(self.mass, player_id)
         except Exception as exc:  # noqa: BLE001
