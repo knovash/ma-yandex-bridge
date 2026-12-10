@@ -15,8 +15,23 @@ from typing import TYPE_CHECKING
 
 try:
     from . import ma_api
-except ImportError:  # standalone-загрузка модуля по файлу (scripts/local_run.py)
+    from .config import radio_order_key
+except ImportError:  # standalone-загрузка модуля по файлу (tests, scripts/local_run.py)
     import ma_api  # type: ignore[no-redef]
+    try:
+        from config import radio_order_key  # type: ignore[no-redef]
+    except ImportError:  # пофайловая загрузка без sys.path на yandex_bridge
+        import importlib.util
+        import sys as _sys
+        from pathlib import Path as _Path
+
+        _cfg_spec = importlib.util.spec_from_file_location(
+            "bridge_config", _Path(__file__).with_name("config.py")
+        )
+        _cfg_mod = importlib.util.module_from_spec(_cfg_spec)
+        _sys.modules["bridge_config"] = _cfg_mod
+        _cfg_spec.loader.exec_module(_cfg_mod)
+        radio_order_key = _cfg_mod.radio_order_key  # type: ignore[attr-defined]
 
 if TYPE_CHECKING:
     from . import YandexBridgeProvider
@@ -168,7 +183,12 @@ class MassBridgeContext(BridgeContext):
                     return await ma_api.previous_track(self.mass, player_id)
                 # абсолютный канал 1..9 → N-е радио из Избранного MA
                 # (Discover → Favorite Radio station)
-                return await ma_api.play_radio_channel(self.mass, player_id, int(value or 0))
+                return await ma_api.play_radio_channel(
+                    self.mass,
+                    player_id,
+                    int(value or 0),
+                    order_by=radio_order_key(getattr(self.provider, "radio_order", None)),
+                )
             if instance == "on":
                 if value:
                     # включение: если другая комната уже играет — присоединяем

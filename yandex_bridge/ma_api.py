@@ -107,8 +107,8 @@ async def pause(mass: MusicAssistant, player_id: str) -> bool:
         return False
 
 
-async def radio_favorites(mass: MusicAssistant, limit: int = 9) -> list:
-    """Избранные радио MA (Discover → Favorite Radio station), порядок как в списке UI.
+async def radio_favorites(mass: MusicAssistant, limit: int = 9, order_by: str = "sort_name") -> list:
+    """Избранные радио MA (Discover → Favorite Radio station) в заданном порядке.
 
     ma_client работает в двух режимах, и «mass» в них разные:
     - standalone: MusicAssistantClient → mass.music.radios.library_items;
@@ -116,17 +116,21 @@ async def radio_favorites(mass: MusicAssistant, limit: int = 9) -> list:
       MusicController НЕТ атрибута .radios (регрессия 10.12: «'MusicController'
       object has no attribute 'radios'») → серверный эквивалент:
       mass.music.get_controller(MediaType.RADIO).library_items.
-    Сортировка по умолчанию у обоих — sort_name (= порядок списка в UI MA).
+    order_by — ключ SORT_KEYS сервера MA («sort_name» — по алфавиту,
+    «timestamp_added_desc» — «недавно добавленные», как сортировка по умолчанию
+    на странице Radio в UI MA; UI передаёт её сам, ma_client — явно).
     """
     try:
         music = getattr(mass, "music", None)
         radios = getattr(music, "radios", None)
         if radios is not None:
-            items = await radios.library_items(favorite=True)
+            items = await radios.library_items(favorite=True, order_by=order_by)
         elif music is not None:
             from music_assistant_models.enums import MediaType  # noqa: PLC0415
 
-            items = await music.get_controller(MediaType.RADIO).library_items(favorite=True)
+            items = await music.get_controller(MediaType.RADIO).library_items(
+                favorite=True, order_by=order_by
+            )
         else:
             LOGGER.warning("MA radio_favorites: у mass нет .music")
             return []
@@ -157,17 +161,20 @@ async def play_media(mass: MusicAssistant, player_id: str, uri: str | list[str])
         return False
 
 
-async def play_radio_channel(mass: MusicAssistant, player_id: str, channel: int) -> bool:
+async def play_radio_channel(
+    mass: MusicAssistant, player_id: str, channel: int, order_by: str = "sort_name"
+) -> bool:
     """Цифровой канал УДЯ → N-е радио из Избранного MA (Discover → Favorite Radio station).
 
-    Каналы 1..9 соответствуют первым 9 позициям списка; если избранных меньше,
-    чем номер канала, играется последнее доступное.
+    Каналы 1..9 соответствуют первым 9 позициям списка (порядок — order_by,
+    по умолчанию sort_name = алфавит); если избранных меньше, чем номер
+    канала, играется последнее доступное.
     """
     channel = int(channel or 0)
     if channel < 1:
         LOGGER.warning("radio channel %s < 1 — игнор", channel)
         return False
-    favorites = await radio_favorites(mass, limit=max(channel, 9))
+    favorites = await radio_favorites(mass, limit=max(channel, 9), order_by=order_by)
     if not favorites:
         LOGGER.warning("radio channel %s: избранных радио нет", channel)
         return False

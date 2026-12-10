@@ -48,6 +48,7 @@ tests/
 | — | PhraseServer :8888/cmd (фразы станций — замена sa_client) + статус-страница | ✅ git 9d64c6e/299a6db |
 | — | zombie-защита: idle-watchdog в cloud.py (нет входящих 15 мин → reconnect) | ✅ git f3af762 |
 | — | выбор комнат УДЯ для плееров на статус-странице :8888 (POST /rooms → конфиг MA, без рестарта) | ✅ задеплоено .112, живой bind/unbind |
+| — | каналы УДЯ 1–9 → «Избранное радио» MA (absolute → станция, ±1 → next/prev) | ✅ git 72d0a73 (server-mode фикс) |
 | M3 | push состояний (подписка PLAYERS_UPDATED) | TODO |
 | M5 | упаковка: свой GitHub → PR в каталог MA | TODO |
 
@@ -101,6 +102,29 @@ sa_client (Java): `UUID.nameUUIDFromBytes(("музыка|" + uid + "|" + room).g
 ma_client: `yandex_handler._user_devices` → `user_id = str(ctx.uid)`.
 При реализации M3 (push состояний) не забыть user_id и там
 (DeviceStateUpdate.java:69).
+
+## Цифровые каналы УДЯ 1–9 → «Избранное радио» MA
+
+«Канал N» (абсолютный, не ±1) играет N-ю радиостанцию из избранного MA
+(Radio station → Favorite в UI). Источник списка — library_items:
+
+- standalone-режим: `mass.music.radios.library_items(...)`;
+- интегрированный (провайдер внутри сервера MA): у серверного
+  MusicController НЕТ `.radios` →
+  `mass.music.get_controller(MediaType.RADIO).library_items(...)`
+  (регрессия 10.12: `'MusicController' object has no attribute 'radios'`).
+
+Порядок каналов — настройка провайдера «Порядок каналов 1–9»
+(`radio_order`): `name` — по алфавиту (sort_name, по умолчанию, стабильно);
+`added_desc` — «недавно добавленные» (timestamp_added_desc, порядок
+сортировки по умолчанию на странице Radio в UI MA; UI передаёт её в каждом
+запросе сам — сервер ничего не «помнит», поэтому ma_client передаёт её явно).
+Внимание: при added_desc новая станция в избранном становится каналом 1
+и сдвигает остальные. Относительные ±1 — это next/prev трека очереди,
+к избранному отношения не имеют.
+
+Список станций: `python3 scripts/list_radio_channels.py` (хост/порт/база —
+константы внутри; печатает таблицу «канал → станция»).
 
 ## Тесты
 

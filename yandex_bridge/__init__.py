@@ -17,7 +17,11 @@ import logging
 from typing import TYPE_CHECKING
 
 from aiohttp import web
-from music_assistant_models.config_entries import ConfigEntry, ProviderConfig
+from music_assistant_models.config_entries import (
+    ConfigEntry,
+    ConfigValueOption,
+    ProviderConfig,
+)
 from music_assistant_models.enums import ConfigEntryType, ProviderFeature
 
 from music_assistant.models.plugin import PluginProvider
@@ -26,6 +30,7 @@ from .config import (
     CONF_CLOUD_TOKEN,
     CONF_CLOUD_URL,
     CONF_PHRASES_PORT,
+    CONF_RADIO_ORDER,
     CONF_ROOMS,
     CONF_YANDEX_UID,
     DEFAULT_CLOUD_URL,
@@ -71,6 +76,18 @@ class YandexBridgeProvider(PluginProvider):
         self._phrase_server = None
         self.id_gen_uid: str = str(self.get_config_value(CONF_YANDEX_UID) or "")
 
+    @property
+    def radio_order(self) -> str:
+        """Порядок цифровых каналов УДЯ 1..9 (конфиг CONF_RADIO_ORDER).
+
+        «name» — по алфавиту (по умолчанию), «added_desc» — «недавно
+        добавленные» (как сортировка по умолчанию страницы Radio в UI MA).
+        """
+        try:
+            return str(self.get_config_value(CONF_RADIO_ORDER) or "").strip() or "name"
+        except Exception:  # noqa: BLE001 — конфиг ещё не загружен
+            return "name"
+
     async def get_config_entries(self) -> tuple[ConfigEntry, ...]:
         """Настройки провайдера (UI MA: Настройки → Провайдеры).
 
@@ -112,6 +129,26 @@ class YandexBridgeProvider(PluginProvider):
                     "провайдер продолжит работать без фраз."
                 ),
                 default_value=8888,
+            ),
+            ConfigEntry(
+                key=CONF_RADIO_ORDER,
+                type=ConfigEntryType.STRING,
+                label="Порядок каналов 1–9",
+                description=(
+                    "Каким по счёту избранным радио соответствует «канал N» в УДЯ "
+                    "(избранное = Radio station → Favorite в UI MA). "
+                    "По алфавиту — стабильно; «недавно добавленные» — как сортировка "
+                    "по умолчанию на странице Radio в UI MA (новое в избранном "
+                    "становится каналом 1 и сдвигает остальные)."
+                ),
+                default_value="name",
+                options=[
+                    ConfigValueOption(value=key, title=title)
+                    for key, title in (
+                        ("name", "По алфавиту"),
+                        ("added_desc", "Недавно добавленные"),
+                    )
+                ],
             ),
         ]
 

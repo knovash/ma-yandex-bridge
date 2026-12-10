@@ -13,6 +13,24 @@ CONF_ROOMS = "rooms"
 # порт HTTP-приёмника фраз станций /cmd (phrases.py); 0 = выключено.
 # 8888 — порт java sa_client (совместимость bt.conf станций; MA в host-network).
 CONF_PHRASES_PORT = "phrases_port"
+# порядок цифровых каналов УДЯ 1..9 = порядок «Избранного радио» MA:
+# name — по алфавиту (sort_name; стабильно), added_desc — «недавно добавленные»
+# (timestamp_added_desc; порядок по умолчанию на странице Radio в UI MA).
+CONF_RADIO_ORDER = "radio_order"
+
+# семантическое значение → ключ order_by серверного/клиентского library_items
+# (SORT_KEYS из music_assistant/controllers/music/media/base.py).
+RADIO_ORDERS = {
+    "name": "sort_name",
+    "added_desc": "timestamp_added_desc",
+}
+DEFAULT_RADIO_ORDER = "name"
+
+
+def radio_order_key(value: str | None) -> str:
+    """Семантическое значение настройки («name»/«added_desc») → order_by MA."""
+    key = (value or "").strip() or DEFAULT_RADIO_ORDER
+    return RADIO_ORDERS.get(key, RADIO_ORDERS[DEFAULT_RADIO_ORDER])
 
 # адрес облака-релея (sa_server на amvera). Не меняется — пользователю не показывается.
 # Хранится в конфиге провайдера (CONF_CLOUD_URL): если значение там есть — оно приоритетно

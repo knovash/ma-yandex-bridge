@@ -53,6 +53,7 @@ class _ProviderConfig:
 
 _ma_models_config_entries = types.ModuleType("music_assistant_models.config_entries")
 _ma_models_config_entries.ConfigEntry = _ConfigEntry
+_ma_models_config_entries.ConfigValueOption = type("ConfigValueOption", (), {})
 _ma_models_config_entries.ProviderConfig = _ProviderConfig
 _ma_models_enums = types.ModuleType("music_assistant_models.enums")
 _ma_models_enums.ConfigEntryType = type(

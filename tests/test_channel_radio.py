@@ -66,9 +66,11 @@ class _FakePlayers:
 class _FakeRadios:
     def __init__(self, favorites: list[_FakeRadio]) -> None:
         self._favorites = favorites
+        self.last_order_by: str | None = None  # для проверки прокидывания порядка
 
     async def library_items(self, favorite=None, **kwargs):
         assert favorite is True, "радио-избранное должно запрашиваться с favorite=True"
+        self.last_order_by = kwargs.get("order_by")
         return list(self._favorites)
 
 
@@ -178,6 +180,53 @@ def test_radio_favorites_server_mode() -> None:
     assert mass.player_queues.played == [("p1", "radio://srv/1")]
 
 
+def test_channel_order_by_passthrough() -> None:
+    """play_radio_channel прокидывает order_by в library_items (сортировка MA)."""
+    mass, _ = _mass_with_favorites(9)
+    assert asyncio.run(play_radio_channel(mass, "p1", 1)) is True
+    assert mass.music.radios.last_order_by == "sort_name"  # значение по умолчанию
+    mass2, _ = _mass_with_favorites(9)
+    assert (
+        asyncio.run(
+            play_radio_channel(mass2, "p1", 1, order_by="timestamp_added_desc")
+        )
+        is True
+    )
+    assert mass2.music.radios.last_order_by == "timestamp_added_desc"
+
+
+def test_config_radio_order_key() -> None:
+    """config.radio_order_key: настройка → ключ SORT_KEYS сервера MA."""
+    config = _load("config")
+    assert config.radio_order_key(None) == "sort_name"
+    assert config.radio_order_key("") == "sort_name"
+    assert config.radio_order_key("name") == "sort_name"
+    assert config.radio_order_key("added_desc") == "timestamp_added_desc"
+    assert config.radio_order_key("  added_desc ") == "timestamp_added_desc"
+    assert config.radio_order_key("мусор") == "sort_name"  # неизвестное → дефолт
+
+
+class _FakeProviderWithOrder(_FakeProvider):
+    """Провайдер с настройкой порядка каналов (как после чтения конфига)."""
+
+    def __init__(self, mass, radio_order: str) -> None:
+        super().__init__(mass)
+        self.radio_order = radio_order
+
+
+def test_do_command_channel_uses_provider_radio_order() -> None:
+    """do_command(channel, absolute) берёт порядок из provider.radio_order."""
+    mass, _ = _mass_with_favorites(9)
+    ctx = MassBridgeContext(_FakeProviderWithOrder(mass, "added_desc"))
+    assert asyncio.run(ctx.do_command("Душ", "channel", 1, False)) is True
+    assert mass.music.radios.last_order_by == "timestamp_added_desc"
+    # провайдер без атрибута (старый код/тесты) → алфавит по умолчанию
+    mass2, _ = _mass_with_favorites(9)
+    ctx2 = MassBridgeContext(_FakeProvider(mass2))
+    assert asyncio.run(ctx2.do_command("Душ", "channel", 1, False)) is True
+    assert mass2.music.radios.last_order_by == "sort_name"
+
+
 def test_do_command_absolute_channel_routes_to_radio() -> None:
     mass, favorites = _mass_with_favorites(9)
     ctx = MassBridgeContext(_FakeProvider(mass))
@@ -202,6 +251,9 @@ if __name__ == "__main__":
     test_channel_out_of_range_and_empty_favorites()
     test_channel_beyond_nine_plays_nth_favorite()
     test_radio_favorites_server_mode()
+    test_channel_order_by_passthrough()
+    test_config_radio_order_key()
     test_do_command_absolute_channel_routes_to_radio()
     test_do_command_relative_channel_keeps_next_prev()
-    print("OK: каналы УДЯ 1..9 → Избранное радио MA (клиент и сервер); relative ±1 → next/prev трека")
+    test_do_command_channel_uses_provider_radio_order()
+    print("OK: каналы УДЯ 1..9 → Избранное радио MA (клиент и сервер); relative ±1 → next/prev трека; порядок — настройка")
