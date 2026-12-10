@@ -76,9 +76,9 @@ BUTTONS_ALL = (
 # шаг «Тише»/«Громче» в % громкости (как VOL_STEP фраз ma_vol_up/ma_vol_dn :8888)
 BUTTONS_VOLUME_STEP = 10
 
-# включены по умолчанию (java-enum: true у SWITCH_HERE/NEXT/BACK/SEPARATE/
-# TOGETHER/REPEAT/SHUFFLE, false у WHAT_PLAYS/WHERE_REMOTE/CONNECT_REMOTE;
-# «Тише»/«Громче» ma_client — true)
+# включены по умолчанию (значения java-enum: true у SWITCH_HERE/NEXT/BACK/
+# SEPARATE/TOGETHER/REPEAT/SHUFFLE, false у WHAT_PLAYS/WHERE_REMOTE/CONNECT_REMOTE;
+# ma_client «Тише»/«Громче» — false: включаются вручную на /settings_buttons)
 BUTTONS_DEFAULT = (
     "Переключи сюда",
     "Дальше",
@@ -87,8 +87,6 @@ BUTTONS_DEFAULT = (
     "Вместе",
     "Повтор",
     "Рандом",
-    "Тише",
-    "Громче",
 )
 
 # кнопки, для которых в ma_client пока нет исполнения: «Что играет»/«Где пульт»

@@ -582,7 +582,7 @@ def test_tasker_page_stub() -> None:
 def test_buttons_page_live_toggles() -> None:
     """«Устройства-Действия» — живые тумблеры SettingsButtons: 12 select'ов
     (первые 10 с java-ключами ToggleButton + «Тише»/«Громче» ma_client),
-    значения по умолчанию как в java-enum (+ ma_client громкость true),
+    значения по умолчанию как в java-enum (ma_client громкость — false),
     форма сохранения есть, заглушки/disabled больше нет."""
     provider = _FakeProvider()
     srv = _server(_FakeCtx(provider=provider, players=[]))
@@ -606,9 +606,9 @@ def test_buttons_page_live_toggles() -> None:
         "TOGGLE_BUTTON_VOLUME_UP",
     ):
         assert f"name=\"{java_key}\"" in page, java_key
-    # дефолты: 9 вкл (7 java + Тише/Громче ma_client), 3 выкл (WHAT_PLAYS/REMOTES)
-    assert page.count('value="true" selected') == 9
-    assert page.count('value="false" selected') == 3
+    # дефолты: 7 вкл (java SWITCH_HERE..SHUFFLE), 5 выкл (3 java + Тише/Громче)
+    assert page.count('value="true" selected') == 7
+    assert page.count('value="false" selected') == 5
     assert "Переключи сюда" in page and "Подключи пульт" in page
     assert "Тише" in page and "Громче" in page, "ma_client-кнопки громкости"
     assert "Обновить список устройств" in page, "подсказка как увидеть кнопки в УДЯ"
