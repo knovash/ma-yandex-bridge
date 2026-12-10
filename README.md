@@ -79,7 +79,8 @@ sa_client (Java): `UUID.nameUUIDFromBytes(("музыка|" + uid + "|" + room).g
 Каркас страницы повторяет java sa_client (PageIndex.pageOuter): тёмная шапка
 «Music Assistant Yandex Bridge», под ней ряд закладок (.lms-tabs):
 
-- **General** (`/`) — статус: Yandex, облако, комнаты УДЯ, каналы, плееры MA;
+- **General** (`/`) — статус: Yandex, облако, комнаты УДЯ, каналы, плееры MA
+  (комната УДЯ + опция «Действия» вкл/выкл у каждого плеера);
 - **Свои команды** (`/commands`) — справочник «Своих команд Алисы» (фича
   localcommands рутованных станций: фраза → GET /cmd → плеер комнаты);
 - **BT remote** (`/btremote`) — раскладка кнопок BT-пультов + поддерживаемые
@@ -88,8 +89,10 @@ sa_client (Java): `UUID.nameUUIDFromBytes(("музыка|" + uid + "|" + room).g
   (таблица станций, скан сети, SSH-доступ; кнопки disabled, логика позже);
 - **Tasker** (`/tasker`) — заглушка в оформлении SettingsTasker sa_client
   (переключатели обновления виджетов, IP:Port Tasker; логика позже);
-- **Устройства-Действия** (`/settings_buttons`) — заглушка SettingsButtons
-  (10 тумблеров кнопок-действий; логика позже);
+- **Устройства-Действия** (`/settings_buttons`) — ЖИВАЯ логика SettingsButtons:
+  10 тумблеров ToggleButton (java-ключи `TOGGLE_BUTTON_*`) → `POST
+  /settings_buttons_save` → `CONF_BUTTONS` провайдера; какие кнопки создавать
+  в комнатах с включёнными «Действиями» (см. ниже);
 - **Голосовые уведомления** (`/settings_voice`) — заглушка SettingsVoice
   (тумблеры LMS-озвучки, задержки; логика позже);
 - **cookies яндекс** (`/ya_cookies`) — заглушка PageYaCookies (вставка кук,
@@ -99,8 +102,38 @@ sa_client (Java): `UUID.nameUUIDFromBytes(("музыка|" + uid + "|" + room).g
 - **тесты** (`/settings`) — заглушка Settings (тумблеры, лог-ротация,
   каналы/ссылки по умолчанию; логика позже).
 
-Пока это только оформление-справка; логика настроек на новых вкладках будет
-добавляться отдельно.
+Пока это только оформление-справка; логика настроек на остальных вкладках
+будет добавляться отдельно.
+
+## Устройства-действия УДЯ (кнопки) — живая логика
+
+Паритет java sa_client (SettingsButtons/SmartHome.createButtonsInAllRooms/
+ProviderAction.RunOtherDevice/ProviderQuery.updateOtherDevice):
+
+- **Включение**: колонка **«Действия»** на General (`/`) у каждого плеера —
+  вкл/выкл (`POST /buttons` → `buttons_<player_id>` в конфиге MA; дефолт —
+  выкл, opt-in: sa_client имел createButtons=true по умолчанию). В комнатах
+  с включённой опцией `/v1.0/user/devices` выдаёт кнопки
+  `devices.types.other` + `on_off`, имя = название кнопки. Устройства
+  появляются в УДЯ после «Обновить устройства» в приложении Яндекса.
+- **Id детерминированные**: seed «действие|uid|room|имя» (`device_ids.
+  action_device_id`, MD5+v3/variant как java nameUUIDFromBytes) — без
+  таблицы devices.json и без дублей при каждом опросе УДЯ.
+- **Исполнение** (`/v1.0/user/devices/action` → `ctx.do_action`):
+  «Переключи сюда» = `player_queues/transfer_queue` из играющей комнаты
+  (нет играющей — play последней очереди); «Дальше»/«Назад» = next/previous
+  трек; «Отдельно» = ungroup; «Вместе» = group к играющей комнате (нет —
+  play); «Повтор» = `player_queues/repeat` (all/off); «Рандом» =
+  `player_queues/shuffle`. «Что играет», «Где пульт», «Подключи пульт» —
+  ERROR `NOT_SUPPORTED_IN_CURRENT_MODE` (нет голосового канала станции /
+  LMS-пульта; в java-enum у них default off).
+- **Состояния** (`/query`): одноразовые кнопки всегда off (ответ /action для
+  них тоже state=false — как setResultDoneAndState(device, false));
+  «Повтор»/«Рандом» — из очереди MA; «Отдельно»/«Вместе» — из
+  синхрогруппы (`player.synced_to`).
+- **Какие кнопки создавать**: тумблеры на `/settings_buttons` (строка
+  `CONF_BUTTONS`), default = java-enum: Переключи сюда, Дальше, Назад,
+  Отдельно, Вместе, Повтор, Рандом.
 
 ## Выбор комнат УДЯ на статус-странице (:8888)
 
