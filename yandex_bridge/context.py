@@ -167,9 +167,8 @@ class MassBridgeContext(BridgeContext):
                         )
                         return await ma_api.group(self.mass, player_id, playing_other)
                     return await ma_api.play(self.mass, player_id)
-                # выключение: выходим из группы (чтобы не паузить остальных) и пауза
-                if self._is_grouped(player_id):
-                    await ma_api.ungroup(self.mass, player_id)
+                # выключение = ПАУЗА (как sa_client): плеер остаётся в синхрогруппе,
+                # последующее включение продолжит синхронный поток группы
                 return await ma_api.pause(self.mass, player_id)
             if instance == "pause":
                 return await ma_api.play_pause(self.mass, player_id)
