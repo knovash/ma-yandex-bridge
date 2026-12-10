@@ -15,11 +15,11 @@ from typing import TYPE_CHECKING
 
 try:
     from . import ma_api
-    from .config import channel_source, radio_order_key
+    from .config import BUTTONS_UNSUPPORTED, channel_source, radio_order_key
 except ImportError:  # standalone-загрузка модуля по файлу (tests, scripts/local_run.py)
     import ma_api  # type: ignore[no-redef]
     try:
-        from config import channel_source, radio_order_key  # type: ignore[no-redef]
+        from config import BUTTONS_UNSUPPORTED, channel_source, radio_order_key  # type: ignore[no-redef]
     except ImportError:  # пофайловая загрузка без sys.path на yandex_bridge
         import importlib.util
         import sys as _sys
@@ -33,14 +33,15 @@ except ImportError:  # standalone-загрузка модуля по файлу 
         _cfg_spec.loader.exec_module(_cfg_mod)
         radio_order_key = _cfg_mod.radio_order_key  # type: ignore[attr-defined]
         channel_source = _cfg_mod.channel_source  # type: ignore[attr-defined]
+        BUTTONS_UNSUPPORTED = _cfg_mod.BUTTONS_UNSUPPORTED  # type: ignore[attr-defined]
 
 if TYPE_CHECKING:
     from . import YandexBridgeProvider
 
 try:
-    from .device_ids import music_device_id
+    from .device_ids import action_device_id, music_device_id
 except ImportError:  # standalone-загрузка модуля по файлу (scripts/local_run.py)
-    from device_ids import music_device_id  # type: ignore[no-redef]
+    from device_ids import action_device_id, music_device_id  # type: ignore[no-redef]
 
 LOGGER = logging.getLogger(__name__)
 
@@ -83,6 +84,69 @@ class BridgeContext:
 
     async def do_command(self, room: str, instance: str, value, relative: bool) -> bool:
         """Выполнить команду УДЯ: volume/on/channel(pause)."""
+        raise NotImplementedError
+
+    # --- устройства-действия (кнопки, паритет SmartHome sa_client) ------------
+
+    def buttons_by_pid(self) -> dict[str, bool]:
+        """{player_id: «Действия» вкл/выкл} — флаг `buttons_<player_id>`.
+
+        Источник — провайдер (конфиг MA, player_buttons_raw); в standalone/sim
+        (провайдера нет) — атрибут `_buttons_by_pid` самого контекста.
+        """
+        provider = getattr(self, "provider", None)
+        getter = getattr(provider, "player_buttons_raw", None)
+        if callable(getter):
+            try:
+                return dict(getter())
+            except Exception as exc:  # noqa: BLE001
+                LOGGER.warning("player_buttons_raw failed: %s", exc)
+        return dict(getattr(self, "_buttons_by_pid", {}) or {})
+
+    def enabled_buttons(self) -> list[str]:
+        """Включённые кнопки (CONF_BUTTONS провайдера или standalone-атрибут)."""
+        provider = getattr(self, "provider", None)
+        getter = getattr(provider, "buttons_enabled", None)
+        if callable(getter):
+            try:
+                return list(getter())
+            except Exception as exc:  # noqa: BLE001
+                LOGGER.warning("buttons_enabled failed: %s", exc)
+        return list(getattr(self, "_action_buttons", []) or [])
+
+    def rooms_with_actions(self) -> set[str]:
+        """Комнаты с включёнными «Действиями» (паритет roomsWithButtons sa_client)."""
+        by_pid = self.buttons_by_pid()
+        return {room for room, pid in self.rooms.items() if by_pid.get(pid)}
+
+    def action_device_id(self, room: str, name: str) -> str:
+        """Детерминированный id кнопки комнаты (seed «действие|uid|room|имя»)."""
+        uid = getattr(getattr(self, "provider", None), "id_gen_uid", None) or self.uid
+        return action_device_id(uid, room, name)
+
+    def action_devices(self) -> dict[str, tuple[str, str]]:
+        """{id: (room, имя кнопки)} — все кнопки-устройства клиента.
+
+        Для /action и /query: резолв id Яндекса без таблицы (id вычисляется,
+        как у устройств «музыка»).
+        """
+        out: dict[str, tuple[str, str]] = {}
+        buttons = self.enabled_buttons()
+        for room in self.rooms_with_actions():
+            for name in buttons:
+                out[self.action_device_id(room, name)] = (room, name)
+        return out
+
+    async def action_state(self, room: str, name: str) -> bool:
+        """Состояние on кнопки для УДЯ /query (паритет ProviderQuery).
+
+        Одноразовые кнопки всегда «выкл»; Повтор/Рандом/Отдельно/Вместе —
+        реальное состояние (переопределяется наследниками).
+        """
+        return False
+
+    async def do_action(self, room: str, name: str, on: bool) -> bool:
+        """Выполнить кнопку-действие комнаты (УДЯ /action). False = не выполнено."""
         raise NotImplementedError
 
 
@@ -138,9 +202,11 @@ class MassBridgeContext(BridgeContext):
             available = getattr(player, "available", None) if player is not None else None
             if player is None or not available:
                 continue
-            # Отрисовка состояния через playback_state (как в sa_client: isPlaying())
+            # Отрисовка состояния через playback_state (как в sa_client: isPlaying());
+            # значение может быть enum (PlaybackState.value) или строкой — как
+            # _playback_str в phrases.py
             playback_state = getattr(player, "playback_state", None)
-            state_val = playback_state.value if playback_state else None
+            state_val = getattr(playback_state, "value", playback_state)
             LOGGER.info(
                 "find_playing: room=%s pid=%s available=%r state_val=%s",
                 room, pid, available, state_val,
@@ -259,6 +325,76 @@ class MassBridgeContext(BridgeContext):
         LOGGER.warning("do_command: неизвестная команда %s=%s (%s)", instance, value, room)
         return False
 
+    # --- устройства-действия: исполнение кнопок (паритет RunOtherDevice) -------
+
+    async def action_state(self, room: str, name: str) -> bool:
+        """Реальные состояния кнопок для /query: Повтор/Рандом из очереди MA,
+        Отдельно/Вместе из синхрогруппы (ProviderQuery.updateOtherDevice)."""
+        player_id = self.resolve_player_id(room)
+        if not player_id or self.mass is None:
+            return False
+        if name == "Повтор":
+            return bool(ma_api.queue_flags(self.mass, player_id).get("repeat"))
+        if name == "Рандом":
+            return bool(ma_api.queue_flags(self.mass, player_id).get("shuffle"))
+        if name == "Отдельно":
+            return not self._is_grouped(player_id)
+        if name == "Вместе":
+            return self._is_grouped(player_id)
+        return False  # одноразовые кнопки всегда «выкл» (как в sa_client)
+
+    async def do_action(self, room: str, name: str, on: bool) -> bool:
+        """Кнопка-действие комнаты → API MA (паритет ProviderAction.RunOtherDevice).
+
+        Одноразовые кнопки исполняются на «вкл» (повторный off — no-op):
+        sa_client исполнял на любое состояние, но устройство всегда отвечало
+        state=false, поэтому Яндекс фактически присылает только on=true.
+        Повтор/Рандом отражают переданное состояние (stateForRun).
+        """
+        player_id = self.resolve_player_id(room)
+        if not player_id or self.mass is None:
+            return False
+        try:
+            if name == "Переключи сюда":
+                # перенос игрыющей комнаты сюда (источник встанет на паузу);
+                # нет играющей — включить свою последнюю очередь (syncToPlayingOrPlayLast)
+                src = self._find_playing_other(player_id)
+                if src is not None:
+                    await self.mass.player_queues.transfer_queue(src, player_id, True)
+                    LOGGER.info(
+                        "ACTION «Переключи сюда» [%s]: перенос из %s", room, src
+                    )
+                    return True
+                return await ma_api.play(self.mass, player_id)
+            if name == "Дальше":
+                return await ma_api.next_track(self.mass, player_id)
+            if name == "Назад":
+                return await ma_api.previous_track(self.mass, player_id)
+            if name == "Отдельно":
+                if self._is_grouped(player_id):
+                    return await ma_api.ungroup(self.mass, player_id)
+                return True  # уже отдельно — успех (unsync у sa_client)
+            if name == "Вместе":
+                playing_other = self._find_playing_other(player_id)
+                if playing_other is not None:
+                    return await ma_api.group(self.mass, player_id, playing_other)
+                return await ma_api.play(self.mass, player_id)
+            if name == "Повтор":
+                return await ma_api.repeat_set(self.mass, player_id, on)
+            if name == "Рандом":
+                return await ma_api.shuffle_set(self.mass, player_id, on)
+        except Exception as exc:  # noqa: BLE001
+            LOGGER.warning("do_action(%s, %s=%s) failed: %s", room, name, on, exc)
+            return False
+        if name in BUTTONS_UNSUPPORTED:
+            LOGGER.info(
+                "ACTION «%s» [%s]: не поддерживается в ma_client "
+                "(нет голосового канала / LMS-пульта)", name, room,
+            )
+            return False
+        LOGGER.warning("do_action: неизвестная кнопка %s (%s)", name, room)
+        return False
+
 
 class LocalSimContext(BridgeContext):
     """Standalone-контекст для локального теста релея (без MA)."""
@@ -268,6 +404,17 @@ class LocalSimContext(BridgeContext):
         self.volume = {room: default_volume for room in rooms}
         self.playback = {room: "paused" for room in rooms}
         self.channel: dict[str, int] = {}
+        # кнопки-действия: журнал исполнений + состояния Повтор/Рандом/Отдельно
+        self.actions: list[tuple[str, str, bool]] = []
+        self.flags: dict[str, dict[str, bool]] = {}
+        self.grouped: set[str] = set()
+
+    def _sim_playing_other(self, exclude_room: str) -> str | None:
+        """Другая комната, которая сейчас играет (для «Переключи сюда»/«Вместе»)."""
+        for room, state in self.playback.items():
+            if room != exclude_room and state == "playing":
+                return room
+        return None
 
     async def get_state(self, room: str) -> dict:
         return {
@@ -305,3 +452,49 @@ class LocalSimContext(BridgeContext):
     def current_channel(self, room: str) -> int:
         """Последний канал сим-комнаты (для /query)."""
         return self.channel.get(room, 1)
+
+    async def action_state(self, room: str, name: str) -> bool:
+        """Состояния кнопок сим-комнаты (Повтор/Рандом из flags, группа из set)."""
+        if name == "Повтор":
+            return bool(self.flags.get(room, {}).get("repeat"))
+        if name == "Рандом":
+            return bool(self.flags.get(room, {}).get("shuffle"))
+        if name == "Отдельно":
+            return room not in self.grouped
+        if name == "Вместе":
+            return room in self.grouped
+        return False
+
+    async def do_action(self, room: str, name: str, on: bool) -> bool:
+        """Кнопка сим-комнаты: журнал + правка флагов (без реального плеера)."""
+        if name in BUTTONS_UNSUPPORTED:
+            LOGGER.info("SIM [%s] действие не поддерживается: «%s»", room, name)
+            return False
+        if name == "Отдельно":
+            self.grouped.discard(room)
+            self.actions.append((room, name, on))
+            LOGGER.info("SIM [%s] «Отдельно»", room)
+            return True
+        if name == "Вместе":
+            self.grouped.add(room)
+            self.actions.append((room, name, on))
+            LOGGER.info("SIM [%s] «Вместе»", room)
+            return True
+        if name == "Повтор":
+            self.flags.setdefault(room, {})["repeat"] = on
+            self.actions.append((room, name, on))
+            LOGGER.info("SIM [%s] «Повтор» = %s", room, on)
+            return True
+        if name == "Рандом":
+            self.flags.setdefault(room, {})["shuffle"] = on
+            self.actions.append((room, name, on))
+            LOGGER.info("SIM [%s] «Рандом» = %s", room, on)
+            return True
+        if name in ("Переключи сюда", "Дальше", "Назад"):
+            self.actions.append((room, name, on))
+            LOGGER.info(
+                "SIM [%s] «%s»%s", room, name, "" if on else " (off — no-op)"
+            )
+            return True
+        LOGGER.warning("SIM [%s] неизвестная кнопка «%s»", room, name)
+        return False

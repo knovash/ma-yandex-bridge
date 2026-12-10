@@ -21,6 +21,7 @@ _spec.loader.exec_module(device_ids)
 
 java_name_uuid_from_bytes = device_ids.java_name_uuid_from_bytes
 music_device_id = device_ids.music_device_id
+action_device_id = device_ids.action_device_id
 
 UID = "409821939"
 
@@ -51,8 +52,23 @@ def test_music_device_id_empty_uid_still_deterministic() -> None:
     assert music_device_id("", "Тест") == java_name_uuid_from_bytes(seed_without_uid.encode("utf-8"))
 
 
+def test_action_device_id_deterministic_and_distinct() -> None:
+    """Кнопки: seed «действие|uid|room|имя» — стабильны между рестартами,
+    различаются по имени кнопки и не пересекаются с id «музыка»."""
+    a = action_device_id(UID, "Душ", "Переключи сюда")
+    assert a == action_device_id(UID, "Душ", "Переключи сюда")
+    assert a != action_device_id(UID, "Душ", "Дальше")
+    assert a != action_device_id(UID, "Улица", "Переключи сюда")
+    assert a != music_device_id(UID, "Душ")
+    assert a[14] == "3" and a[19] in "89ab", "версия 3 / вариант IETF"
+    assert action_device_id("", "Душ", "Дальше") == java_name_uuid_from_bytes(
+        "действие||Душ|Дальше".encode()
+    )
+
+
 if __name__ == "__main__":
     test_java_name_uuid_from_bytes_version_and_variant()
     test_music_device_id_matches_sa_client_real_devices()
     test_music_device_id_empty_uid_still_deterministic()
+    test_action_device_id_deterministic_and_distinct()
     print("OK: id ma_client полностью совпадают с sa_client на реальных данных .131")

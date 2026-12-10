@@ -61,7 +61,7 @@ _ma_models_config_entries.ConfigValueOption = type(
 _ma_models_config_entries.ProviderConfig = _ProviderConfig
 _ma_models_enums = types.ModuleType("music_assistant_models.enums")
 _ma_models_enums.ConfigEntryType = type(
-    "ConfigEntryType", (), {"STRING": 1, "SECURE_STRING": 2, "INTEGER": 3}
+    "ConfigEntryType", (), {"STRING": 1, "SECURE_STRING": 2, "INTEGER": 3, "BOOLEAN": 4}
 )
 _ma_models_enums.ProviderFeature = type("ProviderFeature", (), {})
 _ma_models_pkg = types.ModuleType("music_assistant_models")
@@ -165,13 +165,19 @@ class _FakeProvider:
         token: str = "tok",
         by_pid: dict[str, str] | None = None,
         channel_source: str = "favorite_radios",
+        buttons_by_pid: dict[str, bool] | None = None,
+        buttons_enabled: list[str] | None = None,
     ) -> None:
         self._token = token
         self._by_pid = dict(by_pid or {})
         self._connector = None
         self.channel_source = channel_source
+        self._buttons_by_pid = dict(buttons_by_pid or {})
+        self._buttons_enabled = list(buttons_enabled or config_mod.BUTTONS_DEFAULT)
         self.set_calls: list[tuple[str, str]] = []
         self.channel_source_calls: list[str] = []
+        self.buttons_calls: list[tuple[str, bool]] = []
+        self.toggles_calls: list[list[str]] = []
 
     def get_config_value(self, key: str, default=None):
         return self._token if key == "cloud_token" else default
@@ -193,6 +199,22 @@ class _FakeProvider:
         self.channel_source_calls.append(value)
         self.channel_source = value
         return value
+
+    def player_buttons_raw(self) -> dict[str, bool]:
+        return dict(self._buttons_by_pid)
+
+    async def set_player_buttons(self, player_id: str, enabled: bool) -> dict[str, bool]:
+        self.buttons_calls.append((player_id, enabled))
+        self._buttons_by_pid[player_id] = enabled
+        return dict(self._buttons_by_pid)
+
+    def buttons_enabled(self) -> list[str]:
+        return list(self._buttons_enabled)
+
+    async def set_buttons_toggles(self, enabled: list[str]) -> list[str]:
+        self.toggles_calls.append(list(enabled))
+        self._buttons_enabled = list(enabled)
+        return list(enabled)
 
 
 class _FakeCtx:
@@ -244,6 +266,9 @@ def test_root_renders_selects_with_rooms() -> None:
     assert "value='Кухня'>Кухня</option>" in page, "комнаты УДЯ в вариантах"
     assert "value='' selected>— нет —" in page, "отвязка доступна"
     assert "action='/rooms'" in page and "player_id" in page
+    assert "<th>Действия</th>" in page, "колонка «Действия» (createButtons sa_client)"
+    assert "action='/buttons'" in page, "форма вкл/выкл действий на строке плеера"
+    assert "name='enabled'" in page
     assert "обнови устройства" in page, "подсказка про обновление списка в УДЯ"
 
 
@@ -417,6 +442,53 @@ def test_config_entries_include_channel_source_dropdown() -> None:
     assert order is not None, "entry «Порядок каналов 1–9» остаётся на месте"
 
 
+# --- тесты провайдера: устройства-действия (кнопки УДЯ) ------------------------
+
+
+def test_provider_player_buttons_raw_and_set() -> None:
+    """buttons_<pid>: нет ключа = выкл; set_player_buttons персистит без рестарта."""
+    prov = _provider([_FakePlayer("ap1", "HomePod2"), _FakePlayer("ap2", "Radiotechnika")])
+    assert prov.player_buttons_raw() == {"ap1": False, "ap2": False}, "дефолт — выкл (opt-in)"
+    result = asyncio.run(prov.set_player_buttons("ap1", True))
+    assert result == {"ap1": True, "ap2": False}
+    assert prov.mass.config.store["buttons_ap1"] is True
+    assert prov.player_buttons_raw() == {"ap1": True, "ap2": False}
+    asyncio.run(prov.set_player_buttons("ap1", False))
+    assert prov.player_buttons_raw() == {"ap1": False, "ap2": False}
+
+
+def test_provider_player_buttons_raw_string_values() -> None:
+    """Значение ключа может быть строкой «true»/«false» (legacy-ручные правки)."""
+    prov = _provider([_FakePlayer("ap1", "HomePod2")])
+    prov.mass.config.store["buttons_ap1"] = "true"
+    assert prov.player_buttons_raw() == {"ap1": True}
+    prov.mass.config.store["buttons_ap1"] = "false"
+    assert prov.player_buttons_raw() == {"ap1": False}
+
+
+def test_provider_buttons_enabled_default_and_set() -> None:
+    """buttons_enabled: пустой конфиг → java-дефолты; set — канонический порядок."""
+    prov = _provider([_FakePlayer("ap1", "HomePod2")])
+    assert prov.buttons_enabled() == list(config_mod.BUTTONS_DEFAULT)
+    saved = asyncio.run(prov.set_buttons_toggles(["Дальше", "Переключи сюда", "мусор"]))
+    assert saved == ["Переключи сюда", "Дальше"], "канонический порядок, незнакомое отброшено"
+    assert prov.buttons_enabled() == ["Переключи сюда", "Дальше"]
+    assert prov.mass.config.store["buttons"] == "Переключи сюда,Дальше"
+
+
+def test_config_entries_include_buttons_entries() -> None:
+    """CONF_BUTTONS (строка включённых кнопок) + per-player BOOLEAN buttons_<pid>."""
+    prov = _provider([_FakePlayer("ap1", "HomePod2")])
+    entries = asyncio.run(prov.get_config_entries())
+    by_key = {e.key: e for e in entries}
+    btn = by_key.get("buttons")
+    assert btn is not None, "entry «Устройства-Действия» в настройках провайдера"
+    assert btn.default_value == ",".join(config_mod.BUTTONS_DEFAULT)
+    per_player = by_key.get("buttons_ap1")
+    assert per_player is not None, "per-player ключ buttons_<pid> в настройках"
+    assert per_player.default_value is False, "опт-ин: кнопки не создаются до включения"
+
+
 # --- тесты закладок страницы (каркас как pageOuter java sa_client) ------------
 
 
@@ -507,20 +579,95 @@ def test_tasker_page_stub() -> None:
     assert "<form" not in page, "форм нет — логики ещё нет"
 
 
-def test_buttons_page_stub() -> None:
-    """«Устройства-Действия» — заглушка: 10 тумблеров SettingsButtons disabled."""
-    srv = _server(_FakeCtx(provider=None, players=[]))
+def test_buttons_page_live_toggles() -> None:
+    """«Устройства-Действия» — живые тумблеры SettingsButtons: 10 select'ов
+    с java-ключами ToggleButton, значения по умолчанию как в java-enum,
+    форма сохранения есть, заглушки/disabled больше нет."""
+    provider = _FakeProvider()
+    srv = _server(_FakeCtx(provider=provider, players=[]))
     page = asyncio.run(srv._handle_buttons(_FakeRequest())).text
-    for key in (
+    assert "<form method='POST' action='/settings_buttons_save'>" in page
+    assert "<button type='submit' class='btn'>Сохранить все</button>" in page
+    assert "Страница-заглушка" not in page, "страница больше не заглушка"
+    assert " disabled" not in page
+    for java_key in (
         "TOGGLE_BUTTON_SWITCH_HERE",
         "TOGGLE_BUTTON_WHAT_PLAYS",
         "TOGGLE_BUTTON_NEXT",
+        "TOGGLE_BUTTON_BACK",
+        "TOGGLE_BUTTON_SEPARATE",
+        "TOGGLE_BUTTON_TOGETHER",
+        "TOGGLE_BUTTON_REPEAT",
+        "TOGGLE_BUTTON_SHUFFLE",
+        "TOGGLE_BUTTON_WHERE_REMOTE",
         "TOGGLE_BUTTON_CONNECT_REMOTE",
     ):
-        assert f"name={key} disabled" in page, key
+        assert f"name=\"{java_key}\"" in page, java_key
+    # java-дефолты: 7 вкл (SWITCH_HERE..SHUFFLE), 3 выкл (WHAT_PLAYS/REMOTES)
+    assert page.count('value="true" selected') == 7
+    assert page.count('value="false" selected') == 3
     assert "Переключи сюда" in page and "Подключи пульт" in page
-    assert page.count(" disabled") >= 10, "все 10 тумблеров неактивны"
-    assert "<form" not in page, "форм нет — логики ещё нет"
+    assert "Обновить список устройств" in page, "подсказка как увидеть кнопки в УДЯ"
+    # значения читаются из провайдера, не из константы
+    provider2 = _FakeProvider(buttons_enabled=["Что играет"])
+    page2 = asyncio.run(
+        _server(_FakeCtx(provider=provider2, players=[]))._handle_buttons(_FakeRequest())
+    ).text
+    assert page2.count('value="true" selected') == 1
+    assert page2.count('value="false" selected') == 9
+
+
+def test_post_buttons_save_calls_provider() -> None:
+    """POST /settings_buttons_save: только вкл-тумблеры → set_buttons_toggles."""
+    provider = _FakeProvider()
+    srv = _server(_FakeCtx(provider=provider, players=[]))
+    form = {key: "false" for key in config_mod.BUTTONS_JAVA_KEYS.values()}
+    form["TOGGLE_BUTTON_SWITCH_HERE"] = "true"
+    form["TOGGLE_BUTTON_NEXT"] = "true"
+    try:
+        asyncio.run(srv._handle_buttons_save(_FakeRequest(form)))
+        raise AssertionError("POST /settings_buttons_save должен редиректить")
+    except web.HTTPFound as found:
+        assert found.headers["Location"] == "/settings_buttons"
+    assert provider.toggles_calls == [["Переключи сюда", "Дальше"]]
+
+
+def test_post_buttons_save_sim_provider_none() -> None:
+    """Без провайдера сохранение не падает (только лог) и редиректит."""
+    srv = _server(_FakeCtx(provider=None, players=[]))
+    form = {key: "true" for key in config_mod.BUTTONS_JAVA_KEYS.values()}
+    try:
+        asyncio.run(srv._handle_buttons_save(_FakeRequest(form)))
+        raise AssertionError("POST /settings_buttons_save должен редиректить")
+    except web.HTTPFound as found:
+        assert found.headers["Location"] == "/settings_buttons"
+
+
+def test_post_player_buttons_toggles_flag() -> None:
+    """POST /buttons: player_id + enabled → provider.set_player_buttons."""
+    provider = _FakeProvider(buttons_by_pid={"ap_dush": True})
+    srv = _server(_FakeCtx(provider=provider, players=[_FakePlayer("ap_dush", "HomePod2")]))
+    try:
+        asyncio.run(srv._handle_player_buttons(
+            _FakeRequest({"player_id": "ap_dush", "enabled": "false", "back": "/"})
+        ))
+        raise AssertionError("POST /buttons должен редиректить (HTTPFound)")
+    except web.HTTPFound as found:
+        assert found.headers["Location"] == "/"
+    assert provider.buttons_calls == [("ap_dush", False)]
+    assert provider.player_buttons_raw() == {"ap_dush": False}
+
+
+def test_post_player_buttons_sim_provider_none() -> None:
+    """POST /buttons без провайдера — только лог, redirect сохраняется."""
+    srv = _server(_FakeCtx(provider=None, players=[]))
+    try:
+        asyncio.run(srv._handle_player_buttons(
+            _FakeRequest({"player_id": "ap_x", "enabled": "true", "back": "/other"})
+        ))
+        raise AssertionError("POST /buttons должен редиректить (HTTPFound)")
+    except web.HTTPFound as found:
+        assert found.headers["Location"] == "/other"
 
 
 def test_voice_page_stub() -> None:

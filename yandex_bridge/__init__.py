@@ -27,7 +27,9 @@ from music_assistant_models.enums import ConfigEntryType, ProviderFeature
 from music_assistant.models.plugin import PluginProvider
 
 from .config import (
+    BUTTONS_DEFAULT,
     CHANNEL_SOURCES,
+    CONF_BUTTONS,
     CONF_CHANNEL_SOURCE,
     CONF_CLOUD_TOKEN,
     CONF_CLOUD_URL,
@@ -37,10 +39,14 @@ from .config import (
     CONF_YANDEX_UID,
     DEFAULT_CLOUD_URL,
     KNOWN_ROOMS,
+    buttons_string,
     channel_source,
     invert_rooms,
     merge_room_bindings,
+    parse_buttons_string,
     parse_rooms_string,
+    player_buttons_key,
+    raw_config_bool,
     rooms_string,
 )
 
@@ -202,6 +208,20 @@ class YandexBridgeProvider(PluginProvider):
                     )
                 ],
             ),
+            ConfigEntry(
+                key=CONF_BUTTONS,
+                type=ConfigEntryType.STRING,
+                label="Устройства-Действия",
+                description=(
+                    "Какие кнопки-действия создавать в УДЯ (имена через запятую). "
+                    "Кнопки создаются в комнатах, где у плеера включены «Действия» "
+                    "(страница :8888, колонка «Действия» таблицы плееров; тот же "
+                    "выбор на закладке «Устройства-Действия» :8888). После смены "
+                    "обнови устройства в приложении Яндекса. Исполняются: Переключи "
+                    "сюда, Дальше, Назад, Отдельно, Вместе, Повтор, Рандом."
+                ),
+                default_value=",".join(BUTTONS_DEFAULT),
+            ),
         ]
 
         legacy = parse_rooms_string(str(self.get_config_value(CONF_ROOMS) or ""))
@@ -227,6 +247,19 @@ class YandexBridgeProvider(PluginProvider):
                         f"player_id: {p.player_id}"
                     ),
                     default_value=stored,
+                )
+            )
+            entries.append(
+                ConfigEntry(
+                    key=player_buttons_key(p.player_id),
+                    type=ConfigEntryType.BOOLEAN,
+                    label=f"Плеер {p.name} — Действия (кнопки УДЯ)",
+                    description=(
+                        "Создавать кнопки-действия УДЯ в комнате этого плеера "
+                        "(«Переключи сюда», «Дальше», …). Тот же выбор — колонка "
+                        "«Действия» на странице :8888."
+                    ),
+                    default_value=False,
                 )
             )
         return tuple(entries)
@@ -348,6 +381,67 @@ class YandexBridgeProvider(PluginProvider):
             rooms_map,
         )
         return new_by_pid
+
+    # --- устройства-действия (кнопки УДЯ, паритет createButtons sa_client) ------
+
+    def player_buttons_raw(self) -> dict[str, bool]:
+        """RAW-флаги «Действия» {player_id: вкл/выкл} по живым плеерам.
+
+        Ключи buttons_<player_id>; отсутствие ключа = выкл (sa_client имел
+        default true, ma_client — opt-in: кнопки не появляются в УДЯ до
+        явного включения на странице :8888).
+        """
+        out: dict[str, bool] = {}
+        try:
+            players = self.mass.players.all_players()
+        except Exception as exc:  # noqa: BLE001
+            LOGGER.warning("buttons raw: players listing failed: %s", exc)
+            return out
+        for p in players:
+            if getattr(p, "is_web_player", False):
+                continue
+            raw = self.mass.config.get_raw_provider_config_value(
+                self.instance_id, player_buttons_key(p.player_id)
+            )
+            out[p.player_id] = raw_config_bool(raw, False)
+        return out
+
+    async def set_player_buttons(self, player_id: str, enabled: bool) -> dict[str, bool]:
+        """Сохранить флаг «Действия» плеера (POST /buttons страницы :8888).
+
+        Рестарт НЕ нужен: комнаты/кнопки вычисляются при каждом запросе УДЯ
+        (ctx.rooms_with_actions → player_buttons_raw). Устройства появятся
+        в УДЯ после «Обновить устройства» в приложении Яндекса.
+        """
+        flag = bool(enabled)
+        self._update_config_value(player_buttons_key(player_id), flag, immediate=True)
+        by_pid = self.player_buttons_raw()
+        LOGGER.info(
+            "buttons: плеер %s «Действия» → %s; включены у: %s",
+            player_id,
+            "вкл" if flag else "выкл",
+            [pid for pid, on in by_pid.items() if on] or "нет",
+        )
+        return by_pid
+
+    def buttons_enabled(self) -> list[str]:
+        """Включённые кнопки (CONF_BUTTONS; пусто/некорректно → BUTTONS_DEFAULT)."""
+        try:
+            raw = self.mass.config.get_raw_provider_config_value(
+                self.instance_id, CONF_BUTTONS
+            )
+        except Exception as exc:  # noqa: BLE001
+            LOGGER.warning("buttons_enabled: конфиг недоступен: %s", exc)
+            raw = None
+        return parse_buttons_string(str(raw or ""))
+
+    async def set_buttons_toggles(self, enabled: list[str]) -> list[str]:
+        """Сохранить включённые кнопки (POST /settings_buttons_save страницы :8888)."""
+        normalized = buttons_string(enabled)
+        self._update_config_value(CONF_BUTTONS, normalized, immediate=True)
+        result = parse_buttons_string(normalized)
+        LOGGER.info("buttons: включённые кнопки → %s", result)
+        return result
 
     async def handle_async_init(self) -> None:
         """Асинхронная инициализация: собрать контекст и стартовать WS к облаку."""

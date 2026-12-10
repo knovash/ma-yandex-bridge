@@ -1,21 +1,31 @@
 """Обработка УДЯ-запросов Яндекса (M2).
 
 Пути из облака (sa_server пересылает as-is):
-- GET  /v1.0/user/devices        → список устройств ma_client (его комнаты)
-- POST /v1.0/user/devices/query  → состояния (volume, on); ТОЛЬКО объявленные
-  capabilities (паритет с прод-sa_client), request_id — эхо X-Request-Id
-  (релей шлёт заголовки строкой-дампом «name=[v]» — чистим скобки, иначе
-  Яндекс может отбросить ответ целиком и состояния в УДЯ не обновятся)
-- POST /v1.0/user/devices/action → команды (volume_set, channel next/prev, on_off)
+- GET  /v1.0/user/devices        → список устройств ma_client (его комнаты):
+  устройства «музыка» + кнопки-действия rooms с включённым флагом «Действия»
+  (паритет ProviderUserDevices.createButtonsInAllRooms sa_client)
+- POST /v1.0/user/devices/query  → состояния (volume, on; кнопки: on, у
+  Повтор/Рандом — из очереди MA) ТОЛЬКО объявленные capabilities (паритет с
+  прод-sa_client), request_id — эхо X-Request-Id (релей шлёт заголовки
+  строкой-дампом «name=[v]» — чистим скобки, иначе Яндекс может отбросить
+  ответ целиком и состояния в УДЯ не обновятся)
+- POST /v1.0/user/devices/action → команды (volume_set, channel next/prev,
+  on_off) и кнопки-действия (паритет ProviderAction.RunOtherDevice:
+  Переключи сюда/Дальше/Назад/Отдельно/Вместе/Повтор/Рандом исполняются,
+  Что играет/Где пульт/Подключи пульт — NOT_SUPPORTED_IN_CURRENT_MODE)
 - DELETE/POST /v1.0/user/unlink  → сброс состояния ma_client
 
-Структура устройства и capabilities повторяет sa_client (прод .131):
-devices.types.media_device.receiver + range(volume 1-100) + range(channel 1-200:
-«канал N» — N-я запись источника (Shortcuts/Favorite), relative ±1 — листание
-источника) + on_off. /query возвращает последний сыгранный канал комнаты
-(ctx.current_channel, дефолт 1).
-Ответ: {"correlationId": ..., "request_id": ..., "payload": {...}} — correlationId
-сверху нужен облаку для матчинга, Яндекс остальные поля игнорирует/берёт свои.
+Структура устройства «музыка» повторяет sa_client (прод .131):
+devices.types.media_device.receiver + range(volume 1-100) + range(channel
+1-200: «канал N» — N-я запись источника (Shortcuts/Favorite), relative ±1 —
+листание источника) + on_off. /query возвращает последний сыгранный канал
+комнаты (ctx.current_channel, дефолт 1).
+Кнопка = devices.types.other + on_off с детерминированным id (device_ids.
+action_device_id: seed «действие|uid|room|имя») — sa_client плодил randomUUID
+в devices.json, ma_client вычисляет id без таблицы и без дублей.
+Ответ: {"correlationId": ..., "request_id": ..., "payload": {...}} —
+correlationId сверху нужен облаку для матчинга, Яндекс остальные поля
+игнорирует/берёт свои.
 """
 
 from __future__ import annotations
@@ -30,10 +40,34 @@ try:
 except ImportError:  # standalone-загрузка модуля по файлу (scripts/local_run.py)
     from context import BridgeContext  # type: ignore[no-redef]
 
+try:
+    from .config import BUTTONS_UNSUPPORTED
+except ImportError:  # standalone-загрузка по файлу
+    try:
+        from config import BUTTONS_UNSUPPORTED  # type: ignore[no-redef]
+    except ImportError:  # пофайловая загрузка без sys.path (tests)
+        import importlib.util
+        import sys as _sys
+        from pathlib import Path as _Path
+
+        _cfg_mod = _sys.modules.get("bridge_config")
+        if _cfg_mod is None:
+            _cfg_spec = importlib.util.spec_from_file_location(
+                "bridge_config_yh", _Path(__file__).with_name("config.py")
+            )
+            _cfg_mod = importlib.util.module_from_spec(_cfg_spec)
+            _sys.modules["bridge_config_yh"] = _cfg_mod
+            _cfg_spec.loader.exec_module(_cfg_mod)
+        BUTTONS_UNSUPPORTED = _cfg_mod.BUTTONS_UNSUPPORTED  # type: ignore[attr-defined]
+
 LOGGER = logging.getLogger(__name__)
 
 DEVICE_TYPE = "devices.types.media_device.receiver"
 DEVICE_NAME = "музыка"
+ACTION_DEVICE_TYPE = "devices.types.other"
+# кнопки, чей on_off отражает реальное состояние (sa_client setResultDoneAndState
+# device, stateForRun); остальные одноразовые — всегда возвращают false
+STATEFUL_BUTTONS = ("Повтор", "Рандом")
 
 
 async def handle_envelope(envelope: dict[str, Any], ctx: BridgeContext) -> dict[str, Any] | None:
@@ -110,15 +144,47 @@ def _device_json(ctx: BridgeContext, room: str) -> dict[str, Any]:
     }
 
 
+def _action_device_json(ctx: BridgeContext, room: str, name: str) -> dict[str, Any]:
+    """Кнопка-действие комнаты — паритет SmartHome.createDeviceToggle sa_client:
+    devices.types.other + on_off (retrievable/reportable), имя = описание кнопки.
+    В списке устройств state не отдаётся (паритет: capability.state = null)."""
+    return {
+        "id": ctx.action_device_id(room, name),
+        "name": name,
+        "room": room,
+        "type": ACTION_DEVICE_TYPE,
+        "capabilities": [
+            {
+                "type": "devices.capabilities.on_off",
+                "retrievable": True,
+                "reportable": True,
+                "parameters": {"instance": "on", "random_access": False},
+            }
+        ],
+        "properties": [],
+    }
+
+
 async def _user_devices(ctx: BridgeContext, request_id: str | None = None) -> dict[str, Any]:
     """Список устройств ma_client — только его комнаты.
 
     payload.user_id ОБЯЗАТЕЛЕН по спеке УДЯ: без него приложение Яндекса
     отвечает «Не удалось обновить список устройств» (регрессия 10.12.2026;
     прод-sa_client всегда слал user_id — ProviderUserDevices.java:42).
+    Плюс кнопки-действия комнат с включённым флагом «Действия» у плеера
+    (паритет smartHome.createButtonsInAllRooms(roomsWithButtons) sa_client).
     """
     devices = [_device_json(ctx, room) for room in ctx.rooms]
-    LOGGER.info("УДЯ /user/devices: %d устройств (%s)", len(devices), ", ".join(ctx.rooms))
+    buttons = ctx.enabled_buttons()
+    action_rooms = ctx.rooms_with_actions()
+    for room in ctx.rooms:
+        if room in action_rooms:
+            devices.extend(_action_device_json(ctx, room, name) for name in buttons)
+    LOGGER.info(
+        "УДЯ /user/devices: %d устройств (%s); кнопки в комнатах %s (%s)",
+        len(devices), ", ".join(ctx.rooms), ", ".join(sorted(action_rooms)) or "нет",
+        ", ".join(buttons) or "нет",
+    )
     return {
         "request_id": request_id,
         "payload": {"user_id": str(ctx.uid), "devices": devices},
@@ -140,7 +206,25 @@ async def _query(request_id: str | None, body: dict[str, Any], ctx: BridgeContex
         dev_id = dev.get("id")
         room = ctx.room_by_device_id(dev_id)
         if room is None:
-            LOGGER.warning("УДЯ query: неизвестный id %s", dev_id)
+            # не «музыка» → кнопка-действие? (id вычисляется из комнат/кнопок)
+            action = ctx.action_devices().get(dev_id)
+            if action is None:
+                LOGGER.warning("УДЯ query: неизвестный id %s", dev_id)
+                continue
+            btn_room, button = action
+            on = bool(await ctx.action_state(btn_room, button))
+            LOGGER.info("УДЯ query кнопка «%s» [%s]: on=%s", button, btn_room, on)
+            out.append(
+                {
+                    "id": dev_id,
+                    "capabilities": [
+                        {
+                            "type": "devices.capabilities.on_off",
+                            "state": {"instance": "on", "value": on},
+                        }
+                    ],
+                }
+            )
             continue
         state = await ctx.get_state(room)
         playing = state.get("playback") == "playing"
@@ -174,11 +258,17 @@ async def _query(request_id: str | None, body: dict[str, Any], ctx: BridgeContex
 
 
 async def _action(request_id: str | None, body: dict[str, Any], ctx: BridgeContext) -> dict[str, Any]:
-    """Команды УДЯ → ctx.do_command (в ma_client: ma_api → mass API)."""
+    """Команды УДЯ → ctx.do_command / ctx.do_action (в ma_client: ma_api → mass API)."""
     out: list[dict[str, Any]] = []
+    action_map = ctx.action_devices()
     for dev in (body.get("payload") or {}).get("devices") or []:
         dev_id = dev.get("id")
         room = ctx.room_by_device_id(dev_id)
+        button = None
+        if room is None:
+            hit = action_map.get(dev_id)
+            if hit is not None:
+                room, button = hit
         caps_out = []
         for cap in dev.get("capabilities") or []:
             cap_type = cap.get("type")
@@ -188,28 +278,67 @@ async def _action(request_id: str | None, body: dict[str, Any], ctx: BridgeConte
             relative = bool(state.get("relative", False))
 
             done = False
+            unsupported = False
+            fail_message = None
             if room is None:
                 LOGGER.warning("УДЯ action: неизвестный id %s", dev_id)
+                fail_message = "комната не принадлежит ma_client"
+            elif button is not None:
+                # кнопка-действие: паритет ProviderAction.RunOtherDevice sa_client
+                if cap_type == "devices.capabilities.on_off":
+                    on = bool(value)
+                    if button in BUTTONS_UNSUPPORTED:
+                        unsupported = True
+                    elif on or button in STATEFUL_BUTTONS:
+                        # одноразовые — на «вкл»; Повтор/Рандом — на любое состояние
+                        done = await ctx.do_action(room, button, on)
+                        fail_message = "команда не выполнена (плеер недоступен?)"
+                    else:
+                        done = True  # off одноразовой кнопки — no-op
+                else:
+                    unsupported = True
             elif cap_type == "devices.capabilities.range" and instance == "volume":
                 done = await ctx.do_command(room, "volume", value, relative)
+                fail_message = "комната не принадлежит ma_client"
             elif cap_type == "devices.capabilities.range" and instance == "channel":
                 done = await ctx.do_command(room, "channel", value, relative)
+                fail_message = "комната не принадлежит ma_client"
             elif cap_type == "devices.capabilities.on_off":
                 done = await ctx.do_command(room, "on", value, relative)
+                fail_message = "комната не принадлежит ma_client"
             elif cap_type == "devices.capabilities.toggle":
                 done = await ctx.do_command(room, "pause", value, relative)
+                fail_message = "комната не принадлежит ma_client"
 
+            if unsupported:
+                # как sa_client для MA-плеера: NOT_SUPPORTED_IN_CURRENT_MODE
+                state_value = None
+                result = {
+                    "status": "ERROR",
+                    "error_code": "NOT_SUPPORTED_IN_CURRENT_MODE",
+                    "error_message": "Действие пока не поддерживается ma_client",
+                }
+            else:
+                # кнопки Повтор/Рандом отражают состояние (stateForRun),
+                # остальные после исполнения всегда «выкл» (паритет
+                # setResultDoneAndState(device, false))
+                state_value = None
+                if button is not None and done:
+                    state_value = bool(value) if button in STATEFUL_BUTTONS else False
+                elif done:
+                    state_value = value
+                result = {
+                    "status": "DONE" if done else "ERROR",
+                    "error_code": None if done else "DEVICE_UNREACHABLE",
+                    "error_message": None if done else (fail_message or "команда не выполнена"),
+                }
             caps_out.append(
                 {
                     "type": cap_type,
                     "state": {
                         "instance": instance,
-                        "value": value if done else None,
-                        "action_result": {
-                            "status": "DONE" if done else "ERROR",
-                            "error_code": None if done else "DEVICE_UNREACHABLE",
-                            "error_message": None if done else "комната не принадлежит ma_client",
-                        },
+                        "value": state_value,
+                        "action_result": result,
                     },
                 }
             )

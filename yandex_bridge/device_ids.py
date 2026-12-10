@@ -17,6 +17,11 @@ import hashlib
 import uuid
 
 DEVICE_SEED_PREFIX = "музыка"
+# seed устройств-действий (кнопок): sa_client создавал их с randomUUID
+# (SmartHome.createDeviceToggle) и хранил в data/devices.json — ma_client
+# вычисляет id динамически, поэтому seed детерминированный: без этого при
+# каждом /v1.0/user/devices УДЯ видел бы НОВЫЕ id и плодил дубли.
+ACTION_SEED_PREFIX = "действие"
 
 
 def java_name_uuid_from_bytes(data: bytes) -> str:
@@ -30,4 +35,14 @@ def java_name_uuid_from_bytes(data: bytes) -> str:
 def music_device_id(yandex_uid: str | int, room: str) -> str:
     """Id устройства «Музыка» для комнаты — совпадает с id, выдаваемым sa_client."""
     seed = f"{DEVICE_SEED_PREFIX}|{yandex_uid or ''}|{room}"
+    return java_name_uuid_from_bytes(seed.encode("utf-8"))
+
+
+def action_device_id(yandex_uid: str | int, room: str, name: str) -> str:
+    """Id устройства-действия (кнопки) комнаты: стабильный между рестартами.
+
+    Имя кнопки в seed: уникален для каждой кнопки комнаты и одновременно
+    детерминирован — пере-сохранение настроек не пересоздаёт устройства в УДЯ.
+    """
+    seed = f"{ACTION_SEED_PREFIX}|{yandex_uid or ''}|{room}|{name}"
     return java_name_uuid_from_bytes(seed.encode("utf-8"))

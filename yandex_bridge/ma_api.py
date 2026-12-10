@@ -10,6 +10,8 @@ self.mass.players.* (вместо WS-клиента MaClient из sa_client).
 - @api_command("players/cmd/previous")    → cmd_previous_track(player_id)
 - @api_command("players/cmd/play|pause")  → cmd_play / cmd_pause
 - mass.players.get_player(player_id) → Player (.playback_state, .volume_level, .available, .name)
+- @api_command("player_queues/shuffle")    → set_shuffle(queue_id, shuffle_enabled)
+- @api_command("player_queues/repeat")     → set_repeat(queue_id, repeat_mode: RepeatMode)
 """
 
 from __future__ import annotations
@@ -85,6 +87,60 @@ async def previous_track(mass: MusicAssistant, player_id: str) -> bool:
     except Exception as exc:  # noqa: BLE001
         LOGGER.warning("MA previous(%s) failed: %s", player_id, exc)
         return False
+
+
+def _repeat_mode_value(on: bool):
+    """RepeatMode для set_repeat: вкл = повтор всей очереди (как LMS repeatOn).
+
+    RepeatMode — StrEnum («off»/«one»/«all»); импорт внутри MA всегда удаётся,
+    fallback на строку — для standalone-загрузки по файлу (тесты).
+    """
+    value = "all" if on else "off"
+    try:
+        from music_assistant_models.enums import RepeatMode
+
+        return RepeatMode(value)
+    except Exception:  # noqa: BLE001 — нет моделей MA (tests/standalone)
+        return value
+
+
+async def shuffle_set(mass: MusicAssistant, player_id: str, enabled: bool) -> bool:
+    """Перемешивание очереди (кнопка-устройство «Рандом», stateForRun)."""
+    try:
+        await mass.player_queues.set_shuffle(player_id, bool(enabled))
+        return True
+    except Exception as exc:  # noqa: BLE001
+        LOGGER.warning("MA shuffle_set(%s, %s) failed: %s", player_id, enabled, exc)
+        return False
+
+
+async def repeat_set(mass: MusicAssistant, player_id: str, on: bool) -> bool:
+    """Повтор очереди (кнопка-устройство «Повтор», stateForRun): all/off."""
+    try:
+        await mass.player_queues.set_repeat(player_id, _repeat_mode_value(on))
+        return True
+    except Exception as exc:  # noqa: BLE001
+        LOGGER.warning("MA repeat_set(%s, %s) failed: %s", player_id, on, exc)
+        return False
+
+
+def queue_flags(mass: MusicAssistant, player_id: str) -> dict[str, bool]:
+    """Состояния кнопок «Повтор»/«Рандом» комнаты (для УДЯ /query).
+
+    get_active_queue СИНХРОННЫЙ (controller.py: def get_active_queue);
+    repeat_mode — RepeatMode StrEnum («off»/«one»/«all») → bool = не off.
+    """
+    try:
+        queue = mass.player_queues.get_active_queue(player_id)
+    except Exception as exc:  # noqa: BLE001
+        LOGGER.debug("get_active_queue(%s) failed: %s", player_id, exc)
+        return {"repeat": False, "shuffle": False}
+    repeat = str(getattr(queue, "repeat_mode", "off") or "off").rsplit(".", maxsplit=1)[-1]
+    return {
+        "repeat": repeat not in ("off", "unknown"),
+        "shuffle": bool(getattr(queue, "shuffle_enabled", False)),
+    }
+
 
 
 async def play(mass: MusicAssistant, player_id: str) -> bool:

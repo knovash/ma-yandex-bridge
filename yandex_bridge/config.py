@@ -51,6 +51,84 @@ def channel_source(value: str | None) -> str:
     key = (value or "").strip() or DEFAULT_CHANNEL_SOURCE
     return key if key in CHANNEL_SOURCES else DEFAULT_CHANNEL_SOURCE
 
+
+# --- устройства-действия УДЯ (кнопки, закладка «Устройства-Действия») ----------
+# Паритет java sa_client SettingsButtons.ToggleButton: имя кнопки = имя
+# устройства devices.types.other в комнате; ключи-тумблеры страницы те же.
+
+# все кнопки в порядке java-enum (описание = имя УДЯ-устройства)
+BUTTONS_ALL = (
+    "Переключи сюда",
+    "Что играет",
+    "Дальше",
+    "Назад",
+    "Отдельно",
+    "Вместе",
+    "Повтор",
+    "Рандом",
+    "Где пульт",
+    "Подключи пульт",
+)
+
+# включены по умолчанию (значения java-enum: true у SWITCH_HERE/NEXT/BACK/
+# SEPARATE/TOGETHER/REPEAT/SHUFFLE, false у WHAT_PLAYS/WHERE_REMOTE/CONNECT_REMOTE)
+BUTTONS_DEFAULT = (
+    "Переключи сюда",
+    "Дальше",
+    "Назад",
+    "Отдельно",
+    "Вместе",
+    "Повтор",
+    "Рандом",
+)
+
+# кнопки, для которых в ma_client пока нет исполнения: «Что играет»/«Где пульт»
+# требуют голосовой канал станции (voice_say — этап 2), «Подключи пульт» —
+# LMS-пульт. Устройства создаются при включении тумблера, УДЯ-команда отвечает
+# NOT_SUPPORTED_IN_CURRENT_MODE (как кнопки не-Дальше/Назад у MA в sa_client).
+BUTTONS_UNSUPPORTED = ("Что играет", "Где пульт", "Подключи пульт")
+
+# config-ключ со списком включённых кнопок (через запятую, имена = описания)
+CONF_BUTTONS = "buttons"
+
+# префикс per-player ключа «Действия вкл/выкл» (паритет createButtons у плеера
+# sa_client: кнопки создаются в комнатах, где есть плеер с включённым флагом)
+CONF_BUTTONS_PLAYER_PREFIX = "buttons_"
+
+
+def player_buttons_key(player_id: str) -> str:
+    """config-ключ флага «Действия» плеера: buttons_<player_id>."""
+    return f"{CONF_BUTTONS_PLAYER_PREFIX}{player_id}"
+
+
+def parse_buttons_string(raw: str | None) -> list[str]:
+    """«Переключи сюда,Дальше,…» → включённые кнопки в каноничном порядке.
+
+    Незнакомые имена отбрасываются, пустое значение → BUTTONS_DEFAULT
+    (как в java: volatile-поля enum инициализируются значениями по умолчанию).
+    """
+    raw_names = {
+        chunk.strip() for chunk in (raw or "").split(",") if chunk.strip()
+    }
+    if not raw_names:
+        return list(BUTTONS_DEFAULT)
+    return [name for name in BUTTONS_ALL if name in raw_names]
+
+
+def buttons_string(enabled: list[str] | tuple[str, ...] | set[str]) -> str:
+    """Включённые кнопки → строка для CONF_BUTTONS (каноничный порядок)."""
+    enabled_set = set(enabled)
+    return ",".join(name for name in BUTTONS_ALL if name in enabled_set)
+
+
+def raw_config_bool(value, default: bool = False) -> bool:
+    """BOOLEAN-значение конфига в любом виде (bool/'true'/'false'/None)."""
+    if value is None or (isinstance(value, str) and not value.strip()):
+        return default
+    if isinstance(value, bool):
+        return value
+    return str(value).strip().lower() in ("true", "1", "да", "on")
+
 # адрес облака-релея (sa_server на amvera). Не меняется — пользователю не показывается.
 # Хранится в конфиге провайдера (CONF_CLOUD_URL): если значение там есть — оно приоритетно
 # (гибкость для dev/варианта B), иначе используется константа.
@@ -80,6 +158,22 @@ def cloud_http_url(cloud_url: str | None) -> str:
 
 # известные комнаты для подсказок (datalist) на странице провайдера
 KNOWN_ROOMS = ["Душ", "Улица", "Спальня", "Гостиная", "Гараж", "Веранда", "Кухня", "Зал"]
+
+
+# java-ключи ToggleButton (SettingsButtons sa_client) по имени кнопки —
+# имена полей формы на странице «Устройства-Действия» :8888 (паритет renderForm)
+BUTTONS_JAVA_KEYS = {
+    "Переключи сюда": "TOGGLE_BUTTON_SWITCH_HERE",
+    "Что играет": "TOGGLE_BUTTON_WHAT_PLAYS",
+    "Дальше": "TOGGLE_BUTTON_NEXT",
+    "Назад": "TOGGLE_BUTTON_BACK",
+    "Отдельно": "TOGGLE_BUTTON_SEPARATE",
+    "Вместе": "TOGGLE_BUTTON_TOGETHER",
+    "Повтор": "TOGGLE_BUTTON_REPEAT",
+    "Рандом": "TOGGLE_BUTTON_SHUFFLE",
+    "Где пульт": "TOGGLE_BUTTON_WHERE_REMOTE",
+    "Подключи пульт": "TOGGLE_BUTTON_CONNECT_REMOTE",
+}
 
 
 def parse_rooms_string(raw: str | None) -> dict[str, str]:

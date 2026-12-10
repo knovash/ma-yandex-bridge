@@ -37,6 +37,8 @@ LocalSimContext = context.LocalSimContext
 _request_id = yandex_handler._request_id
 _user_devices = yandex_handler._user_devices
 _query = yandex_handler._query
+_action = yandex_handler._action
+_action_device_json = yandex_handler._action_device_json
 
 UID = "409821939"
 XID = "41621638-c776-492b-82c5-b27f795d2a12"
@@ -161,6 +163,143 @@ def test_user_devices_echoes_request_id() -> None:
             assert cap["retrievable"] is True
 
 
+# --- устройства-действия (кнопки) ---------------------------------------------
+
+
+def _ctx_actions(
+    rooms: tuple[str, ...] = ("Душ",),
+    buttons: tuple[str, ...] = ("Переключи сюда", "Повтор", "Что играет"),
+) -> LocalSimContext:
+    """Сим-контекст с включёнными «Действиями»: sim_0 = Душ (вкл)."""
+    ctx = LocalSimContext(uid=UID, rooms=["Душ", "Улица"])
+    ctx._buttons_by_pid = {
+        f"sim_{i}": (room in rooms) for i, room in enumerate(("Душ", "Улица"))
+    }
+    ctx._action_buttons = list(buttons)
+    return ctx
+
+
+def test_user_devices_include_action_devices() -> None:
+    """Кнопки добавляются ТОЛЬКО в комнаты с включёнными «Действиями»
+    (паритет createButtonsInAllRooms sa_client); capabilities без state."""
+    ctx = _ctx_actions()
+
+    async def run():
+        return await _user_devices(ctx, XID)
+
+    devices = asyncio.run(run())["payload"]["devices"]
+    by_id = {d["id"]: d for d in devices}
+    for name in ("Переключи сюда", "Повтор", "Что играет"):
+        btn = by_id.get(ctx.action_device_id("Душ", name))
+        assert btn is not None, f"кнопка «{name}» в Душ"
+        assert btn["type"] == "devices.types.other"
+        assert btn["name"] == name and btn["room"] == "Душ"
+        caps = btn["capabilities"]
+        assert len(caps) == 1 and caps[0]["type"] == "devices.capabilities.on_off"
+        assert "state" not in caps[0]
+        assert ctx.action_device_id("Улица", name) not in by_id, "Улица без Действий"
+    assert len(devices) == 2 + 3, "2 «музыка» + 3 кнопки"
+
+
+def test_user_devices_without_actions_no_buttons() -> None:
+    """Флаги «Действия» выключены → в списке только устройства «музыка»."""
+    ctx = LocalSimContext(uid=UID, rooms=["Душ"])
+    devices = asyncio.run(_user_devices(ctx, XID))["payload"]["devices"]
+    assert len(devices) == 1
+    assert devices[0]["type"] == "devices.types.media_device.receiver"
+
+
+async def _run_action(ctx: LocalSimContext, dev_id: str, value) -> dict:
+    """УДЯ /action для кнопки-действия (on_off, instance=on)."""
+    body = {"payload": {"devices": [
+        {"id": dev_id, "capabilities": [
+            {"type": "devices.capabilities.on_off",
+             "state": {"instance": "on", "value": value}}
+        ]},
+    ]}}
+    return await _action(XID, body, ctx)
+
+
+def test_action_button_one_shot_executes_and_stays_off() -> None:
+    """Кнопка-действие «вкл» → DONE, state=false (паритет setResultDoneAndState)."""
+    ctx = _ctx_actions()
+    dev_id = ctx.action_device_id("Душ", "Переключи сюда")
+    cap = asyncio.run(_run_action(ctx, dev_id, True))["payload"]["devices"][0]["capabilities"][0]
+    assert cap["state"]["action_result"]["status"] == "DONE"
+    assert cap["state"]["value"] is False, "одноразовая кнопка всегда «выкл»"
+    assert ctx.actions == [("Душ", "Переключи сюда", True)]
+
+
+def test_action_button_off_is_noop() -> None:
+    """«выкл» одноразовой кнопки — DONE без исполнения (двойного срабатывания нет)."""
+    ctx = _ctx_actions(buttons=("Дальше",))
+    dev_id = ctx.action_device_id("Душ", "Дальше")
+    cap = asyncio.run(_run_action(ctx, dev_id, False))["payload"]["devices"][0]["capabilities"][0]
+    assert cap["state"]["action_result"]["status"] == "DONE"
+    assert ctx.actions == [], "off одноразовой кнопки ничего не исполняет"
+
+
+def test_action_button_stateful_repeat_reflects_state() -> None:
+    """Повтор on=true → DONE, state=true (stateForRun); off → state=false."""
+    ctx = _ctx_actions(buttons=("Повтор",))
+    dev_id = ctx.action_device_id("Душ", "Повтор")
+    cap = asyncio.run(_run_action(ctx, dev_id, True))["payload"]["devices"][0]["capabilities"][0]
+    assert cap["state"]["action_result"]["status"] == "DONE"
+    assert cap["state"]["value"] is True
+    assert ctx.flags["Душ"]["repeat"] is True
+    cap = asyncio.run(_run_action(ctx, dev_id, False))["payload"]["devices"][0]["capabilities"][0]
+    assert cap["state"]["value"] is False
+    assert ctx.flags["Душ"]["repeat"] is False
+
+
+def test_action_button_unsupported_returns_not_supported() -> None:
+    """Что играет (нет голосового канала) → ERROR NOT_SUPPORTED_IN_CURRENT_MODE,
+    как кнопки не-Дальше/Назад у MA-плеера в sa_client."""
+    ctx = _ctx_actions()
+    dev_id = ctx.action_device_id("Душ", "Что играет")
+    cap = asyncio.run(_run_action(ctx, dev_id, True))["payload"]["devices"][0]["capabilities"][0]
+    result = cap["state"]["action_result"]
+    assert result["status"] == "ERROR"
+    assert result["error_code"] == "NOT_SUPPORTED_IN_CURRENT_MODE"
+    assert ctx.actions == []
+
+
+def test_action_unknown_button_id_error() -> None:
+    """Неизвестный id (не «музыка» и не кнопка) → ERROR DEVICE_UNREACHABLE."""
+    ctx = _ctx_actions()
+    cap = asyncio.run(_run_action(ctx, "deadbeef-id", True))["payload"]["devices"][0]["capabilities"][0]
+    assert cap["state"]["action_result"]["status"] == "ERROR"
+    assert cap["state"]["action_result"]["error_code"] == "DEVICE_UNREACHABLE"
+
+
+def test_query_button_state() -> None:
+    """/query кнопки: Повтор отражает флаг комнаты, одноразовые всегда false."""
+    ctx = _ctx_actions(buttons=("Повтор", "Переключи сюда"))
+    ctx.flags.setdefault("Душ", {})["repeat"] = True
+    body = {"devices": [
+        {"id": ctx.action_device_id("Душ", "Повтор")},
+        {"id": ctx.action_device_id("Душ", "Переключи сюда")},
+    ]}
+
+    async def run():
+        return await _query(XID, body, ctx)
+
+    devices = asyncio.run(run())["payload"]["devices"]
+    assert devices[0]["capabilities"][0]["state"]["value"] is True
+    assert devices[1]["capabilities"][0]["state"]["value"] is False
+
+
+def test_action_device_json_structure() -> None:
+    """Кнопка в списке устройств: devices.types.other + on_off без state."""
+    ctx = _ctx_actions()
+    btn = _action_device_json(ctx, "Душ", "Рандом")
+    assert btn["id"] == ctx.action_device_id("Душ", "Рандом")
+    assert btn["name"] == "Рандом" and btn["room"] == "Душ"
+    assert btn["type"] == "devices.types.other"
+    assert btn["capabilities"][0]["type"] == "devices.capabilities.on_off"
+    assert "state" not in btn["capabilities"][0]
+
+
 if __name__ == "__main__":
     test_request_id_from_relay_header_dump()
     test_request_id_dict_and_list_forms()
@@ -169,7 +308,18 @@ if __name__ == "__main__":
     test_query_accepts_bare_yandex_body()
     test_query_reports_current_channel()
     test_user_devices_echoes_request_id()
+    test_user_devices_include_action_devices()
+    test_user_devices_without_actions_no_buttons()
+    test_action_button_one_shot_executes_and_stays_off()
+    test_action_button_off_is_noop()
+    test_action_button_stateful_repeat_reflects_state()
+    test_action_button_unsupported_returns_not_supported()
+    test_action_unknown_button_id_error()
+    test_query_button_state()
+    test_action_device_json_structure()
     print(
         "OK: yandex_handler — request_id чистый, query без toggle + голое тело УДЯ, "
-        "список с эхом request_id, /query возвращает текущий канал комнаты"
+        "список с эхом request_id, /query возвращает текущий канал комнаты; "
+        "кнопки-действия: только комнаты с «Действиями», DONE/off для одноразовых, "
+        "Повтор отражает состояние, unsupported → NOT_SUPPORTED"
     )

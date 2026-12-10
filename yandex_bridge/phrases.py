@@ -16,11 +16,16 @@ GET / — страница статуса (как главная sa_client): «�
 состояние WS к облаку, комнаты, плееры MA с ВЫПАДАЮЩИМ СПИСКОМ комнат УДЯ
 (как PageGeneral.playerRooms sa_client): комната → player_id сохраняется POST /rooms
 (provider.set_player_room: room_<player_id> + legacy CONF_ROOMS, рестарт не нужен).
+Колонка «Действия» — опция вкл/выкл кнопок-действий УДЯ плеера (паритет createButtons
+sa_client): POST /buttons → provider.set_player_buttons (buttons_<player_id>).
 Строка «Каналы» — источник цифровых каналов УДЯ 1–9 (Favorite Radio stations |
 Shortcuts, как в UI MA), сохраняется POST /channels (provider.set_channel_source).
 Комнаты для списков — из УДЯ GET /user/info (Authorization: OAuth <token>, как
 Yandex.java sa_client); устройства скилла в этом ответе НЕ видны, поэтому
 отдельного индикатора «в УДЯ» нет — см. подсказку на странице.
+GET /settings_buttons — «Устройства-Действия», живые тумблеры ToggleButton
+(SettingsButtons sa_client): какие кнопки создавать → POST /settings_buttons_save
+(provider.set_buttons_toggles, CONF_BUTTONS).
 GET /auth — OAuth-вход через брокер sa_server (как LocalAuthYandex.java): 302 на
 <cloud>/authorize?state=<uuid>, фон опрашивает <cloud>/token?state=... (3 мин),
 пришедший токен сохраняется в конфиг провайдера, WS-коннектор перезапускается.
@@ -39,6 +44,10 @@ from aiohttp import web
 try:
     from . import ma_api
     from .config import (
+        BUTTONS_ALL,
+        BUTTONS_DEFAULT,
+        BUTTONS_JAVA_KEYS,
+        BUTTONS_UNSUPPORTED,
         CHANNEL_SOURCES,
         CONF_CLOUD_TOKEN,
         CONF_CLOUD_URL,
@@ -53,6 +62,10 @@ try:
 except ImportError:  # standalone-загрузка модуля по файлу (тесты, scripts/local_run.py)
     import ma_api  # type: ignore[no-redef]
     from config import (  # type: ignore[no-redef]
+        BUTTONS_ALL,
+        BUTTONS_DEFAULT,
+        BUTTONS_JAVA_KEYS,
+        BUTTONS_UNSUPPORTED,
         CHANNEL_SOURCES,
         CONF_CLOUD_TOKEN,
         CONF_CLOUD_URL,
@@ -201,6 +214,23 @@ def _string_stub(name: str, desc: str, val: str) -> str:
     )
 
 
+def _toggle_field(name: str, on: bool, note: str = "") -> str:
+    """Активный тумблер кнопки-действия (renderForm SettingsBase sa_client:
+    legend = имя кнопки, select name=<java-ключ ToggleButton>, серый ключ)."""
+    java_key = BUTTONS_JAVA_KEYS.get(name, name)
+    sel_on = " selected" if on else ""
+    sel_off = "" if on else " selected"
+    return (
+        "<fieldset>"
+        f"<legend><b>{html_mod.escape(name)}</b>{note}</legend>"
+        f"<select name=\"{html_mod.escape(java_key)}\">"
+        f"<option value=\"true\"{sel_on}>вкл</option>"
+        f"<option value=\"false\"{sel_off}>выкл</option></select> "
+        f"<span style=\"font-size:0.8em;color:gray;\">{html_mod.escape(java_key)}</span>"
+        "</fieldset><br>"
+    )
+
+
 class PhraseServer:
     """aiohttp-сервер /cmd внутри MA ( host-network → станции бьют напрямую)."""
 
@@ -218,6 +248,8 @@ class PhraseServer:
         app.router.add_get("/auth", self._handle_auth)
         app.router.add_post("/rooms", self._handle_room_set)
         app.router.add_post("/channels", self._handle_channel_set)
+        app.router.add_post("/buttons", self._handle_player_buttons)
+        app.router.add_post("/settings_buttons_save", self._handle_buttons_save)
         app.router.add_get("/", self._handle_root)
         app.router.add_get("/commands", self._handle_commands)
         app.router.add_get("/btremote", self._handle_btremote)
@@ -467,29 +499,111 @@ class PhraseServer:
             content_type="text/html",
         )
 
+    def _buttons_enabled_state(self) -> list[str]:
+        """Включённые кнопки (провайдер; sim/standalone — BUTTONS_DEFAULT)."""
+        provider = getattr(self.ctx, "provider", None)
+        getter = getattr(provider, "buttons_enabled", None)
+        if callable(getter):
+            try:
+                return list(getter())
+            except Exception as exc:  # noqa: BLE001 — страница переживает всё
+                LOGGER.warning("buttons_enabled failed: %s", exc)
+        return list(BUTTONS_DEFAULT)
+
     async def _handle_buttons(self, request: web.Request) -> web.Response:
-        """GET /settings_buttons — «Устройства-Действия», заглушка в оформлении
-        SettingsButtons sa_client: 10 тумблеров ToggleButton (default как в java),
-        все disabled, сохранения нет."""
-        t = _toggle_stub
+        """GET /settings_buttons — «Устройства-Действия», живая логика как
+        SettingsButtons sa_client: 10 тумблеров ToggleButton (default как в
+        java-enum) → POST /settings_buttons_save (персист CONF_BUTTONS).
+
+        Кнопки создаются в УДЯ только в комнатах, где у плеера включены
+        «Действия» (General → колонка «Действия»).
+        """
+        enabled = set(self._buttons_enabled_state())
+        fields = []
+        for name in BUTTONS_ALL:
+            mark = ""
+            if name in BUTTONS_UNSUPPORTED:
+                mark = " <small style='color:#888'>(пока без исполнения: нет голосового канала / LMS-пульта)</small>"
+            fields.append(_toggle_field(name, name in enabled, mark))
         inner = (
-            STUB_NOTE
-            + t("TOGGLE_BUTTON_SWITCH_HERE", "Переключи сюда", True)
-            + t("TOGGLE_BUTTON_WHAT_PLAYS", "Что играет", False)
-            + t("TOGGLE_BUTTON_NEXT", "Дальше", True)
-            + t("TOGGLE_BUTTON_BACK", "Назад", True)
-            + t("TOGGLE_BUTTON_SEPARATE", "Отдельно", True)
-            + t("TOGGLE_BUTTON_TOGETHER", "Вместе", True)
-            + t("TOGGLE_BUTTON_REPEAT", "Повтор", True)
-            + t("TOGGLE_BUTTON_SHUFFLE", "Рандом", True)
-            + t("TOGGLE_BUTTON_WHERE_REMOTE", "Где пульт", False)
-            + t("TOGGLE_BUTTON_CONNECT_REMOTE", "Подключи пульт", False)
-            + "<button type=button disabled>Сохранить все</button>"
+            "<fieldset><legend><b>Как это работает</b></legend>"
+            "<p>Для каждой комнаты с включённой опцией <b>«Действия»</b> "
+            "(страница <a href='/'>General</a>, колонка «Действия» таблицы "
+            "плееров) создаются УДЯ-устройства с именами включённых тумблеров "
+            "(«Переключи сюда», «Дальше», …). Устройство появляется в "
+            "приложении Яндекса после <b>«Обновить список устройств»</b>; "
+            "«Включи Дальше в Спальне» / нажатие кнопки в УДЯ исполняет "
+            "действие на плеере комнаты.</p></fieldset>"
+            "<form method='POST' action='/settings_buttons_save'>"
+            + "".join(fields)
+            + "<button type='submit' class='btn'>Сохранить все</button>"
+            "</form>"
         )
         return web.Response(
             text=_page_shell("/settings_buttons", "Устройства-Действия", inner),
             content_type="text/html",
         )
+
+    async def _handle_buttons_save(self, request: web.Request) -> web.Response:
+        """POST /settings_buttons_save — сохранение тумблеров кнопок (как
+        handleSaveAll SettingsBase sa_client: redirect назад на страницу)."""
+        form = await request.post()
+        enabled = [
+            name for name, key in BUTTONS_JAVA_KEYS.items()
+            if str(form.get(key) or "").strip().lower() == "true"
+        ]
+        provider = getattr(self.ctx, "provider", None)
+        setter = getattr(provider, "set_buttons_toggles", None)
+        if not callable(setter):
+            LOGGER.info(
+                "buttons (sim): POST /settings_buttons_save → %s — провайдера нет",
+                enabled,
+            )
+        else:
+            try:
+                saved = await setter(enabled)
+                LOGGER.info("buttons: POST /settings_buttons_save → %s", saved)
+            except Exception as exc:
+                LOGGER.exception("buttons: сохранение не удалось")
+                return web.Response(
+                    text=f"ERROR save buttons: {exc}",
+                    status=500,
+                    content_type="text/plain",
+                )
+        raise web.HTTPFound("/settings_buttons")
+
+    async def _handle_player_buttons(self, request: web.Request) -> web.Response:
+        """POST /buttons — переключение «Действия вкл/выкл» плеера (форма в
+        колонке «Действия» на General; паритет ma_player_room_set sa_client)."""
+        form = await request.post()
+        player_id = str(form.get("player_id") or "").strip()
+        enabled = str(form.get("enabled") or "").strip().lower() == "true"
+        back = str(form.get("back") or "/")
+        if not back.startswith("/"):
+            back = "/"
+        provider = getattr(self.ctx, "provider", None)
+        setter = getattr(provider, "set_player_buttons", None)
+        if player_id:
+            if not callable(setter):
+                LOGGER.info(
+                    "buttons (sim): POST /buttons %s → %s — провайдера нет",
+                    player_id, "вкл" if enabled else "выкл",
+                )
+            else:
+                try:
+                    await setter(player_id, enabled)
+                    LOGGER.info(
+                        "buttons: POST /buttons %s → %s — сохранено в конфиг MA",
+                        player_id, "вкл" if enabled else "выкл",
+                    )
+                except Exception as exc:
+                    LOGGER.exception("buttons: сохранение не удалось")
+                    return web.Response(
+                        text=f"ERROR save player buttons: {exc}",
+                        status=500,
+                        content_type="text/plain",
+                    )
+        raise web.HTTPFound(back)
 
     async def _handle_voice(self, request: web.Request) -> web.Response:
         """GET /settings_voice — «Голосовые уведомления», заглушка в оформлении
@@ -643,10 +757,22 @@ class PhraseServer:
                 LOGGER.warning("player_rooms_raw failed: %s", exc)
         return invert_rooms(dict(getattr(self.ctx, "rooms", {}) or {}))
 
+    def _buttons_by_pid_state(self) -> dict[str, bool]:
+        """RAW-флаги «Действия» {player_id: вкл/выкл} для страницы (sim — {})."""
+        provider = getattr(self.ctx, "provider", None)
+        getter = getattr(provider, "player_buttons_raw", None)
+        if callable(getter):
+            try:
+                return dict(getter())
+            except Exception as exc:  # noqa: BLE001
+                LOGGER.warning("player_buttons_raw failed: %s", exc)
+        return {}
+
     def _players_html(self, yandex_rooms: list[str]) -> str:
         """Плееры MA таблицей: имя | состояние | vol | Комната УДЯ (select+ok, как
-        PageGeneral.playerRooms sa_client) | player_id. Пустой список комнат УДЯ
-        (API не ответил) — варианты из KNOWN_ROOMS + уже привязанные."""
+        PageGeneral.playerRooms sa_client) | Действия (вкл/выкл — createButtons)
+        | player_id. Пустой список комнат УДЯ (API не ответил) — варианты из
+        KNOWN_ROOMS + уже привязанные."""
         mass = getattr(self.ctx, "mass", None)
         if mass is None:
             return "-"
@@ -657,6 +783,7 @@ class PhraseServer:
         if not players:
             return "-"
         bindings = self._bindings_by_pid()
+        buttons_by_pid = self._buttons_by_pid_state()
         rooms_list = list(yandex_rooms) or sorted(
             set(KNOWN_ROOMS) | {r for r in bindings.values() if r}
         )
@@ -677,6 +804,13 @@ class PhraseServer:
                     f"<option value='{html_mod.escape(cur)}' selected>"
                     f"{html_mod.escape(cur)}</option>"
                 )
+            btn_on = buttons_by_pid.get(p.player_id, False)
+            btn_sel_on = " selected" if btn_on else ""
+            btn_sel_off = "" if btn_on else " selected"
+            btn_opts = (
+                f"<option value='true'{btn_sel_on}>вкл</option>"
+                f"<option value='false'{btn_sel_off}>выкл</option>"
+            )
             rows.append(
                 f"<tr><td>{html_mod.escape(p.name)}</td>"
                 f"<td>{html_mod.escape(_playback_str(p))}</td>"
@@ -686,13 +820,20 @@ class PhraseServer:
                 f"<input type='hidden' name='back' value='/'>"
                 f"<select name='room'>{''.join(opts)}</select> "
                 f"<button type='submit' class='btn-s'>ok</button></form></td>"
+                f"<td><form method='POST' action='/buttons' style='display:inline'>"
+                f"<input type='hidden' name='player_id' value='{html_mod.escape(p.player_id)}'>"
+                f"<input type='hidden' name='back' value='/'>"
+                f"<select name='enabled'>{btn_opts}</select> "
+                f"<button type='submit' class='btn-s'>ok</button></form></td>"
                 f"<td><small style='color:#888'>{html_mod.escape(p.player_id)}</small></td></tr>"
             )
         return (
             "<table style='margin:0'><tr><th>плеер</th><th>состояние</th><th>vol</th>"
-            f"<th>Комната УДЯ</th><th>player_id</th></tr>{''.join(rows)}</table>"
+            f"<th>Комната УДЯ</th><th>Действия</th><th>player_id</th></tr>{''.join(rows)}</table>"
             "<p><small>Выбор комнаты = «музыка» в этой комнате отвечает на команды "
-            "УДЯ. После сохранения обнови устройства в приложении Яндекса.</small></p>"
+            "УДЯ. «Действия» вкл = в комнате создаются кнопки-действия УДЯ "
+            "(<a href='/settings_buttons'>Устройства-Действия</a>). После сохранения "
+            "обнови устройства в приложении Яндекса.</small></p>"
         )
 
     def _current_channel_source(self) -> str:
