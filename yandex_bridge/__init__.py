@@ -123,9 +123,11 @@ class YandexBridgeProvider(PluginProvider):
     async def get_config_entries(self) -> tuple[ConfigEntry, ...]:
         """Настройки провайдера (UI MA: Настройки → Провайдеры).
 
-        Для КАЖДОГО MA-плеера генерируется отдельное поле «Комната УДЯ» —
+        Для КАЖДОГО MA-плеера генерируется отдельное поле выбора комнаты УДЯ —
         значение сохраняется по ключу room_<player_id>. Старое общее поле
         CONF_ROOMS (строка «Комната:player_id, ...») читается как fallback.
+        Браузерные web-плееры MA (is_web_player, например «Web (Opera on
+        Linux)») не показываются: голос «комната …» играет на станциях.
         """
         entries: list[ConfigEntry] = [
             ConfigEntry(
@@ -210,6 +212,8 @@ class YandexBridgeProvider(PluginProvider):
             LOGGER.warning("players listing failed: %s", exc)
             players = []
         for p in players:
+            if getattr(p, "is_web_player", False):
+                continue  # браузерный web-плеер MA — не цель для фраз «комната …»
             stored = str(self.get_config_value(f"room_{p.player_id}") or "").strip()
             if not stored:
                 stored = legacy_by_pid.get(p.player_id, "")
@@ -217,8 +221,11 @@ class YandexBridgeProvider(PluginProvider):
                 ConfigEntry(
                     key=f"room_{p.player_id}",
                     type=ConfigEntryType.STRING,
-                    label=f"Комната УДЯ — {p.name}",
-                    description=f"player_id: {p.player_id}",
+                    label=f"Плеер {p.name} — комната УДЯ",
+                    description=(
+                        f"Комната УДЯ для фраз «комната …» этого плеера. "
+                        f"player_id: {p.player_id}"
+                    ),
                     default_value=stored,
                 )
             )
@@ -249,6 +256,8 @@ class YandexBridgeProvider(PluginProvider):
             LOGGER.warning("players listing failed: %s", exc)
             return dict(legacy_by_pid)
         for p in players:
+            if getattr(p, "is_web_player", False):
+                continue  # браузерный web-плеер MA — не цель для фраз «комната …»
             room = str(
                 self.mass.config.get_raw_provider_config_value(
                     self.instance_id, f"room_{p.player_id}"

@@ -162,10 +162,14 @@ class PhraseServer:
             if connected
             else "<span style='color:red'>отключен</span>"
         )
-        rooms_cell = html_mod.escape(", ".join(self.ctx.rooms) or "нет")
+        # комнаты аккаунта УДЯ (пул для выпадающих списков); API не ответил —
+        # комнаты, у которых уже есть привязки
+        rooms_cell = html_mod.escape(
+            ", ".join(yandex_rooms) or ", ".join(self.ctx.rooms) or "нет"
+        )
         page = f"""<!doctype html><html lang=ru><head><meta charset=utf-8>
 <meta name=viewport content="width=device-width, initial-scale=1">
-<title>Yandex Bridge (MA) — статус</title><style>
+<title>Music Assistant Yandex Bridge — статус</title><style>
 body{{font-family:Arial,Helvetica,sans-serif;font-size:14px;color:#222;background:#f7f7f7;margin:0;padding:16px}}
 table{{border-collapse:collapse;background:#fff;box-shadow:0 1px 3px #0002}}
 td{{border:1px solid #ddd;padding:8px 10px;vertical-align:top}}
@@ -178,15 +182,14 @@ a{{color:#005a9e;text-decoration:none}} a:hover{{text-decoration:underline}}
 select{{padding:4px;font-size:13px}}
 h3{{margin:4px 0 12px}} small{{color:#888}}
 </style></head><body>
-<h3>Lyrion Yandex Bridge — MA-провайдер</h3>
+<h3>Music Assistant Yandex Bridge</h3>
 <table>
 <tr><td><b>Yandex</b></td><td>{yandex_cell}</td></tr>
 <tr><td><b>Облако (WS sa_server)</b></td><td>{cloud_cell}</td></tr>
-<tr><td><b>Комнаты</b></td><td>{rooms_cell}</td></tr>
+<tr><td><b>Комнаты УДЯ</b></td><td>{rooms_cell}</td></tr>
 <tr><td><b>Каналы</b></td><td>{self._channels_html()}</td></tr>
 <tr><td><b>Плееры MA</b></td><td>{self._players_html(yandex_rooms)}</td></tr>
 </table>
-<p><small>phrase server :{self.port} — GET /cmd?action=...&amp;room=...&amp;value=...</small></p>
 </body></html>"""
         return web.Response(text=page, content_type="text/html")
 
@@ -220,6 +223,8 @@ h3{{margin:4px 0 12px}} small{{color:#888}}
         )
         rows = []
         for p in players:
+            if getattr(p, "is_web_player", False):
+                continue  # браузерный web-плеер MA — не цель для фраз «комната …»
             cur = bindings.get(p.player_id, "")
             opts = [f"<option value=''{'' if cur else ' selected'}>— нет —</option>"]
             for room in rooms_list:
