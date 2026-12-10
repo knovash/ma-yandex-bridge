@@ -1,0 +1,341 @@
+"""Тесты выбора комнат на странице статуса :8888 (phrases.py) и персиста привязок.
+
+Выбор «как в sa_client» (PageGeneral.playerRooms → ma_player_room_set): форма на
+строку плеера, select с «— нет —» + комнаты из УДЯ /user/info, ok → POST /rooms →
+provider.set_player_room (room_<player_id> для всех плееров + ресинк legacy
+CONF_ROOMS, без рестарта). Провайдер тестируется на реальном классе с подменой
+music_assistant*-модулей (проверяется семантика записи, включая legacy-ресинк —
+иначе снятая привязка воскресла бы из legacy-фолбэка в _collect_rooms).
+Запуск: python3 tests/test_phrases_rooms.py  (или pytest)
+"""
+
+from __future__ import annotations
+
+import asyncio
+import importlib.util
+import sys
+import types
+from pathlib import Path
+
+from aiohttp import web
+
+BASE = Path(__file__).resolve().parent.parent
+BRIDGE = BASE / "yandex_bridge"
+sys.path.insert(0, str(BRIDGE))  # from config import ... в phrases.py (standalone-режим)
+
+
+def _load(name: str, path: Path, package: bool = False):
+    kwargs = {}
+    if package:
+        kwargs["submodule_search_locations"] = [str(path.parent)]
+    spec = importlib.util.spec_from_file_location(name, path, **kwargs)
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[name] = module  # обязателен для относительных/fallback-импортов
+    spec.loader.exec_module(module)
+    return module
+
+
+# --- стабы music_assistant* ДО загрузки провайдера ----------------------------
+
+
+class _ConfigEntry:
+    def __init__(self, **kwargs) -> None:
+        self.__dict__.update(kwargs)
+
+
+class _ProviderConfig:
+    """instance_id + values (пустой — _update_config_value пропустит sync entry.value)."""
+
+    def __init__(self, instance_id: str = "yandex_test") -> None:
+        self.instance_id = instance_id
+        self.values: dict = {}
+
+
+_ma_models_config_entries = types.ModuleType("music_assistant_models.config_entries")
+_ma_models_config_entries.ConfigEntry = _ConfigEntry
+_ma_models_config_entries.ProviderConfig = _ProviderConfig
+_ma_models_enums = types.ModuleType("music_assistant_models.enums")
+_ma_models_enums.ConfigEntryType = type(
+    "ConfigEntryType", (), {"STRING": 1, "SECURE_STRING": 2, "INTEGER": 3}
+)
+_ma_models_enums.ProviderFeature = type("ProviderFeature", (), {})
+_ma_models_pkg = types.ModuleType("music_assistant_models")
+_ma_models = types.ModuleType("music_assistant.models")
+_ma_plugin = types.ModuleType("music_assistant.models.plugin")
+
+
+class _PluginProvider:
+    """Минимальный базовый класс: instance_id/get_config_value/_update_config_value
+    (тело как в music_assistant/models/provider.py 2.10.15)."""
+
+    def __init__(self, mass, manifest, config, supported_features) -> None:
+        self.mass = mass
+        self.config = config
+
+    @property
+    def instance_id(self) -> str:
+        return self.config.instance_id
+
+    def get_config_value(self, key: str, default=None):
+        return default
+
+    def _update_config_value(self, key: str, value, encrypted: bool = False, immediate: bool = False) -> None:
+        self.mass.config.set_raw_provider_config_value(
+            self.instance_id, key, value, encrypted=encrypted, immediate=immediate
+        )
+        entry = self.config.values.get(key)
+        if entry is not None:
+            entry.value = self.mass.config.get_raw_provider_config_value(self.instance_id, key)
+
+
+_ma_plugin.PluginProvider = _PluginProvider
+sys.modules["music_assistant_models"] = _ma_models_pkg
+sys.modules["music_assistant_models.config_entries"] = _ma_models_config_entries
+sys.modules["music_assistant_models.enums"] = _ma_models_enums
+sys.modules["music_assistant"] = types.ModuleType("music_assistant")
+sys.modules["music_assistant.models"] = _ma_models
+sys.modules["music_assistant.models.plugin"] = _ma_plugin
+
+# модули моста: __init__.py — как пакет (относительный .config), прочие — по файлу
+_bridge_pkg = _load("yandex_bridge", BRIDGE / "__init__.py", package=True)
+config_mod = _load("config", BRIDGE / "config.py")
+ma_api = _load("ma_api", BRIDGE / "ma_api.py")
+device_ids = _load("device_ids", BRIDGE / "device_ids.py")
+_load("context", BRIDGE / "context.py")
+phrases = _load("phrases", BRIDGE / "phrases.py")
+
+YandexBridgeProvider = _bridge_pkg.YandexBridgeProvider
+PhraseServer = phrases.PhraseServer
+merge_room_bindings = config_mod.merge_room_bindings
+invert_rooms = config_mod.invert_rooms
+rooms_string = config_mod.rooms_string
+parse_rooms_string = config_mod.parse_rooms_string
+music_device_id = device_ids.music_device_id
+
+UID = "409821939"
+
+
+# --- фейки --------------------------------------------------------------------
+
+
+class _FakePlayer:
+    def __init__(self, pid: str, name: str, playback: str = "idle", volume: int = 10) -> None:
+        self.player_id = pid
+        self.name = name
+        self.volume_level = volume
+        self.playback_state = playback
+        self.available = True
+
+
+class _FakePlayers:
+    def __init__(self, players: list[_FakePlayer]) -> None:
+        self._players = players
+
+    def all_players(self) -> list[_FakePlayer]:
+        return list(self._players)
+
+
+class _FakeMassConfig:
+    def __init__(self) -> None:
+        self.store: dict[str, str] = {}
+
+    def get_raw_provider_config_value(self, instance_id: str, key: str, default=None):
+        return self.store.get(key, default)
+
+    def set_raw_provider_config_value(self, instance_id: str, key: str, value, encrypted=False, immediate=False) -> None:
+        self.store[key] = value
+
+
+class _FakeMass:
+    def __init__(self, players: list[_FakePlayer]) -> None:
+        self.config = _FakeMassConfig()
+        self.players = _FakePlayers(players)
+
+
+class _FakeProvider:
+    """Стаб провайдера для HTTP-тестов страницы (token, привязки, вызовы set)."""
+
+    def __init__(self, token: str = "tok", by_pid: dict[str, str] | None = None) -> None:
+        self._token = token
+        self._by_pid = dict(by_pid or {})
+        self._connector = None
+        self.set_calls: list[tuple[str, str]] = []
+
+    def get_config_value(self, key: str, default=None):
+        return self._token if key == "cloud_token" else default
+
+    def player_rooms_raw(self) -> dict[str, str]:
+        return dict(self._by_pid)
+
+    async def set_player_room(self, player_id: str, room: str) -> dict[str, str]:
+        self.set_calls.append((player_id, room))
+        room = (room or "").strip()
+        if room:
+            self._by_pid[player_id] = room
+        else:
+            self._by_pid.pop(player_id, None)
+        return dict(self._by_pid)
+
+
+class _FakeCtx:
+    def __init__(self, provider=None, players: list[_FakePlayer] | None = None) -> None:
+        self.provider = provider
+        self.mass = _FakeMass(players or [])
+        self.rooms: dict[str, str] = {}
+        self.uid = UID
+
+    def device_id(self, room: str) -> str:
+        return music_device_id(UID, room)
+
+
+class _FakeRequest:
+    """request.post() → dict (для POST /rooms); GET / его не использует."""
+
+    def __init__(self, form: dict[str, str] | None = None) -> None:
+        self._form = form or {}
+
+    async def post(self) -> dict[str, str]:
+        return dict(self._form)
+
+
+def _server(ctx) -> PhraseServer:
+    srv = PhraseServer(ctx, port=0)
+    srv._check_yandex_name = lambda token: asyncio.sleep(0, result="Константин")
+    return srv
+
+
+# --- тесты страницы (GET /) ---------------------------------------------------
+
+ROOMS_YANDEX = ["Гостиная", "Душ", "Веранда", "Кухня", "Улица", "Гараж", "Спальня"]
+
+
+def test_root_renders_selects_with_rooms() -> None:
+    provider = _FakeProvider(by_pid={"ap_dush": "Душ", "ap_ver": "Веранда"})
+    ctx = _FakeCtx(provider, [
+        _FakePlayer("ap_dush", "HomePod2"),
+        _FakePlayer("ap_ver", "Radiotechnika"),
+        _FakePlayer("ap_x", "HomePod3"),
+    ])
+    srv = _server(ctx)
+    srv._yandex_iot_info = lambda token: asyncio.sleep(0, result=ROOMS_YANDEX)
+    resp = asyncio.run(srv._handle_root(_FakeRequest()))
+    page = resp.text
+    assert page.count("<select name='room'>") == 3, "select на каждой строке плеера"
+    assert "value='Душ' selected" in page, "текущая привязка выбрана в списке"
+    assert "value='Веранда' selected" in page
+    assert "value='Кухня'>Кухня</option>" in page, "комнаты УДЯ в вариантах"
+    assert "value='' selected>— нет —" in page, "отвязка доступна"
+    assert "action='/rooms'" in page and "player_id" in page
+    assert "обнови устройства" in page, "подсказка про обновление списка в УДЯ"
+
+
+def test_root_falls_back_to_known_rooms_when_api_dead() -> None:
+    provider = _FakeProvider(by_pid={"ap_dush": "Душ"})
+    ctx = _FakeCtx(provider, [_FakePlayer("ap_dush", "HomePod2")])
+    srv = _server(ctx)
+    srv._yandex_iot_info = lambda token: asyncio.sleep(0, result=[])
+    page = asyncio.run(srv._handle_root(_FakeRequest())).text
+    assert "value='Кухня'" in page, "УДЯ не ответил — варианты из KNOWN_ROOMS + привязанные"
+    assert "value='Душ' selected" in page
+
+
+# --- тесты POST /rooms --------------------------------------------------------
+
+
+def _post(srv: PhraseServer, form: dict[str, str]) -> str:
+    try:
+        asyncio.run(srv._handle_room_set(_FakeRequest(form)))
+    except web.HTTPFound as found:
+        return found.headers["Location"]
+    raise AssertionError("POST /rooms должен редиректить (HTTPFound)")
+
+
+def test_post_room_save_calls_provider() -> None:
+    provider = _FakeProvider(by_pid={"ap_dush": "Душ"})
+    srv = _server(_FakeCtx(provider, [_FakePlayer("ap_dush", "HomePod2")]))
+    back = _post(srv, {"player_id": "ap_dush", "room": "Кухня", "back": "/"})
+    assert back == "/"
+    assert provider.set_calls == [("ap_dush", "Кухня")]
+
+
+def test_post_room_empty_unbinds() -> None:
+    provider = _FakeProvider(by_pid={"ap_dush": "Душ"})
+    srv = _server(_FakeCtx(provider, [_FakePlayer("ap_dush", "HomePod2")]))
+    _post(srv, {"player_id": "ap_dush", "room": "", "back": "/do_not_open"})
+    assert provider.set_calls == [("ap_dush", "")], "пустой room = отвязать"
+    assert provider._by_pid == {}, "привязка снята"
+
+
+def test_post_room_sim_updates_ctx_rooms() -> None:
+    ctx = _FakeCtx(provider=None, players=[_FakePlayer("sim_0", "Сим0"), _FakePlayer("sim_1", "Сим1")])
+    ctx.rooms.update({"Душ": "sim_0", "Улица": "sim_1"})
+    srv = _server(ctx)
+    _post(srv, {"player_id": "sim_0", "room": "Кухня"})
+    assert ctx.rooms == {"Улица": "sim_1", "Кухня": "sim_0"}
+    _post(srv, {"player_id": "sim_0", "room": ""})
+    assert ctx.rooms == {"Улица": "sim_1"}, "отвязка в sim тоже работает"
+
+
+# --- тесты чистой логики merge ------------------------------------------------
+
+
+def test_merge_room_bindings() -> None:
+    by_pid = {"ap1": "Душ", "ap2": "Улица"}
+    assert merge_room_bindings(by_pid, "ap1", "Кухня") == {"ap1": "Кухня", "ap2": "Улица"}
+    assert merge_room_bindings(by_pid, "ap1", "") == {"ap2": "Улица"}
+    assert merge_room_bindings(by_pid, "ap1", None) == {"ap2": "Улица"}
+    assert merge_room_bindings(by_pid, "ap3", " Зал ") == {**by_pid, "ap3": "Зал"}
+    assert by_pid == {"ap1": "Душ", "ap2": "Улица"}, "исходная карта не мутируется"
+    rooms_map = invert_rooms(merge_room_bindings(by_pid, "ap1", "Кухня"))
+    assert parse_rooms_string(rooms_string(rooms_map)) == {"Кухня": "ap1", "Улица": "ap2"}
+
+
+# --- тесты реального провайдера (семантика записи) ----------------------------
+
+
+def _provider(players: list[_FakePlayer]) -> YandexBridgeProvider:
+    return YandexBridgeProvider(_FakeMass(players), None, _ProviderConfig(), set())
+
+
+def test_player_rooms_raw_reads_per_player_keys_and_legacy() -> None:
+    prov = _provider([_FakePlayer("ap1", "HomePod2"), _FakePlayer("ap2", "Radiotechnika")])
+    prov.mass.config.store["room_ap1"] = "Душ"  # явный ключ приоритетен
+    prov.mass.config.store["rooms"] = "Душ:ap2,Улица:ap2"  # legacy-фолбэк
+    assert prov.player_rooms_raw() == {"ap1": "Душ", "ap2": "Улица"}
+
+
+def test_set_player_room_unbind_resyncs_legacy() -> None:
+    prov = _provider([_FakePlayer("ap1", "HomePod2"), _FakePlayer("ap2", "Radiotechnika")])
+    prov.mass.config.store["rooms"] = "Душ:ap1,Улица:ap2"
+    result = asyncio.run(prov.set_player_room("ap1", ""))
+    assert result == {"ap2": "Улица"}, "отвязанный плеер исчезает из карты"
+    store = prov.mass.config.store
+    assert store["room_ap1"] == "", "room_<pid> переписан пустым"
+    assert store["rooms"] == "Улица:ap2", "legacy ресинхронизирован — привязка НЕ воскреснет"
+    assert prov.player_rooms_raw() == {"ap2": "Улица"}, "повторное чтение — отвязка сохранена"
+
+
+def test_set_player_room_bind_and_rebind() -> None:
+    prov = _provider([_FakePlayer("ap1", "HomePod2"), _FakePlayer("ap2", "Radiotechnika")])
+    asyncio.run(prov.set_player_room("ap2", "Кухня"))
+    store = prov.mass.config.store
+    assert store["room_ap2"] == "Кухня" and store["rooms"] == "Кухня:ap2"
+    asyncio.run(prov.set_player_room("ap2", "Зал"))
+    assert store["room_ap2"] == "Зал" and store["rooms"] == "Зал:ap2"
+    # дубль комнаты (как maPlayerRooms sa_client): запрещать не надо, решает _collect_rooms
+    asyncio.run(prov.set_player_room("ap1", "Зал"))
+    assert store["room_ap1"] == "Зал"
+    assert store["rooms"] in ("Зал:ap1", "Зал:ap2"), "дубль: legacy хранит одну из привязок"
+    assert "Кухня" not in store["rooms"], "старая комната ушла из legacy"
+
+
+def main() -> None:
+    tests = [v for k, v in sorted(globals().items()) if k.startswith("test_")]
+    for t in tests:
+        t()
+    print(f"OK: {len(tests)} тестов выбора комнат (:8888 → set_player_room) прошли")
+
+
+if __name__ == "__main__":
+    main()
+

@@ -13,7 +13,12 @@ redirect=<path> → 302 (как в java: Таскер открывает URL и�
 поэтому порт слушается прямо на хосте .112.
 
 GET / — страница статуса (как главная sa_client): «Логин в яндекс» (кнопка → /auth),
-состояние WS к облаку, комнаты, плееры MA.
+состояние WS к облаку, комнаты, плееры MA с ВЫПАДАЮЩИМ СПИСКОМ комнат УДЯ
+(как PageGeneral.playerRooms sa_client): комната → player_id сохраняется POST /rooms
+(provider.set_player_room: room_<player_id> + legacy CONF_ROOMS, рестарт не нужен).
+Комнаты для списков — из УДЯ GET /user/info (Authorization: OAuth <token>, как
+Yandex.java sa_client); устройства скилла в этом ответе НЕ видны, поэтому
+отдельного индикатора «в УДЯ» нет — см. подсказку на странице.
 GET /auth — OAuth-вход через брокер sa_server (как LocalAuthYandex.java): 302 на
 <cloud>/authorize?state=<uuid>, фон опрашивает <cloud>/token?state=... (3 мин),
 пришедший токен сохраняется в конфиг провайдера, WS-коннектор перезапускается.
@@ -36,7 +41,9 @@ try:
         CONF_CLOUD_URL,
         CONF_YANDEX_UID,
         DEFAULT_CLOUD_URL,
+        KNOWN_ROOMS,
         cloud_http_url,
+        invert_rooms,
     )
 except ImportError:  # standalone-загрузка модуля по файлу (тесты, scripts/local_run.py)
     import ma_api  # type: ignore[no-redef]
@@ -45,7 +52,9 @@ except ImportError:  # standalone-загрузка модуля по файлу 
         CONF_CLOUD_URL,
         CONF_YANDEX_UID,
         DEFAULT_CLOUD_URL,
+        KNOWN_ROOMS,
         cloud_http_url,
+        invert_rooms,
     )
 
 LOGGER = logging.getLogger(__name__)
@@ -54,6 +63,8 @@ VOL_STEP = 10  # шаг ma_vol_up/ma_vol_dn
 # поллинг /token после входа через Яндекс (как LocalAuthBase sa_client: 3с × 60 = 3 мин)
 AUTH_POLL_INTERVAL_S = 3
 AUTH_POLL_ATTEMPTS = 60
+# УДЯ API: комнаты и устройства владельца (как sa_client Yandex.java)
+YANDEX_IOT_INFO_URL = "https://api.iot.yandex.net/v1.0/user/info"
 
 
 class PhraseServer:
@@ -71,6 +82,7 @@ class PhraseServer:
         app = web.Application()
         app.router.add_get("/cmd", self._handle_cmd)
         app.router.add_get("/auth", self._handle_auth)
+        app.router.add_post("/rooms", self._handle_room_set)
         app.router.add_get("/", self._handle_root)
         self._runner = web.AppRunner(app)
         try:
@@ -129,8 +141,11 @@ class PhraseServer:
                     "<span style='color:red'>токен не отвечает</span> "
                     "<a class=btn href='/auth'>Логин в яндекс</a>"
                 )
+            # комнаты УДЯ для вариантов выпадающих списков (как sa_client /user/info)
+            yandex_rooms = await self._yandex_iot_info(token)
         else:
             yandex_cell = "<a class=btn href='/auth'>Логин в яндекс</a>"
+            yandex_rooms = []
 
         connected = bool(getattr(getattr(provider, "_connector", None), "connected", False))
         cloud_cell = (
@@ -150,6 +165,8 @@ th{{border:1px solid #ddd;padding:6px 10px;background:#eee;text-align:left}}
 a{{color:#005a9e;text-decoration:none}} a:hover{{text-decoration:underline}}
 .btn{{display:inline-block;background:#4a76a8;color:#fff;padding:8px 18px;border-radius:4px;cursor:pointer}}
 .btn:hover{{background:#3d6288;text-decoration:none}}
+.btn-s{{padding:2px 10px;border:1px solid #4a76a8;background:#eef3fa;color:#333;border-radius:4px;cursor:pointer}}
+select{{padding:4px;font-size:13px}}
 h3{{margin:4px 0 12px}} small{{color:#888}}
 </style></head><body>
 <h3>Lyrion Yandex Bridge — MA-провайдер</h3>
@@ -157,14 +174,27 @@ h3{{margin:4px 0 12px}} small{{color:#888}}
 <tr><td><b>Yandex</b></td><td>{yandex_cell}</td></tr>
 <tr><td><b>Облако (WS sa_server)</b></td><td>{cloud_cell}</td></tr>
 <tr><td><b>Комнаты</b></td><td>{rooms_cell}</td></tr>
-<tr><td><b>Плееры MA</b></td><td>{self._players_html()}</td></tr>
+<tr><td><b>Плееры MA</b></td><td>{self._players_html(yandex_rooms)}</td></tr>
 </table>
 <p><small>phrase server :{self.port} — GET /cmd?action=...&amp;room=...&amp;value=...</small></p>
 </body></html>"""
         return web.Response(text=page, content_type="text/html")
 
-    def _players_html(self) -> str:
-        """Плееры MA таблицей (имя | состояние | vol | player_id) или «-»."""
+    def _bindings_by_pid(self) -> dict[str, str]:
+        """RAW-привязки {player_id: комната} для страницы (fallback/sim — инверт ctx.rooms)."""
+        provider = getattr(self.ctx, "provider", None)
+        getter = getattr(provider, "player_rooms_raw", None)
+        if callable(getter):
+            try:
+                return dict(getter())
+            except Exception as exc:  # noqa: BLE001
+                LOGGER.warning("player_rooms_raw failed: %s", exc)
+        return invert_rooms(dict(getattr(self.ctx, "rooms", {}) or {}))
+
+    def _players_html(self, yandex_rooms: list[str]) -> str:
+        """Плееры MA таблицей: имя | состояние | vol | Комната УДЯ (select+ok, как
+        PageGeneral.playerRooms sa_client) | player_id. Пустой список комнат УДЯ
+        (API не ответил) — варианты из KNOWN_ROOMS + уже привязанные."""
         mass = getattr(self.ctx, "mass", None)
         if mass is None:
             return "-"
@@ -174,16 +204,41 @@ h3{{margin:4px 0 12px}} small{{color:#888}}
             return "-"
         if not players:
             return "-"
-        rows = "".join(
-            f"<tr><td>{html_mod.escape(p.name)}</td>"
-            f"<td>{html_mod.escape(_playback_str(p))}</td>"
-            f"<td>{int(getattr(p, 'volume_level', 0) or 0)}</td>"
-            f"<td><small style='color:#888'>{html_mod.escape(p.player_id)}</small></td></tr>"
-            for p in players
+        bindings = self._bindings_by_pid()
+        rooms_list = list(yandex_rooms) or sorted(
+            set(KNOWN_ROOMS) | {r for r in bindings.values() if r}
         )
+        rows = []
+        for p in players:
+            cur = bindings.get(p.player_id, "")
+            opts = [f"<option value=''{'' if cur else ' selected'}>— нет —</option>"]
+            for room in rooms_list:
+                selected = " selected" if room == cur else ""
+                opts.append(
+                    f"<option value='{html_mod.escape(room)}'{selected}>"
+                    f"{html_mod.escape(room)}</option>"
+                )
+            if cur and cur not in rooms_list:
+                opts.append(
+                    f"<option value='{html_mod.escape(cur)}' selected>"
+                    f"{html_mod.escape(cur)}</option>"
+                )
+            rows.append(
+                f"<tr><td>{html_mod.escape(p.name)}</td>"
+                f"<td>{html_mod.escape(_playback_str(p))}</td>"
+                f"<td>{int(getattr(p, 'volume_level', 0) or 0)}</td>"
+                f"<td><form method='POST' action='/rooms' style='display:inline'>"
+                f"<input type='hidden' name='player_id' value='{html_mod.escape(p.player_id)}'>"
+                f"<input type='hidden' name='back' value='/'>"
+                f"<select name='room'>{''.join(opts)}</select> "
+                f"<button type='submit' class='btn-s'>ok</button></form></td>"
+                f"<td><small style='color:#888'>{html_mod.escape(p.player_id)}</small></td></tr>"
+            )
         return (
             "<table style='margin:0'><tr><th>плеер</th><th>состояние</th><th>vol</th>"
-            f"<th>player_id</th></tr>{rows}</table>"
+            f"<th>Комната УДЯ</th><th>player_id</th></tr>{''.join(rows)}</table>"
+            "<p><small>Выбор комнаты = «музыка» в этой комнате отвечает на команды "
+            "УДЯ. После сохранения обнови устройства в приложении Яндекса.</small></p>"
         )
 
     async def _handle_auth(self, request: web.Request) -> web.Response:
@@ -272,6 +327,69 @@ h3{{margin:4px 0 12px}} small{{color:#888}}
         except Exception as exc:  # noqa: BLE001
             LOGGER.debug("yandex token check failed: %s", exc)
             return None
+
+    async def _yandex_iot_info(self, token: str) -> list[str]:
+        """Комнаты УДЯ из /user/info (Authorization: OAuth, как Yandex.java sa_client).
+
+        Идут вариантами выпадающих списков «Комната УДЯ». Внимание: устройства
+        скилла в /user/info НЕ входят (только first-party платформы) — индикатор
+        «в УДЯ» по этому ответу построить нельзя. Любая ошибка/таймаут → []:
+        страница деградирует на KNOWN_ROOMS.
+        """
+        if not token:
+            return []
+        try:
+            timeout = aiohttp.ClientTimeout(total=5)
+            async with aiohttp.ClientSession(timeout=timeout) as session:
+                async with session.get(
+                    YANDEX_IOT_INFO_URL,
+                    headers={"Authorization": f"OAuth {token}"},
+                ) as resp:
+                    if resp.status != 200:
+                        LOGGER.warning("iot user/info: HTTP %s — список комнат недоступен", resp.status)
+                        return []
+                    data = await resp.json()
+            rooms = [str(r.get("name") or "").strip() for r in (data.get("rooms") or [])]
+            rooms = [r for r in rooms if r]
+            LOGGER.info("iot user/info: комнат %d", len(rooms))
+            return rooms
+        except Exception as exc:  # noqa: BLE001 — страница статуса переживает всё
+            LOGGER.warning("iot user/info failed: %s — варианты комнат: KNOWN_ROOMS", exc)
+            return []
+
+    async def _handle_room_set(self, request: web.Request) -> web.Response:
+        """POST /rooms — выбор комнаты в списке плеера (форма на строку, как sa_client).
+
+        player_id + room ('' = отвязать) → provider.set_player_room (персист в
+        конфиг MA без рестарта) → 302 назад на страницу (как back=/general в java).
+        Без провайдера (standalone/sim) — прямое обновление ctx.rooms.
+        """
+        form = await request.post()
+        player_id = str(form.get("player_id") or "").strip()
+        room = str(form.get("room") or "").strip()
+        back = str(form.get("back") or "/")
+        if not back.startswith("/"):
+            back = "/"
+        provider = getattr(self.ctx, "provider", None)
+        if player_id:
+            if provider is not None:
+                try:
+                    await provider.set_player_room(player_id, room)
+                    LOGGER.info(
+                        "rooms: POST /rooms %s → «%s» — сохранено в конфиг MA", player_id, room or "(нет)"
+                    )
+                except Exception as exc:  # noqa: BLE001
+                    LOGGER.exception("rooms: сохранение не удалось")
+                    return web.Response(
+                        text=f"ERROR save room: {exc}", status=500, content_type="text/plain"
+                    )
+            else:  # standalone/sim: правим динамическую карту напрямую
+                for bound_room in [r for r, pid in self.ctx.rooms.items() if pid == player_id]:
+                    del self.ctx.rooms[bound_room]
+                if room:
+                    self.ctx.rooms[room] = player_id
+                LOGGER.info("rooms (sim): %s → «%s»; комнаты: %s", player_id, room, dict(self.ctx.rooms))
+        raise web.HTTPFound(back)
 
     def _cloud_http(self) -> str:
         """http-база облака (OAuth-брокер): из CONF_CLOUD_URL провайдера или дефолт."""

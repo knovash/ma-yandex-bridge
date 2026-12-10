@@ -65,3 +65,21 @@ def rooms_string(rooms: dict[str, str]) -> str:
 def invert_rooms(rooms: dict[str, str]) -> dict[str, str]:
     """{room: player_id} → {player_id: room} (для поиска комнаты плеера)."""
     return {pid: room for room, pid in rooms.items()}
+
+
+def merge_room_bindings(
+    by_pid: dict[str, str], player_id: str, room: str | None
+) -> dict[str, str]:
+    """Новая карта привязок {player_id: room}: назначить/снять комнату (чистая).
+
+    Пустая room = отвязать плеер. Дубли комнат (два плеера в одной) не
+    запрещаются — как maPlayerRooms в sa_client: кого слушать, решает
+    _collect_rooms (предпочитает доступный плеер).
+    """
+    out = dict(by_pid)
+    room = (room or "").strip()
+    if room:
+        out[player_id] = room
+    else:
+        out.pop(player_id, None)
+    return out

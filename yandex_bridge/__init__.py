@@ -31,6 +31,7 @@ from .config import (
     DEFAULT_CLOUD_URL,
     KNOWN_ROOMS,
     invert_rooms,
+    merge_room_bindings,
     parse_rooms_string,
     rooms_string,
 )
@@ -183,6 +184,74 @@ class YandexBridgeProvider(PluginProvider):
                     room, len(cands), rooms[room], bool(available),
                 )
         return rooms
+
+    def player_rooms_raw(self) -> dict[str, str]:
+        """RAW-привязки {player_id: комната} для UI (страница :8888, выбор комнат).
+
+        room_<player_id> по живым плеерам, fallback — legacy CONF_ROOMS.
+        Без логики доступности (её делает _collect_rooms при запросах УДЯ):
+        страница показывает именно то, что сохранено.
+        """
+        try:
+            legacy_by_pid = invert_rooms(
+                parse_rooms_string(
+                    str(
+                        self.mass.config.get_raw_provider_config_value(
+                            self.instance_id, CONF_ROOMS
+                        )
+                        or ""
+                    )
+                )
+            )
+        except Exception as exc:  # noqa: BLE001
+            LOGGER.warning("rooms raw: конфиг недоступен: %s", exc)
+            return {}
+        try:
+            players = self.mass.players.all_players()
+        except Exception as exc:  # noqa: BLE001
+            LOGGER.warning("rooms raw: players listing failed: %s", exc)
+            return dict(legacy_by_pid)
+        out: dict[str, str] = {}
+        for p in players:
+            stored = str(
+                self.mass.config.get_raw_provider_config_value(
+                    self.instance_id, f"room_{p.player_id}"
+                )
+                or ""
+            ).strip()
+            if not stored:
+                stored = legacy_by_pid.get(p.player_id, "").strip()
+            if stored:  # только РЕАЛЬНЫЕ привязки — пустые не попадают в карты/legacy
+                out[p.player_id] = stored
+        return out
+
+    async def set_player_room(self, player_id: str, room: str) -> dict[str, str]:
+        """Сохранить привязку плеера к комнате УДЯ (room='' — отвязать).
+
+        Вызывается POST /rooms страницы PhraseServer (:8888). Переписывает
+        room_<player_id> для ВСЕХ плееров и ресинхронизирует legacy CONF_ROOMS —
+        иначе снятая привязка воскреснет из legacy-фолбэка в _collect_rooms.
+        Рестарт НЕ нужен: комнаты — динамическое свойство (ctx.rooms →
+        _collect_rooms() при каждом запросе УДЯ), а PhraseServer сам обслуживает
+        этот POST (handle_async_init убил бы сервер посреди ответа).
+        Возвращает новую карту {player_id: room}.
+        """
+        by_pid = self.player_rooms_raw()
+        new_by_pid = merge_room_bindings(by_pid, player_id, room)
+        changed = [pid for pid, bound in new_by_pid.items() if by_pid.get(pid) != bound]
+        for pid in changed:
+            self._update_config_value(f"room_{pid}", new_by_pid.get(pid, ""), immediate=True)
+        for pid in by_pid.keys() - new_by_pid.keys():
+            self._update_config_value(f"room_{pid}", "", immediate=True)
+        rooms_map = invert_rooms(new_by_pid)
+        self._update_config_value(CONF_ROOMS, rooms_string(rooms_map), immediate=True)
+        LOGGER.info(
+            "rooms: плеер %s → «%s»; привязки: %s",
+            player_id,
+            (room or "").strip() or "(отвязана)",
+            rooms_map,
+        )
+        return new_by_pid
 
     async def handle_async_init(self) -> None:
         """Асинхронная инициализация: собрать контекст и стартовать WS к облаку."""
