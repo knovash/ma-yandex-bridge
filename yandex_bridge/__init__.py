@@ -27,6 +27,7 @@ from .config import (
     CONF_CLOUD_URL,
     CONF_ROOMS,
     CONF_YANDEX_UID,
+    DEFAULT_CLOUD_URL,
     KNOWN_ROOMS,
     invert_rooms,
     parse_rooms_string,
@@ -75,13 +76,6 @@ class YandexBridgeProvider(PluginProvider):
         CONF_ROOMS (строка «Комната:player_id, ...») читается как fallback.
         """
         entries: list[ConfigEntry] = [
-            ConfigEntry(
-                key=CONF_CLOUD_URL,
-                type=ConfigEntryType.STRING,
-                label="Cloud URL",
-                description="WS-адрес релея sa_server (amvera), напр. wss://host/ws",
-                default_value="",
-            ),
             ConfigEntry(
                 key=CONF_CLOUD_TOKEN,
                 type=ConfigEntryType.SECURE_STRING,
@@ -157,7 +151,10 @@ class YandexBridgeProvider(PluginProvider):
             await self._connector.stop()
             self._connector = None
 
-        url = str(self.get_config_value(CONF_CLOUD_URL) or "").strip()
+        url = (
+            str(self.get_config_value(CONF_CLOUD_URL) or "").strip()
+            or DEFAULT_CLOUD_URL
+        )
         token = str(self.get_config_value(CONF_CLOUD_TOKEN) or "").strip()
         self.id_gen_uid = str(self.get_config_value(CONF_YANDEX_UID) or "").strip()
         rooms = self._collect_rooms()
