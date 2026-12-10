@@ -36,6 +36,7 @@ from .config import (
     CONF_PHRASES_PORT,
     CONF_RADIO_ORDER,
     CONF_ROOMS,
+    CONF_YA_COOKIES,
     CONF_YANDEX_UID,
     DEFAULT_CLOUD_URL,
     KNOWN_ROOMS,
@@ -221,6 +222,19 @@ class YandexBridgeProvider(PluginProvider):
                     "сюда, Дальше, Назад, Отдельно, Вместе, Повтор, Рандом."
                 ),
                 default_value=",".join(BUTTONS_DEFAULT),
+            ),
+            ConfigEntry(
+                key=CONF_YA_COOKIES,
+                type=ConfigEntryType.SECURE_STRING,
+                label="Cookies Яндекса",
+                description=(
+                    "Куки аккаунта Яндекса (Session_id=…; …) для озвучки голосом "
+                    "Алисы (план этапа 2: voice_say через облачные сценарии УДЯ). "
+                    "Получаются кнопкой «Войти по коду с телефона» на закладке "
+                    "«cookies яндекс» (:8888) — без копирования кук из браузера. "
+                    "Пока voice_say не перенесён, поле просто хранит куки."
+                ),
+                default_value="",
             ),
         ]
 
@@ -442,6 +456,31 @@ class YandexBridgeProvider(PluginProvider):
         result = parse_buttons_string(normalized)
         LOGGER.info("buttons: включённые кнопки → %s", result)
         return result
+
+    def ya_cookies_raw(self) -> str:
+        """Текущая строка кук Яндекса (CONF_YA_COOKIES; '' = не заданы)."""
+        try:
+            raw = self.mass.config.get_raw_provider_config_value(
+                self.instance_id, CONF_YA_COOKIES
+            )
+        except Exception as exc:  # noqa: BLE001
+            LOGGER.warning("ya_cookies_raw: конфиг недоступен: %s", exc)
+            raw = None
+        return str(raw or "").strip()
+
+    async def set_ya_cookies(self, cookies: str) -> str:
+        """Сохранить куки Яндекса (логин по коду с телефона на /ya_cookies).
+
+        Применяется сразу: voice_say (этап 2) будет читать значение при каждом
+        вызове — рестарт моста не нужен.
+        """
+        value = (cookies or "").strip()
+        self._update_config_value(CONF_YA_COOKIES, value, immediate=True)
+        LOGGER.info(
+            "ya_cookies: сохранено %s",
+            "---" if not value else f"({len(value.split(';'))} кук)",
+        )
+        return value
 
     async def handle_async_init(self) -> None:
         """Асинхронная инициализация: собрать контекст и стартовать WS к облаку."""

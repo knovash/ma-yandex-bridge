@@ -43,6 +43,7 @@ from aiohttp import web
 
 try:
     from . import ma_api
+    from . import ya_login
     from .config import (
         BUTTONS_ALL,
         BUTTONS_DEFAULT,
@@ -59,8 +60,13 @@ try:
         cloud_http_url,
         invert_rooms,
     )
+    from .ya_login import (
+        cookie_names as _cookie_names,
+        login_from_cookies as _login_from_cookies,
+    )
 except ImportError:  # standalone-загрузка модуля по файлу (тесты, scripts/local_run.py)
     import ma_api  # type: ignore[no-redef]
+    import ya_login  # type: ignore[no-redef]
     from config import (  # type: ignore[no-redef]
         BUTTONS_ALL,
         BUTTONS_DEFAULT,
@@ -76,6 +82,10 @@ except ImportError:  # standalone-загрузка модуля по файлу 
         channel_source,
         cloud_http_url,
         invert_rooms,
+    )
+    from ya_login import (  # type: ignore[no-redef]
+        cookie_names as _cookie_names,
+        login_from_cookies as _login_from_cookies,
     )
 
 LOGGER = logging.getLogger(__name__)
@@ -240,6 +250,9 @@ class PhraseServer:
         self.port = int(port)
         self._runner: web.AppRunner | None = None
         self._auth_tasks: set[asyncio.Task] = set()
+        # флоу «Войти по коду с телефона» (YandexQrLogin sa_client): куки —
+        # в конфиг провайдера сразу (ya_login.CONF_YA_COOKIES через set_ya_cookies)
+        self.ya_flow = ya_login.YaPhoneLogin(save_cookies=self._save_ya_cookies)
 
     async def start(self) -> bool:
         """Поднять HTTP-сервер. False = не удалось занять порт (не роняет провайдер)."""
@@ -250,6 +263,8 @@ class PhraseServer:
         app.router.add_post("/channels", self._handle_channel_set)
         app.router.add_post("/buttons", self._handle_player_buttons)
         app.router.add_post("/settings_buttons_save", self._handle_buttons_save)
+        app.router.add_post("/ya_qr_start", self._handle_ya_qr_start)
+        app.router.add_post("/ya_qr_code", self._handle_ya_qr_code)
         app.router.add_get("/", self._handle_root)
         app.router.add_get("/commands", self._handle_commands)
         app.router.add_get("/btremote", self._handle_btremote)
@@ -636,44 +651,93 @@ class PhraseServer:
             content_type="text/html",
         )
 
+    async def _save_ya_cookies(self, cookies: str) -> None:
+        """Колбэк YaPhoneLogin: сохранить куки в конфиг провайдера (сразу)."""
+        provider = getattr(self.ctx, "provider", None)
+        setter = getattr(provider, "set_ya_cookies", None)
+        if not callable(setter):
+            LOGGER.info("ya_login (sim): куки получены, но провайдера нет")
+            return
+        try:
+            await setter(cookies)
+            LOGGER.info("ya_login: куки сохранены в конфиг MA")
+        except Exception as exc:
+            LOGGER.exception("ya_login: сохранение кук не удалось: %s", exc)
+
+    async def _handle_ya_qr_start(self, request: web.Request) -> web.Response:
+        """POST /ya_qr_start — шаги 1-5: fresh-сессия паспорта, трек, пуш кода
+        на телефон (YandexQrLogin.start sa_client)."""
+        form = await request.post()
+        login = str(form.get("ya_qr_login") or "")
+        await self.ya_flow.start(login)
+        LOGGER.info("ya_login: start %s → %s", login or "-", self.ya_flow.last_status)
+        raise web.HTTPFound("/ya_cookies")
+
+    async def _handle_ya_qr_code(self, request: web.Request) -> web.Response:
+        """POST /ya_qr_code — шаги 6-7: проверка кода + коммит; куки при успехе
+        сохраняются в конфиг (CONF_YA_COOKIES) колбэком флоу."""
+        form = await request.post()
+        code = str(form.get("ya_qr_code") or "")
+        status = await self.ya_flow.submit_code(code)
+        LOGGER.info("ya_login: submit_code → %s", status)
+        raise web.HTTPFound("/ya_cookies")
+
     async def _handle_ya_cookies(self, request: web.Request) -> web.Response:
-        """GET /ya_cookies — «cookies яндекс», заглушка в оформлении PageYaCookies
-        sa_client: поле кук, вход по коду с телефона, справка. Поля disabled."""
-        d = " disabled"
+        """GET /ya_cookies — «cookies яндекс» (PageYaCookies sa_client): статус
+        кук + ЖИВОЙ «Войти по коду с телефона» (ya_login.YaPhoneLogin).
+        Ручная вставка кук — пока заглушка (textarea disabled)."""
+        provider = getattr(self.ctx, "provider", None)
+        getter = getattr(provider, "ya_cookies_raw", None)
+        raw = str(getter() or "").strip() if callable(getter) else ""
+        set_now = bool(raw) and raw != "---"
+        status = (
+            f"<b>Cookies заданы</b> ({html_mod.escape(_cookie_names(raw))}) — "
+            "озвучка будет голосом настоящей Алисы"
+            if set_now
+            else "<b>Cookies не заданы</b> — озвучка идёт локальным синтезатором Piper"
+        )
+        prefill = html_mod.escape(_login_from_cookies(raw))
         inner = (
-            STUB_NOTE
-            + "<fieldset><legend><b>Ключ из cookie Яндекса</b></legend>"
-            "<p><b>Cookies не заданы</b> — озвучка идёт локальным синтезатором Piper</p>"
-            f"<textarea name=ya_cookies rows=8 cols=90{d} "
-            "placeholder='Вставьте как угодно: всю таблицу из F12 → Application → Cookies, "
-            "заголовок Cookie из Network или просто пары имя=значение — нужные куки "
-            "извлекутся автоматически'></textarea><br>"
-            f"<button type=button{d}>Сохранить</button> "
-            "<small>(применяется сразу, рестарт не нужен; чтобы сбросить — очистите поле)</small>"
+            "<fieldset><legend><b>Ключ из cookie Яндекса</b></legend>"
+            f"<p>{status}</p>"
+            "<textarea name=ya_cookies rows=8 cols=90 disabled "
+            "placeholder='Вставьте как угодно: всю таблицу из F12 → Application → "
+            "Cookies, заголовок Cookie из Network или просто пары имя=значение — "
+            "нужные куки извлекутся автоматически'></textarea><br>"
+            "<button type=button disabled>Сохранить</button> "
+            "<small>(вставка кук — заглушка; куки получаются «кодом с телефона» "
+            "ниже, поле показывает только статус)</small>"
             "</fieldset>"
             "<fieldset><legend><b>Войти по коду с телефона (без копирования кук)</b></legend>"
-            f"Логин Яндекса: <input name=ya_qr_login size=18{d}> "
-            f"<button type=button{d}>Отправить запрос на телефон</button><br><br>"
-            f"Код с телефона: <input name=ya_qr_code size=14 autocomplete=off{d}> "
-            f"<button type=button{d}>Войти</button>"
-            "<p><small>На телефон придёт уведомление <b>Yandex ID</b> (приложение Яндекса) "
-            "с кодом подтверждения — введите его здесь. Код живёт несколько минут: "
-            "если истёк — запросите заново. Пароль не нужен.</small></p>"
+            f"<p>{html_mod.escape(self.ya_flow.status_for_page())}</p>"
+            "<form method=post action=/ya_qr_start>"
+            f"Логин Яндекса: <input name=ya_qr_login value='{prefill}' size=18> "
+            "<button type=submit>Отправить запрос на телефон</button>"
+            "</form>"
+            "<form method=post action=/ya_qr_code>"
+            "Код с телефона: <input name=ya_qr_code size=14 "
+            "placeholder='например 477515' autocomplete=off> "
+            "<button type=submit>Войти</button>"
+            "</form>"
+            "<p><small>На телефон придёт уведомление <b>Yandex ID</b> (приложение "
+            "Яндекса) с кодом подтверждения — введите его здесь. Код живёт "
+            "несколько минут: если истёк — запросите заново. Пароль не нужен. "
+            "Это альтернатива ручной вставке кук выше.</small></p>"
             "</fieldset>"
             "<fieldset><legend><b>Для чего это нужно</b></legend>"
             "<p>Cookies аккаунта Яндекса позволяют клиенту говорить <b>голосом настоящей "
             "Алисы</b>: текст отправляется в облачный сценарий УДЯ (yandex.ru/iot), и колонка "
             "синтезирует его своим движком. Без cookies — автоматический фолбэк "
             "на локальный синтезатор Piper.</p></fieldset>"
-            "<fieldset><legend><b>Как найти ключ</b></legend>"
-            "<p>1. Откройте <b>yandex.ru</b> в браузере и войдите в свой аккаунт.</p>"
-            "<p>2. <b>F12</b> → вкладка <b>Application</b> → <b>Cookies</b> → "
-            "<b>https://yandex.ru</b> → <b>Ctrl+A</b> → <b>Ctrl+C</b> — и вставьте "
-            "в поле выше <b>как есть</b>.</p>"
-            "<p><small>Сервис сам найдёт нужные: Session_id, sessionid2, yandex_login, "
-            "yandexuid, i, yp, sessar, L, yuidss, ymex. Только Session_id+yandexuid "
-            "недостаточно — Яндекс вернёт 403 на изменение сценариев.</small></p>"
-            "</fieldset>"
+            "<fieldset><legend><b>Как получить ключ</b></legend>"
+            "<p>Нажмите «Отправить запрос на телефон», введите логин Яндекса — на "
+            "телефон придёт код из приложения Yandex ID. Введите код здесь — куки "
+            "(Session_id, sessionid2, yandex_login, yandexuid, i, yp, sessar, L, "
+            "yuidss, ymex) будут сохранены автоматически.</p>"
+            "<p><small>Запасной вариант — вставить куки вручную (позже): F12 → "
+            "Application → Cookies → yandex.ru → Ctrl+A → Ctrl+C. Только "
+            "Session_id+yandexuid недостаточно — Яндекс вернёт 403 на изменение "
+            "сценариев.</small></p></fieldset>"
             "<fieldset><legend><b>Безопасность</b></legend>"
             "<p>Строка cookies — это <b>полная сессия аккаунта</b> Яндекс. Храните её "
             "только на своём сервере. Отзыв доступа: сменить пароль или «Выйти на всех "

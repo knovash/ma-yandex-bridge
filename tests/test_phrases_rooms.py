@@ -167,6 +167,7 @@ class _FakeProvider:
         channel_source: str = "favorite_radios",
         buttons_by_pid: dict[str, bool] | None = None,
         buttons_enabled: list[str] | None = None,
+        ya_cookies: str = "",
     ) -> None:
         self._token = token
         self._by_pid = dict(by_pid or {})
@@ -174,10 +175,12 @@ class _FakeProvider:
         self.channel_source = channel_source
         self._buttons_by_pid = dict(buttons_by_pid or {})
         self._buttons_enabled = list(buttons_enabled or config_mod.BUTTONS_DEFAULT)
+        self._ya_cookies = ya_cookies
         self.set_calls: list[tuple[str, str]] = []
         self.channel_source_calls: list[str] = []
         self.buttons_calls: list[tuple[str, bool]] = []
         self.toggles_calls: list[list[str]] = []
+        self.ya_cookies_calls: list[str] = []
 
     def get_config_value(self, key: str, default=None):
         return self._token if key == "cloud_token" else default
@@ -215,6 +218,14 @@ class _FakeProvider:
         self.toggles_calls.append(list(enabled))
         self._buttons_enabled = list(enabled)
         return list(enabled)
+
+    def ya_cookies_raw(self) -> str:
+        return self._ya_cookies
+
+    async def set_ya_cookies(self, cookies: str) -> str:
+        self.ya_cookies_calls.append(cookies)
+        self._ya_cookies = cookies
+        return cookies
 
 
 class _FakeCtx:
@@ -686,16 +697,97 @@ def test_voice_page_stub() -> None:
     assert "<form" not in page, "форм нет — логики ещё нет"
 
 
-def test_ya_cookies_page_stub() -> None:
-    """«cookies яндекс» — заглушка: поле кук, QR-вход, справка как в PageYaCookies."""
-    srv = _server(_FakeCtx(provider=None, players=[]))
+class _FakeFlow:
+    """Стаб ya_login.YaPhoneLogin для POST-хендлеров (сеть не трогаем)."""
+
+    def __init__(self, save=None) -> None:
+        self._save = save
+        self.starts: list[str] = []
+        self.codes: list[str] = []
+        self.submit_result = "статус"
+        self.cookies = ""
+        self.last_status = "не запускался"
+        self.started_at = 0.0
+        self.cookies_saved = False
+
+    async def start(self, login: str) -> None:
+        self.starts.append(login)
+        self.last_status = "запрос отправлен"
+
+    async def submit_code(self, code: str) -> str:
+        self.codes.append(code)
+        self.last_status = self.submit_result
+        if self.cookies and self._save:
+            self.cookies_saved = True
+            await self._save(self.cookies)
+        return self.submit_result
+
+
+def test_ya_cookies_page_live_phone_login() -> None:
+    """«cookies яндекс»: живой «Войти по коду с телефона» (YandexQrLogin)."""
+    provider = _FakeProvider(
+        ya_cookies="Session_id=abc; yandex_login=user; yandexuid=123"
+    )
+    srv = _server(_FakeCtx(provider=provider, players=[]))
     page = asyncio.run(srv._handle_ya_cookies(_FakeRequest())).text
+    assert "Страница-заглушка" not in page
     assert "Ключ из cookie Яндекса" in page
-    assert "textarea" in page and "ya_cookies" in page
-    assert "Войти по коду с телефона" in page and "ya_qr_code" in page
+    # статус кук из конфига провайдера + имена кук
+    assert "Cookies заданы" in page
+    assert "Session_id, yandex_login, yandexuid" in page
+    # формы кода с телефона живые, логин префиллом из куки yandex_login
+    assert "action=/ya_qr_start" in page and "action=/ya_qr_code" in page
+    assert "value='user'" in page
+    assert "не запускался" in page
+    # ручная вставка кук осталась заглушкой (textarea disabled, кнопка не живая)
+    assert "textarea" in page and "disabled" in page
     assert "Session_id" in page, "список нужных кук в справке"
-    assert "Как найти ключ" in page and "Безопасность" in page
-    assert " disabled" in page and "<form" not in page
+    assert "Безопасность" in page
+
+    # без провайдера (sim): статус «не заданы», пустой префилл, без падений
+    page2 = asyncio.run(
+        _server(_FakeCtx(provider=None, players=[]))._handle_ya_cookies(
+            _FakeRequest()
+        )
+    ).text
+    assert "Cookies не заданы" in page2 and "value=''" in page2
+
+
+def test_post_ya_qr_start_and_code() -> None:
+    """POST /ya_qr_start + /ya_qr_code: вызовы флоу, редиректы, сохранение кук."""
+    provider = _FakeProvider()
+    srv = _server(_FakeCtx(provider=provider, players=[]))
+    flow = _FakeFlow(save=srv._save_ya_cookies)
+    srv.ya_flow = flow
+    try:
+        asyncio.run(srv._handle_ya_qr_start(_FakeRequest({"ya_qr_login": " user "})))
+        raise AssertionError("POST /ya_qr_start должен редиректить")
+    except web.HTTPFound as found:
+        assert found.headers["Location"] == "/ya_cookies"
+    assert flow.starts == [" user "], "логин передан во флоу как есть (обрезка в YaPhoneLogin)"
+
+    flow.submit_result = "ГОТОВО"
+    flow.cookies = "Session_id=s1; yandexuid=u9"
+    try:
+        asyncio.run(srv._handle_ya_qr_code(_FakeRequest({"ya_qr_code": "477 515"})))
+        raise AssertionError("POST /ya_qr_code должен редиректить")
+    except web.HTTPFound as found:
+        assert found.headers["Location"] == "/ya_cookies"
+    assert flow.codes == ["477 515"]
+    assert provider.ya_cookies_calls == ["Session_id=s1; yandexuid=u9"], (
+        "куки флоу сохранены в конфиг провайдера"
+    )
+
+
+def test_post_ya_qr_code_sim_provider_none() -> None:
+    """Без провайдера POST /ya_qr_code не падает (флоу работает, кук нет)."""
+    srv = _server(_FakeCtx(provider=None, players=[]))
+    srv.ya_flow = _FakeFlow()
+    try:
+        asyncio.run(srv._handle_ya_qr_code(_FakeRequest({"ya_qr_code": "1"})))
+        raise AssertionError("POST /ya_qr_code должен редиректить")
+    except web.HTTPFound as found:
+        assert found.headers["Location"] == "/ya_cookies"
 
 
 def test_requests_page_stub() -> None:

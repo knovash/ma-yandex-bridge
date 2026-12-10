@@ -95,8 +95,13 @@ sa_client (Java): `UUID.nameUUIDFromBytes(("музыка|" + uid + "|" + room).g
   в комнатах с включёнными «Действиями» (см. ниже);
 - **Голосовые уведомления** (`/settings_voice`) — заглушка SettingsVoice
   (тумблеры LMS-озвучки, задержки; логика позже);
-- **cookies яндекс** (`/ya_cookies`) — заглушка PageYaCookies (вставка кук,
-  вход по коду с телефона, справка; логика позже);
+- **cookies яндекс** (`/ya_cookies`) — живой «Войти по коду с телефона»
+  (порт YandexQrLogin sa_client, `ya_login.py`): логин → POST /ya_qr_start
+  (fresh-сессия паспорта, трек, пуш) → на телефоне приложение Яндекс/Yandex ID
+  показывает Confirmation code → POST /ya_qr_code (check-push-code + коммит) →
+  куки (Session_id, sessionid2, …) сохраняются в `CONF_YA_COOKIES` провайдера
+  сразу, без рестарта (задел под voice_say — этап 2). Ручная вставка кук —
+  пока заглушка;
 - **Голосовые запросы** (`/requests`) — заглушка PageRequests (журнал
   запросов «включи …»; логика позже);
 - **тесты** (`/settings`) — заглушка Settings (тумблеры, лог-ротация,
@@ -213,4 +218,5 @@ ma_client: `yandex_handler._user_devices` → `user_id = str(ctx.uid)`.
 
 ```
 python3 tests/test_device_ids.py     # или pytest
+python3 tests/test_ya_login.py       # «код с телефона» (транспорт подменён)
 ```

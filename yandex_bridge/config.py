@@ -97,6 +97,9 @@ BUTTONS_UNSUPPORTED = ("Что играет", "Где пульт", "Подклю
 
 # config-ключ со списком включённых кнопок (через запятую, имена = описания)
 CONF_BUTTONS = "buttons"
+# cookies аккаунта Яндекса (CONF_YA_COOKIES) — для voice_say (этап 2); получаются
+# кнопкой «Войти по коду с телефона» на /ya_cookies (ya_login.YaPhoneLogin)
+CONF_YA_COOKIES = "ya_cookies"
 
 # префикс per-player ключа «Действия вкл/выкл» (паритет createButtons у плеера
 # sa_client: кнопки создаются в комнатах, где есть плеер с включённым флагом)
