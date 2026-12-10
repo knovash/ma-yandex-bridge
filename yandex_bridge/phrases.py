@@ -512,8 +512,9 @@ class PhraseServer:
 
     async def _handle_buttons(self, request: web.Request) -> web.Response:
         """GET /settings_buttons — «Устройства-Действия», живая логика как
-        SettingsButtons sa_client: 10 тумблеров ToggleButton (default как в
-        java-enum) → POST /settings_buttons_save (персист CONF_BUTTONS).
+        SettingsButtons sa_client: 12 тумблеров ToggleButton (первые 10 как в
+        java-enum + «Тише»/«Громче» ma_client) → POST /settings_buttons_save
+        (персист CONF_BUTTONS).
 
         Кнопки создаются в УДЯ только в комнатах, где у плеера включены
         «Действия» (General → колонка «Действия»).

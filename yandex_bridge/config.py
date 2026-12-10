@@ -56,7 +56,8 @@ def channel_source(value: str | None) -> str:
 # Паритет java sa_client SettingsButtons.ToggleButton: имя кнопки = имя
 # устройства devices.types.other в комнате; ключи-тумблеры страницы те же.
 
-# все кнопки в порядке java-enum (описание = имя УДЯ-устройства)
+# все кнопки (первые 10 — java-enum SettingsButtons, описание = имя УДЯ-устройства;
+# «Тише»/«Громче» — ma_client-добавки: шаг громкости плеера MA)
 BUTTONS_ALL = (
     "Переключи сюда",
     "Что играет",
@@ -68,10 +69,16 @@ BUTTONS_ALL = (
     "Рандом",
     "Где пульт",
     "Подключи пульт",
+    "Тише",
+    "Громче",
 )
 
-# включены по умолчанию (значения java-enum: true у SWITCH_HERE/NEXT/BACK/
-# SEPARATE/TOGETHER/REPEAT/SHUFFLE, false у WHAT_PLAYS/WHERE_REMOTE/CONNECT_REMOTE)
+# шаг «Тише»/«Громче» в % громкости (как VOL_STEP фраз ma_vol_up/ma_vol_dn :8888)
+BUTTONS_VOLUME_STEP = 10
+
+# включены по умолчанию (java-enum: true у SWITCH_HERE/NEXT/BACK/SEPARATE/
+# TOGETHER/REPEAT/SHUFFLE, false у WHAT_PLAYS/WHERE_REMOTE/CONNECT_REMOTE;
+# «Тише»/«Громче» ma_client — true)
 BUTTONS_DEFAULT = (
     "Переключи сюда",
     "Дальше",
@@ -80,6 +87,8 @@ BUTTONS_DEFAULT = (
     "Вместе",
     "Повтор",
     "Рандом",
+    "Тише",
+    "Громче",
 )
 
 # кнопки, для которых в ma_client пока нет исполнения: «Что играет»/«Где пульт»
@@ -173,6 +182,9 @@ BUTTONS_JAVA_KEYS = {
     "Рандом": "TOGGLE_BUTTON_SHUFFLE",
     "Где пульт": "TOGGLE_BUTTON_WHERE_REMOTE",
     "Подключи пульт": "TOGGLE_BUTTON_CONNECT_REMOTE",
+    # ma_client-кнопки громкости (ключи в конвенции ToggleButton)
+    "Тише": "TOGGLE_BUTTON_VOLUME_DOWN",
+    "Громче": "TOGGLE_BUTTON_VOLUME_UP",
 }
 
 

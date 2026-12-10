@@ -35,6 +35,20 @@ async def volume_set(mass: MusicAssistant, player_id: str, level: int) -> bool:
         return False
 
 
+async def volume_step(mass: MusicAssistant, player_id: str, step: int) -> bool:
+    """Шаг громкости ±step % (кнопки «Тише»/«Громче»; как ma_vol_up/dn :8888)."""
+    try:
+        player = mass.players.get_player(player_id)
+    except Exception:  # noqa: BLE001
+        player = None
+    if player is None or not getattr(player, "available", False):
+        LOGGER.warning("MA volume_step(%s): плеер недоступен", player_id)
+        return False
+    cur = int(getattr(player, "volume_level", 0) or 0)
+    level = max(0, min(100, cur + int(step)))
+    return await volume_set(mass, player_id, level)
+
+
 async def play_pause(mass: MusicAssistant, player_id: str) -> bool:
     """Пауза/продолжить (УДЯ: toggle instance=pause)."""
     try:

@@ -132,8 +132,10 @@ ProviderAction.RunOtherDevice/ProviderQuery.updateOtherDevice):
   «Повтор»/«Рандом» — из очереди MA; «Отдельно»/«Вместе» — из
   синхрогруппы (`player.synced_to`).
 - **Какие кнопки создавать**: тумблеры на `/settings_buttons` (строка
-  `CONF_BUTTONS`), default = java-enum: Переключи сюда, Дальше, Назад,
-  Отдельно, Вместе, Повтор, Рандом.
+  `CONF_BUTTONS`), default = java-enum (Переключи сюда, Дальше, Назад,
+  Отдельно, Вместе, Повтор, Рандом) + ma_client «Тише»/«Громче» — шаг
+  громкости плеера MA ±10 (`ma_api.volume_step`, как ma_vol_up/ma_vol_dn
+  фраз :8888).
 
 ## Выбор комнат УДЯ на статус-странице (:8888)
 
