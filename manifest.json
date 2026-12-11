@@ -1,0 +1,11 @@
+{
+  "type": "plugin",
+  "domain": "yandex_bridge",
+  "name": "MA Yandex bridge",
+  "description": "Creates MA player devices in Yandex Smart Home (УДЯ).",
+  "codeowners": ["@knovash"],
+  "provides": [],
+  "requirements": ["websockets>=12,<16"],
+  "documentation": "https://github.com/knovash/ma-yandex-bridge"
+}
+

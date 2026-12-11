@@ -1,0 +1,571 @@
+"""Тонкие обёртки над API MA-сервера (реальные вызовы, сверены по исходникам).
+
+Провайдер живёт внутри MA: команды выполняются прямыми python-вызовами
+self.mass.players.* (вместо WS-клиента MaClient из sa_client).
+
+Сверено с music_assistant/controllers/players/ (playback.py, volume.py, base.py):
+- @api_command("players/cmd/volume_set")  → cmd_volume_set(player_id, volume_level)
+- @api_command("players/cmd/play_pause")  → cmd_play_pause(player_id)
+- @api_command("players/cmd/next")        → cmd_next_track(player_id)
+- @api_command("players/cmd/previous")    → cmd_previous_track(player_id)
+- @api_command("players/cmd/play|pause")  → cmd_play / cmd_pause
+- mass.players.get_player(player_id) → Player (.playback_state, .volume_level, .available, .name)
+- @api_command("player_queues/shuffle")    → set_shuffle(queue_id, shuffle_enabled)
+- @api_command("player_queues/repeat")     → set_repeat(queue_id, repeat_mode: RepeatMode)
+"""
+
+from __future__ import annotations
+
+import logging
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from music_assistant.mass import MusicAssistant
+
+LOGGER = logging.getLogger(__name__)
+
+
+async def volume_set(mass: MusicAssistant, player_id: str, level: int) -> bool:
+    """Громкость плеера (УДЯ: range instance=volume, absolute)."""
+    try:
+        await mass.players.cmd_volume_set(player_id, int(level))
+        return True
+    except Exception as exc:  # noqa: BLE001
+        LOGGER.warning("MA volume_set(%s, %s) failed: %s", player_id, level, exc)
+        return False
+
+
+async def volume_step(mass: MusicAssistant, player_id: str, step: int) -> bool:
+    """Шаг громкости ±step % (кнопки «Тише»/«Громче»; как ma_vol_up/dn :8888)."""
+    try:
+        player = mass.players.get_player(player_id)
+    except Exception:  # noqa: BLE001
+        player = None
+    if player is None or not getattr(player, "available", False):
+        LOGGER.warning("MA volume_step(%s): плеер недоступен", player_id)
+        return False
+    cur = int(getattr(player, "volume_level", 0) or 0)
+    level = max(0, min(100, cur + int(step)))
+    return await volume_set(mass, player_id, level)
+
+
+async def play_pause(mass: MusicAssistant, player_id: str) -> bool:
+    """Пауза/продолжить (УДЯ: toggle instance=pause)."""
+    try:
+        await mass.players.cmd_play_pause(player_id)
+        return True
+    except Exception as exc:  # noqa: BLE001
+        LOGGER.warning("MA play_pause(%s) failed: %s", player_id, exc)
+        return False
+
+
+async def group(mass: MusicAssistant, player_id: str, target_player_id: str) -> bool:
+    """Присоединить плеер к синхрогруппе/лидеру (players/cmd/group).
+
+    Присоединённый плеер начинает играть тот же поток, что и лидер
+    (аналог LMS sync при включении второй колонки).
+    """
+    try:
+        await mass.players.cmd_group(player_id, target_player_id)
+        return True
+    except Exception as exc:  # noqa: BLE001
+        LOGGER.warning("MA group(%s → %s) failed: %s", player_id, target_player_id, exc)
+        return False
+
+
+async def ungroup(mass: MusicAssistant, player_id: str) -> bool:
+    """Вывести плеер из синхрогруппы (players/cmd/ungroup)."""
+    try:
+        await mass.players.cmd_ungroup(player_id)
+        return True
+    except Exception as exc:  # noqa: BLE001
+        LOGGER.warning("MA ungroup(%s) failed: %s", player_id, exc)
+        return False
+
+
+async def next_track(mass: MusicAssistant, player_id: str) -> bool:
+    """Следующий трек (УДЯ: range instance=channel, relative=+1)."""
+    try:
+        await mass.players.cmd_next_track(player_id)
+        return True
+    except Exception as exc:  # noqa: BLE001
+        LOGGER.warning("MA next(%s) failed: %s", player_id, exc)
+        return False
+
+
+async def previous_track(mass: MusicAssistant, player_id: str) -> bool:
+    """Предыдущий трек (УДЯ: range instance=channel, relative=-1)."""
+    try:
+        await mass.players.cmd_previous_track(player_id)
+        return True
+    except Exception as exc:  # noqa: BLE001
+        LOGGER.warning("MA previous(%s) failed: %s", player_id, exc)
+        return False
+
+
+def _repeat_mode_value(on: bool):
+    """RepeatMode для set_repeat: вкл = повтор всей очереди (как LMS repeatOn).
+
+    RepeatMode — StrEnum («off»/«one»/«all»); импорт внутри MA всегда удаётся,
+    fallback на строку — для standalone-загрузки по файлу (тесты).
+    """
+    value = "all" if on else "off"
+    try:
+        from music_assistant_models.enums import RepeatMode
+
+        return RepeatMode(value)
+    except Exception:  # noqa: BLE001 — нет моделей MA (tests/standalone)
+        return value
+
+
+async def shuffle_set(mass: MusicAssistant, player_id: str, enabled: bool) -> bool:
+    """Перемешивание очереди (кнопка-устройство «Рандом», stateForRun)."""
+    try:
+        await mass.player_queues.set_shuffle(player_id, bool(enabled))
+        return True
+    except Exception as exc:  # noqa: BLE001
+        LOGGER.warning("MA shuffle_set(%s, %s) failed: %s", player_id, enabled, exc)
+        return False
+
+
+async def repeat_set(mass: MusicAssistant, player_id: str, on: bool) -> bool:
+    """Повтор очереди (кнопка-устройство «Повтор», stateForRun): all/off."""
+    try:
+        await mass.player_queues.set_repeat(player_id, _repeat_mode_value(on))
+        return True
+    except Exception as exc:  # noqa: BLE001
+        LOGGER.warning("MA repeat_set(%s, %s) failed: %s", player_id, on, exc)
+        return False
+
+
+def queue_flags(mass: MusicAssistant, player_id: str) -> dict[str, bool]:
+    """Состояния кнопок «Повтор»/«Рандом» комнаты (для УДЯ /query).
+
+    get_active_queue СИНХРОННЫЙ (controller.py: def get_active_queue);
+    repeat_mode — RepeatMode StrEnum («off»/«one»/«all») → bool = не off.
+    """
+    try:
+        queue = mass.player_queues.get_active_queue(player_id)
+    except Exception as exc:  # noqa: BLE001
+        LOGGER.debug("get_active_queue(%s) failed: %s", player_id, exc)
+        return {"repeat": False, "shuffle": False}
+    repeat = str(getattr(queue, "repeat_mode", "off") or "off").rsplit(".", maxsplit=1)[-1]
+    return {
+        "repeat": repeat not in ("off", "unknown"),
+        "shuffle": bool(getattr(queue, "shuffle_enabled", False)),
+    }
+
+
+
+async def play(mass: MusicAssistant, player_id: str) -> bool:
+    """Играть (УДЯ: on_off on=true)."""
+    try:
+        await mass.players.cmd_play(player_id)
+        return True
+    except Exception as exc:  # noqa: BLE001
+        LOGGER.warning("MA play(%s) failed: %s", player_id, exc)
+        return False
+
+
+async def pause(mass: MusicAssistant, player_id: str) -> bool:
+    """Пауза (УДЯ: on_off on=false)."""
+    try:
+        await mass.players.cmd_pause(player_id)
+        return True
+    except Exception as exc:  # noqa: BLE001
+        LOGGER.warning("MA pause(%s) failed: %s", player_id, exc)
+        return False
+
+
+async def radio_favorites(mass: MusicAssistant, limit: int = 9, order_by: str = "sort_name") -> list:
+    """Избранные радио MA (Discover → Favorite Radio station) в заданном порядке.
+
+    ma_client работает в двух режимах, и «mass» в них разные:
+    - standalone: MusicAssistantClient → mass.music.radios.library_items;
+    - интегрированный (внутри сервера MA): серверный MusicAssistant, у его
+      MusicController НЕТ атрибута .radios (регрессия 10.12: «'MusicController'
+      object has no attribute 'radios'») → серверный эквивалент:
+      mass.music.get_controller(MediaType.RADIO).library_items.
+    order_by — ключ SORT_KEYS сервера MA («sort_name» — по алфавиту,
+    «timestamp_added_desc» — «недавно добавленные», как сортировка по умолчанию
+    на странице Radio в UI MA; UI передаёт её сам, ma_client — явно).
+    """
+    try:
+        music = getattr(mass, "music", None)
+        radios = getattr(music, "radios", None)
+        if radios is not None:
+            items = await radios.library_items(favorite=True, order_by=order_by)
+        elif music is not None:
+            from music_assistant_models.enums import MediaType  # noqa: PLC0415
+
+            items = await music.get_controller(MediaType.RADIO).library_items(
+                favorite=True, order_by=order_by
+            )
+        else:
+            LOGGER.warning("MA radio_favorites: у mass нет .music")
+            return []
+        return list(items or [])[:limit]
+    except Exception as exc:  # noqa: BLE001
+        LOGGER.warning("MA radio_favorites failed: %s", exc)
+        return []
+
+
+async def play_media(mass: MusicAssistant, player_id: str, uri: str | list[str]) -> bool:
+    """Играть медиа по uri на плеере (queue_id плеера == player_id).
+
+    uri может быть списком — player_queues/play_media принимает массив:
+    очередь заменяется целиком, воспроизведение стартует с первого
+    (используется «спотифай <артист>» → все топ-треки, как в java-версии).
+    """
+    try:
+        try:
+            from music_assistant_models.enums import QueueOption  # noqa: PLC0415
+
+            option = QueueOption.PLAY
+        except ImportError:  # standalone-загрузка вне MA (тесты)
+            option = "play"
+        await mass.player_queues.play_media(player_id, uri, option)
+        return True
+    except Exception as exc:  # noqa: BLE001
+        LOGGER.warning("MA play_media(%s, %s) failed: %s", player_id, uri, exc)
+        return False
+
+
+PREF_SIDEBAR_SHORTCUTS = "sidebar.shortcuts"  # ключ в preferences auth-пользователя MA
+
+
+async def sidebar_shortcuts(mass: MusicAssistant, limit: int = 9) -> list:
+    """Закладки пользователя MA (UI: Home → Shortcuts), в порядке как в UI.
+
+    Сервер MA хранит их в preferences auth-пользователей (список URI вида
+    «library://radio/<item_id>», auth-контроллер: PREF_SIDEBAR_SHORTCUTS).
+    Брётся первый пользователь с непустым списком (admin проверяется первым —
+    закладки обычно у владельца). Каждый URI разрешается через
+    mass.music.get_item_by_uri → медиа-объект (name + игропригодный uri);
+    несерсолвившийся URI оставляет «дыру» (None), чтобы не сдвигать номера
+    остальных каналов.
+    """
+    try:
+        auth = getattr(getattr(mass, "webserver", None), "auth", None)
+        if auth is None or not hasattr(auth, "list_users"):
+            LOGGER.warning("MA shortcuts: у mass нет webserver.auth.list_users")
+            return []
+        users = list(await auth.list_users())
+        users.sort(
+            key=lambda u: str(getattr(getattr(u, "role", ""), "value", u.role)) != "admin"
+        )
+        uris: list = []
+        for user in users:
+            prefs = getattr(user, "preferences", None) or {}
+            uris = list(prefs.get(PREF_SIDEBAR_SHORTCUTS) or [])
+            if uris:
+                break
+        if not uris:
+            LOGGER.warning("MA shortcuts: ни у одного пользователя нет sidebar.shortcuts")
+            return []
+        items: list = []
+        for uri in uris[:limit]:
+            try:
+                items.append(await mass.music.get_item_by_uri(uri))
+            except Exception as exc:  # noqa: BLE001 — дыра вместо сдвига каналов
+                LOGGER.warning("MA shortcut %s не разрешился: %s", uri, exc)
+                items.append(None)
+        return items
+    except Exception as exc:  # noqa: BLE001
+        LOGGER.warning("MA sidebar_shortcuts failed: %s", exc)
+        return []
+
+
+async def channel_list(
+    mass: MusicAssistant,
+    source: str = "favorite_radios",
+    order_by: str = "sort_name",
+    limit: int = 9,
+) -> list:
+    """Записи выбранного источника каналов БЕЗ воспроизведения.
+
+    source = favorite_radios → Избранное радио MA (порядок order_by);
+    source = shortcuts → закладки пользователя MA в порядке UI.
+    Используется в context.do_command для клампа относительного
+    листания каналов ±1 и подсчёта доступных каналов.
+    """
+    if source == "shortcuts":
+        return await sidebar_shortcuts(mass, limit=limit)
+    return await radio_favorites(mass, limit=limit, order_by=order_by)
+
+
+async def play_radio_channel(
+    mass: MusicAssistant,
+    player_id: str,
+    channel: int,
+    order_by: str = "sort_name",
+    source: str = "favorite_radios",
+) -> bool:
+    """Цифровой канал УДЯ → N-я запись выбранного источника (source).
+
+    source = favorite_radios (по умолчанию): Избранное радио MA
+    (Discover → Favorite Radio station), порядок — order_by;
+    source = shortcuts: закладки пользователя MA (Home → Shortcuts),
+    порядок — как в UI (prefs sidebar.shortcuts).
+
+    Каналы 1..9 соответствуют первым 9 позициям списка; если записей
+    меньше, чем номер канала, играется последняя доступная.
+    """
+    channel = int(channel or 0)
+    if channel < 1:
+        LOGGER.warning("radio channel %s < 1 — игнор", channel)
+        return False
+    items = await channel_list(mass, source=source, order_by=order_by, limit=max(channel, 9))
+    if not items:
+        LOGGER.warning("radio channel %s: источник %s пуст", channel, source)
+        return False
+    item = items[min(channel, len(items)) - 1]
+    uri = getattr(item, "uri", None)
+    name = getattr(item, "name", uri)
+    if item is None or not uri:
+        LOGGER.warning(
+            "radio channel %s (%s): запись не разрешилась (%r)", channel, source, name
+        )
+        return False
+    LOGGER.info("radio channel %s [%s] → %s (%s)", channel, source, name, uri)
+    return await play_media(mass, player_id, uri)
+
+
+def player_state(mass: MusicAssistant, player_id: str) -> dict:
+    """Текущее состояние плеера: volume, playback, powered, available.
+
+    ВАЖНО: состояние читается через player.playback_state (УДЯ on = «играет
+    ли сейчас»). Устаревший player.state возвращает repr Player-объекта —
+    та же ловушка, что в _find_playing_other (см. план 2026-12-10).
+    Плеер в синхрогруппе (synced_to) считается играющим, если играет лидер:
+    после group() follower может ещё не получить собственный PLAYING.
+    """
+    player = mass.players.get_player(player_id)
+    if player is None:
+        return {"volume": 0, "playback": "idle", "available": False, "powered": False}
+    try:
+        playback_state = getattr(player, "playback_state", None)
+        playback = playback_state.value if playback_state is not None else "idle"
+        if playback != "playing":
+            synced_to = getattr(player, "synced_to", None)
+            if synced_to:
+                leader = mass.players.get_player(synced_to)
+                leader_state = getattr(leader, "playback_state", None) if leader else None
+                leader_playing = bool(
+                    leader_state is not None and leader_state.value == "playing"
+                )
+                LOGGER.info(
+                    "player_state(%s): playback=%s synced_to=%s leader_playing=%s",
+                    player_id, playback, synced_to, leader_playing,
+                )
+                if leader_playing:
+                    playback = "playing"
+        playing = playback == "playing"
+        return {
+            "volume": int(getattr(player, "volume_level", 0) or 0),
+            "playback": playback,
+            "available": bool(getattr(player, "available", False)),
+            "powered": playing,
+        }
+    except Exception as exc:  # noqa: BLE001
+        LOGGER.warning("MA player_state(%s) failed: %s", player_id, exc)
+        return {"volume": 0, "playback": "idle", "available": False, "powered": False}
+
+
+# --- фразы станций /cmd (порт MaCommands.java, веха P1) -----------------------
+
+
+def _media_types(types: list[str]) -> list:
+    """Строковые имена → MediaType enum; вне MA-окружения (тесты) — строки как есть."""
+    try:
+        from music_assistant_models.enums import MediaType  # noqa: PLC0415
+
+        return [getattr(MediaType, t) for t in types]
+    except ImportError:  # standalone-загрузка вне MA (тесты)
+        return types
+
+
+def _item_text(item, fallback: str = "") -> str:
+    """name медиа-объекта (Artist/Track/ItemMapping) с fallback."""
+    return getattr(item, "name", None) or fallback
+
+
+async def artist_top_tracks_play(mass: MusicAssistant, player_id: str, query: str) -> str:
+    """«спотифай <артист>»: search(ARTIST) → top_tracks → play_media МАССИВОМ uri.
+
+    Как «Top Tracks» на странице артиста в UI MA (данные Spotify-провайдера):
+    очередь заменяется, старт с трека №1. Фолбэки (порт java-версии):
+    нет артиста в поиске → ERROR; топ пуст/без uri → артист целиком (uri артиста).
+    Возврат — текст для озвучки станцией.
+    """
+    try:
+        results = await mass.music.search(
+            query, media_types=_media_types(["ARTIST"]), limit=5
+        )
+    except Exception as exc:  # noqa: BLE001
+        LOGGER.warning("ma search(%s) failed: %s", query, exc)
+        return f"ERROR ma search: {exc}"
+    artists = list(getattr(results, "artists", []) or [])
+    if not artists:
+        return f"ERROR ma search: артист «{query}» не найден"
+    artist = artists[0]
+    name = _item_text(artist, query)
+    artist_uri = getattr(artist, "uri", "") or ""
+    item_id = getattr(artist, "item_id", None)
+    provider = getattr(artist, "provider", None)
+    tracks: list = []
+    if item_id and provider:
+        try:
+            tracks = await mass.music.artists.top_tracks(item_id, provider) or []
+        except Exception as exc:  # noqa: BLE001
+            LOGGER.warning("ma top_tracks(%s/%s) failed: %s", item_id, provider, exc)
+            tracks = []
+    uris = [getattr(t, "uri", "") or "" for t in tracks]
+    uris = [u for u in uris if u]
+    first = ""
+    for t in tracks:
+        if getattr(t, "uri", ""):
+            first = _item_text(t)
+            break
+    if not uris:
+        LOGGER.info(
+            "MA artist toptracks: «%s» пусто → играю артиста целиком (%s)", name, artist_uri
+        )
+        label = "артиста"
+        media = artist_uri
+    else:
+        LOGGER.info(
+            "MA artist toptracks: %s → %d трек(ов), первый: %s", name, len(uris), first
+        )
+        label = f"топ-треки ({len(uris)} шт., начну с «{first}»)"
+        media = uris
+    ok = await play_media(mass, player_id, media)
+    LOGGER.info("MA play_media %s: %s «%s»", "SENT" if ok else "FAILED", player_id, name)
+    if not ok:
+        return "ERROR ma play_media (MA недоступен)"
+    return f"MA: играю {label} «{name}» на MA-плеере комнаты"
+
+
+async def search_first_play(
+    mass: MusicAssistant, player_id: str, query: str, media_type: str, type_label: str = ""
+) -> str:
+    """spotify_track/spotify_album/spotify_playlist: первый результат поиска → play_media.
+
+    media_type: «track» | «album» | «playlist» | «radio» — имя поля SearchResults
+    в ед. числе (для radio поле тоже «radio», без «s»: media_items/__init__.py).
+    """
+    try:
+        results = await mass.music.search(
+            query, media_types=_media_types([media_type.upper()]), limit=5
+        )
+    except Exception as exc:  # noqa: BLE001
+        LOGGER.warning("ma search(%s, %s) failed: %s", query, media_type, exc)
+        return f"ERROR ma search: {exc}"
+    field = "radio" if media_type == "radio" else f"{media_type}s"
+    items = list(getattr(results, field, []) or [])
+    if not items:
+        return f"ERROR ma search: «{query}» не найдено"
+    item = items[0]
+    name = _item_text(item, query)
+    uri = getattr(item, "uri", "") or ""
+    if not uri:
+        return "ERROR ma search: у результата нет uri"
+    label = type_label or media_type
+    ok = await play_media(mass, player_id, uri)
+    LOGGER.info("MA search play %s: %s «%s» (%s)", media_type, player_id, name, uri)
+    if not ok:
+        return "ERROR ma play_media (MA недоступен)"
+    return f"MA: играю {label} «{name}» на MA-плеере комнаты"
+
+
+async def radio_search_play(mass: MusicAssistant, player_id: str, query: str) -> str:
+    """«(включи) радио <станция>»: MA-поиск MediaType.RADIO → первый результат → play_media.
+
+    mass.music.search идёт сначала по библиотеке (раздел Radio в UI MA: избранные
+    и добавленные станции), затем по radio-провайдерам; результат лежит в
+    SearchResults.radio (ед. ч.). Тексты возврата — под озвучку станцией
+    (commandslistener: announce на «Включаю*» / «не нашла*»).
+    """
+    try:
+        results = await mass.music.search(query, media_types=_media_types(["RADIO"]), limit=5)
+    except Exception as exc:  # noqa: BLE001
+        LOGGER.warning("ma search radio(%s) failed: %s", query, exc)
+        return f"ERROR ma search: {exc}"
+    items = list(getattr(results, "radio", []) or [])
+    if not items:
+        return f"не нашла радио «{query}»"
+    item = items[0]
+    name = _item_text(item, query)
+    uri = getattr(item, "uri", "") or ""
+    if not uri:
+        return "ERROR ma search: у результата нет uri"
+    ok = await play_media(mass, player_id, uri)
+    LOGGER.info("MA search play radio: %s «%s» (%s)", player_id, name, uri)
+    if not ok:
+        return "ERROR ma play_media (MA недоступен)"
+    return f"Включаю радио «{name}»"
+
+
+async def favorite_name_play(mass: MusicAssistant, player_id: str, query: str) -> str:
+    """favorite_name: поиск по Избранному MA (favorite=true), первое совпадение по имени.
+
+    Порядок проверки (как в java): playlists, radios, tracks, albums.
+    """
+    q = (query or "").lower().strip()
+    if not q:
+        return "ERROR ma favorites: пустой запрос"
+    for attr, label in (
+        ("playlists", "плейлист"),
+        ("radios", "радио"),
+        ("tracks", "трек"),
+        ("albums", "альбом"),
+    ):
+        try:
+            controller = getattr(mass.music, attr)
+            items = await controller.library_items(favorite=True, limit=200) or []
+        except Exception as exc:  # noqa: BLE001
+            LOGGER.warning("ma favorites %s failed: %s", attr, exc)
+            continue
+        for it in items:
+            nm = _item_text(it)
+            if nm and q in nm.lower():
+                uri = getattr(it, "uri", "") or ""
+                if not uri:
+                    continue
+                ok = await play_media(mass, player_id, uri)
+                LOGGER.info("MA favorites: «%s» → %s (%s)", query, nm, uri)
+                if not ok:
+                    return "ERROR ma play_media (MA недоступен)"
+                return f"MA: играю {label} «{nm}» на MA-плеере комнаты"
+    return f"ERROR ma favorites: «{query}» не найдено в Избранном"
+
+
+async def whats_playing_text(mass: MusicAssistant, player_id: str) -> str:
+    """«что играет»: текст из active queue → current_item (для озвучки станцией).
+
+    current_item есть в очереди и на паузе — сверяемся с playback_state:
+    играет → «сейчас играет», на паузе → «на паузе», иначе «ничего не играет».
+    """
+    try:
+        player = mass.players.get_player(player_id)
+    except Exception:  # noqa: BLE001
+        player = None
+    if player is None or not getattr(player, "available", False):
+        return "MA: плеер недоступен"
+    try:
+        # get_active_queue СИНХРОННЫЙ (controller.py: def get_active_queue)
+        queue = mass.player_queues.get_active_queue(player_id)
+    except Exception as exc:  # noqa: BLE001
+        LOGGER.warning("get_active_queue(%s) failed: %s", player_id, exc)
+        queue = None
+    item = getattr(queue, "current_item", None) if queue else None
+    name = _item_text(item) if item is not None else ""
+    if not name:
+        return "MA: сейчас ничего не играет"
+    st = player_state(mass, player_id).get("playback", "idle")
+    if st == "playing":
+        artist = getattr(item, "artist", None)
+        return f"MA: сейчас играет «{name}»" + (f" — {artist}" if artist else "")
+    if st == "paused":
+        return f"MA: на паузе «{name}»"
+    return "MA: сейчас ничего не играет"

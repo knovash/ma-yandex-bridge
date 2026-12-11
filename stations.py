@@ -1,0 +1,1141 @@
+"""Рутованные яндекс-станции («root Ястанции» :8888) — порт PageStations.java.
+
+Что перенесено из java sa_client (web/PageStations.java):
+- хранилище stations.json (формат тот же: {"stations":[…], "sshPassword":…,
+  "yandexOui":[…]}) — здесь оно живёт в config entry `stations` провайдера
+  (SECURE_STRING: внутри пароль root станций);
+- script_status() — «паспорт» станции (MAC/SERIAL/ROOM/сервисы), парсится
+  apply_status() и обновляет запись (имя станции берётся из УДЯ по серийнику);
+- script_repoint() — полный репойнт: адрес сервера перепрописывается (включая
+  server-строку bt.conf) и сервисы рестартуются всегда, BT-слушатели
+  перезапускаются на новый адрес (bluetoothd не трогаем — пульты остаются
+  на связи); (кнопки «обновить»/«обновить всё» — ТОЛЬКО по нажатию,
+  автораундов нет);
+- script_room_sync(), script_service(), script_service_remove(),
+  script_bt_remove() — синк комнаты/сервисы/пульты;
+- автопоиск станций в своей /24 (:2222 ssh = рут, :5555 adb, MAC из ARP).
+
+Отличие от java: SSH не через системные ssh+sshpass (в контейнере MA их нет),
+а через asyncssh (чистый python, ставится в venv: pip install asyncssh).
+Скрипт по-прежнему уходит на stdin «sh -s» — без экранирования, как в java.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import logging
+import re
+import socket
+from datetime import datetime
+
+import aiohttp
+
+try:
+    from .config import CONF_STATIONS
+except ImportError:  # standalone-загрузка модуля по файлу (tests, scripts)
+    from config import CONF_STATIONS  # type: ignore[no-redef]
+
+LOGGER = logging.getLogger(__name__)
+
+try:
+    import asyncssh  # type: ignore[import-not-found]
+
+    SSH_OK = True
+    SSH_IMPORT_ERROR = ""
+except Exception as _exc:  # noqa: BLE001 — страница деградирует с подсказкой
+    asyncssh = None  # type: ignore[assignment]
+    SSH_OK = False
+    SSH_IMPORT_ERROR = str(_exc)
+
+SSH_USER = "root"
+SSH_PORT = 2222  # dropbear рут-кита станций
+SSH_CONNECT_TIMEOUT = 10
+SSH_RUN_TIMEOUT = 35  # как java sshExec default (длинные установки не портируем)
+
+YANDEX_IOT_INFO_URL = "https://api.iot.yandex.net/v1.0/user/info"
+
+IP_RE = re.compile(r"(\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3})")
+KEY_RE = re.compile(r"^[A-Z_]{1,16}$")
+MAC_RE = re.compile(r"^([0-9A-Fa-f]{2}:){5}[0-9A-Fa-f]{2}$")
+
+SERVICES = ("sq", "ap", "wp", "bt")  # squeezelite | AirPlay | лок.команды | BT-пульт
+
+# пустая запись станции (создаётся при добавлении ip — как java scanAdd/save)
+EMPTY_STATION = {
+    "name": "",
+    "ip": "",
+    "port": SSH_PORT,
+    "mac": "",
+    "serial": "",
+    "room": "",
+    "services": {},
+    "btRemotes": "0",
+    "btBonds": "",
+    "btConf": "",
+    "btPlayer": "",
+    "statusAt": "",
+}
+
+# ==================== хранилище (config entry строкой JSON) ====================
+
+
+def parse_stations_root(raw) -> dict:
+    """Строка JSON конфига → нормализованный root (деградация → пустой список)."""
+    root: dict = {}
+    try:
+        loaded = json.loads(raw if isinstance(raw, str) else (raw or ""))
+        if isinstance(loaded, dict):
+            root = loaded
+    except Exception as exc:  # noqa: BLE001
+        LOGGER.warning("stations json parse: %s", exc)
+    stations = []
+    for st in root.get("stations") or []:
+        if not isinstance(st, dict):
+            continue
+        st = dict(EMPTY_STATION) | st
+        st["ip"] = str(st.get("ip") or "").strip()
+        if not st["ip"]:
+            continue
+        try:
+            st["port"] = int(st.get("port") or SSH_PORT)
+        except (TypeError, ValueError):
+            st["port"] = SSH_PORT
+        stations.append(st)
+    root["stations"] = stations
+    root["sshPassword"] = str(root.get("sshPassword") or "")
+    root["yandexOui"] = [str(o).upper() for o in root.get("yandexOui") or []]
+    return root
+
+
+def stations_string(root: dict) -> str:
+    """root → строка для config entry (человекочитаемый JSON, как в java)."""
+    return json.dumps(root, ensure_ascii=False, indent=1)
+
+
+def find_by_ip(stations: list[dict], ip: str | None) -> dict | None:
+    if not ip:
+        return None
+    for st in stations:
+        if st.get("ip") == ip:
+            return st
+    return None
+
+
+def extract_ip(line: str) -> str | None:
+    """Первый IP-подобный токен строки (принимает «имя;ip;порт» старого формата)."""
+    m = IP_RE.search(line or "")
+    if not m:
+        return None
+    ip = m.group(1)
+    for part in ip.split("."):
+        try:
+            if int(part) > 255:
+                return None
+        except ValueError:
+            return None
+    return ip
+
+# ==================== SSH (asyncssh; скрипт — на stdin «sh -s») ====================
+
+
+def ssh_unavailable_message() -> str:
+    return (
+        "ошибка: asyncssh не установлен — в контейнере MA: "
+        "/app/venv/bin/python -m pip install asyncssh"
+    )
+
+
+async def ssh_run(ip: str, port: int, password: str, script: str,
+                  timeout: int = SSH_RUN_TIMEOUT) -> str:
+    """Выполнить скрипт на станции (stdout+stderr, как java redirectErrorStream)."""
+    if not SSH_OK:
+        return ssh_unavailable_message()
+    if not ip:
+        return "ошибка: не задан ip"
+    if not password:
+        return "ошибка: не задан ssh-пароль (форма внизу страницы)"
+    try:
+        async with asyncssh.connect(
+            ip,
+            port=port,
+            username=SSH_USER,
+            password=password,
+            known_hosts=None,  # = StrictHostKeyChecking=no, known_hosts=/dev/null
+            connect_timeout=SSH_CONNECT_TIMEOUT,
+        ) as conn:
+            res = await asyncio.wait_for(conn.run("sh -s", input=script), timeout)
+    except asyncio.TimeoutError:
+        return f"таймаут ssh ({timeout}с)"
+    except Exception as exc:  # noqa: BLE001 — asyncssh.Error/OSError/…
+        return f"SSH ERROR: {exc}"
+    out = str(res.stdout or "")
+    if res.stderr:
+        out += ("\n" if out else "") + str(res.stderr)
+    return out.strip()
+
+
+async def ssh_put(ip: str, port: int, password: str, remote_path: str,
+                  data: bytes, executable: bool) -> str:
+    """Залить файл (бинарь-безопасно: scp на dropbear станций не работает)."""
+    if not SSH_OK:
+        return ssh_unavailable_message()
+    if not ip:
+        return "ошибка: не задан ip"
+    if not password:
+        return "ошибка: не задан ssh-пароль (форма внизу страницы)"
+    cmd = f"cat > {remote_path}" + (f" && chmod 755 {remote_path}" if executable else "")
+    try:
+        async with asyncssh.connect(
+            ip,
+            port=port,
+            username=SSH_USER,
+            password=password,
+            known_hosts=None,
+            connect_timeout=SSH_CONNECT_TIMEOUT,
+        ) as conn:
+            res = await asyncio.wait_for(conn.run(cmd, input=data), SSH_RUN_TIMEOUT)
+    except asyncio.TimeoutError:
+        return f"таймаут ssh ({SSH_RUN_TIMEOUT}с): {remote_path}"
+    except Exception as exc:  # noqa: BLE001
+        return f"SSH PUT ERROR ({remote_path}): {exc}"
+    res_text = str(res.stdout or "").strip()
+    return res_text if res_text else f"залит: {remote_path}"
+
+# ==================== скрипты станций (порт java script*) ====================
+
+
+def script_status() -> str:
+    """«Паспорт» станции: MAC/SERIAL/ROOM/адреса сервисов + установленность/живость.
+
+    Ключи парсит apply_status(). ROOM — комната из whatplays.sh/commandslistener.sh
+    (её рулят лок.команды и BT-пульт станции).
+    """
+    return (
+        "MAC=$(cat /sys/class/net/wlan0/address 2>/dev/null)\n"
+        "SERIAL=$(tr ' ' '\\n' </proc/cmdline | grep androidboot.serialno | cut -d= -f2)\n"
+        "ROOM=$(sed -n \"s/^ROOM=//p\" /data/opt/bin/commandslistener.sh /data/opt/bin/whatplays.sh 2>/dev/null"
+        " | head -1 | sed \"s/[[:space:]]*#.*$//; s/^['\\\"]//; s/['\\\"]$//\")\n"
+        "echo \"MAC=$MAC\"\n"
+        "echo \"SERIAL=$SERIAL\"\n"
+        "echo \"ROOM=$ROOM\"\n"
+        "echo \"LMS=$(grep '^LMS=' /data/opt/bin/commandslistener.sh 2>/dev/null | head -1 | cut -d= -f2-)\"\n"
+        "echo \"SAC=$(grep '^SAC=' /data/opt/bin/commandslistener.sh 2>/dev/null | head -1 | cut -d= -f2-)\"\n"
+        "echo \"SQS=$(grep -oE '[0-9]+\\.[0-9]+\\.[0-9]+\\.[0-9]+' /etc/init.d/S98squeeze 2>/dev/null | sort -u | tr '\\n' ' ')\"\n"
+        "echo \"SQ_INST=$([ -x /data/opt/bin/squeezelite ] && echo 1 || echo 0)\"\n"
+        "echo \"SQ_RUN=$(pidof squeezelite >/dev/null 2>&1 && echo 1 || echo 0)\"\n"
+        "echo \"WP_INST=$([ -f /data/opt/bin/commandslistener.sh ] || [ -f /data/opt/bin/whatplays.sh ] && echo 1 || echo 0)\"\n"
+        "echo \"WP_RUN=$(ps | grep -q 'commandslistene[r]' && echo 1 || echo 0)\"\n"
+        "echo \"AP_INST=$([ -f /etc/init.d/S99zairplay-lite1 ] || [ -d /data/opt/airplay ] && echo 1 || echo 0)\"\n"
+        "echo \"AP_RUN=$(ps | grep -qE 'shairpo[r]t|avah[i]|nqpt[p]' && echo 1 || echo 0)\"\n"
+        "echo \"BT_INST=$([ -x /data/opt/bin/btrcv ] && echo 1 || echo 0)\"\n"
+        "echo \"BT_RUN=$(ps | grep -q 'btrc[v]' && echo 1 || echo 0)\"\n"
+        "echo \"BT_REMOTES=$(grep -vcE '^#|^$|server|default' /data/opt/bt.conf 2>/dev/null || echo 0)\"\n"
+        "echo \"BT_CONF=$(grep -vE '^#|^$' /data/opt/bt.conf 2>/dev/null | tr '\\n' '|')\"\n"
+        "BONDS=$(for D in /opt/var/lib/bluetooth/*/; do for M in $(ls \"$D\" 2>/dev/null | grep -E ^[0-9A-F:]{17}$);"
+        " do N=$(grep -h ^Name= \"$D$M/info\" 2>/dev/null | cut -d= -f2); echo \"$M ${N:-?}\"; done; done | sort -u | paste -sd,)\n"
+        "echo \"BT_BONDS=$BONDS\"\n"
+        "echo \"PROCS=$(ps | grep -cE 'commandslistene[r]|squeezelite')\"\n"
+    )
+
+def script_repoint(new_ip: str) -> str:
+    """Полный репойнт (кнопка «обновить», порт scriptRepoint, обкатан 12.11):
+    старый IP из SAC whatplays, замена в commandslistener и S98squeeze
+    (remount rw/ro), рестарт S98squeeze и S97cmdlistener; затем bt.conf —
+    server-строка на новый адрес (порт сохраняем, CR-хвосты чистим — баг
+    Души: CR ломал парсеры и слушатели плодили «btrcv server») и перезапуск
+    BT-слушателей обеих эпох (супервизоры пересобираются из uniq-строк;
+    bluetoothd НЕ трогаем — пульты остаются на связи, слушатель сразу
+    подхватывает новый адрес; на станциях без btkeys-grab.sh — только чистка)."""
+    return (
+        "WP=/data/opt/bin/commandslistener.sh\n"
+        f"NEW={new_ip}\n"
+        "OLD=$(grep -oE 'https?://[0-9]+\\.[0-9]+\\.[0-9]+\\.[0-9]+' $WP 2>/dev/null | head -1"
+        " | grep -oE '[0-9]+\\.[0-9]+\\.[0-9]+\\.[0-9]+')\n"
+        "echo \"было: ${OLD:-не найдено} -> стало: $NEW\"\n"
+        "if [ -n \"$OLD\" ] && [ \"$OLD\" != \"$NEW\" ]; then\n"
+        "  sed -i \"s/$OLD/$NEW/g\" $WP\n"
+        "  mount -o remount,rw / 2>/dev/null\n"
+        "  sed -i \"s/$OLD/$NEW/g\" /etc/init.d/S98squeeze 2>/dev/null\n"
+        "  mount -o remount,ro / 2>/dev/null\n"
+        "  echo 'адреса заменены'\n"
+        "else\n"
+        "  echo 'IP уже этот — только рестарт сервисов'\n"
+        "fi\n"
+        "/etc/init.d/S98squeeze stop 2>/dev/null; sleep 1; /etc/init.d/S98squeeze start 2>/dev/null\n"
+        "ps | grep 'commandslistene[r]' | awk '{print $1}' | xargs kill 2>/dev/null; sleep 1\n"
+        "/etc/init.d/S97cmdlistener start 2>/dev/null; sleep 2\n"
+        "echo '--- теперь:'; grep -E '^LMS=|^SAC=' $WP\n"
+        "echo '--- squeeze:'; grep -oE '[0-9]+\\.[0-9]+\\.[0-9]+\\.[0-9]+' /etc/init.d/S98squeeze | sort -u\n"
+        "echo '--- процессов:'; ps | grep -cE 'commandslistene[r]|squeezelite'\n"
+        # --- BT-пульт: bt.conf на новый адрес + рестарт слушателей (без bluetoothd) ---
+        "BC=/data/opt/bt.conf\n"
+        "if [ -f $BC ]; then\n"
+        "  tr -d '\\r' < $BC > /tmp/bt.conf.n\n"
+        "  PORT=$(grep -E '^server ' /tmp/bt.conf.n | head -1 | grep -oE ':[0-9]+' | head -1)\n"
+        "  PORT=${PORT:-:8888}\n"
+        "  echo \"server $NEW$PORT\" > /tmp/bt.conf.2\n"
+        "  grep -vE '^server ' /tmp/bt.conf.n >> /tmp/bt.conf.2\n"
+        "  cp /tmp/bt.conf.2 $BC\n"
+        "  for p in $(ps | grep -E 'btke[y]s-(grab|listener)[.]sh|btrc[v]' | awk '{print $1}');"
+        " do kill -9 $p 2>/dev/null; done\n"
+        "  sleep 1\n"
+        "  if [ -x /data/opt/bin/btkeys-grab.sh ]; then\n"
+        "    tr -d '\\r' < $BC | awk 'NF>=2 && $1!=\"server\" && $1!=\"default\" && !s[$1]++'"
+        " | while read u rest; do\n"
+        "      room=$(printf '%s\\n' \"$rest\" | awk '{print $NF}')\n"
+        "      setsid sh -c \"while :; do /data/opt/bin/btkeys-grab.sh $u '$room'"
+        " >>/tmp/btkeys.err 2>&1; sleep 3; done\" </dev/null >/dev/null 2>&1 &\n"
+        "    done\n"
+        "    sleep 2; echo \"BT-слушатели перезапущены: btrcv=$(pidof btrcv | wc -w)\"\n"
+        "  else\n"
+        "    echo 'btkeys-grab.sh нет — слушатели только погашены'\n"
+        "  fi\n"
+        "  echo '--- bt.conf теперь:'; grep -vE '^#|^$' $BC\n"
+        "fi"
+    )
+
+def script_room_sync(room: str) -> str:
+    """Синк комнаты на станции (переехала в УДЯ): ROOM= в whatplays/commandslistener
+    (remount rw/ro) + перезапись uniq-строк bt.conf на «uniq <room>» + рестарт."""
+    return (
+        "WP1=/data/opt/bin/whatplays.sh\n"
+        "WP2=/data/opt/bin/commandslistener.sh\n"
+        f"NEW='{room}'\n"
+        "OLD=$(grep -hE '^ROOM=' $WP1 $WP2 2>/dev/null | head -1"
+        " | sed -e \"s/^ROOM=//\" -e \"s/^['\\\"]//\" -e \"s/['\\\"].*$//\")\n"
+        "echo \"room: ${OLD:-?} -> $NEW\"\n"
+        "if [ \"$OLD\" != \"$NEW\" ]; then\n"
+        "  mount -o remount,rw / 2>/dev/null\n"
+        "  for F in $WP1 $WP2; do\n"
+        "    [ -f \"$F\" ] && sed -i \"s/^ROOM=.*/ROOM=$NEW/\" \"$F\"\n"
+        "  done\n"
+        "  sync; mount -o remount,ro / 2>/dev/null\n"
+        "  echo ROOM_updated\n"
+        "fi\n"
+        "BC=/data/opt/bt.conf\n"
+        "if [ -f \"$BC\" ] && [ -n \"$OLD\" ] && [ \"$OLD\" != \"$NEW\" ]; then\n"
+        "  grep -E '^server ' \"$BC\" > /tmp/bt.conf.n\n"
+        "  awk -v r=\"$NEW\" '!/^(server|#)/ && NF>=2 {print $1, r}' \"$BC\" >> /tmp/bt.conf.n\n"
+        "  cp /tmp/bt.conf.n \"$BC\" && cat \"$BC\"\n"
+        "fi\n"
+        "sh /data/opt/bin/bt-listeners-start.sh 2>&1 | tail -3\n"
+    )
+
+
+def script_service(service: str, on: bool) -> str:
+    """Вкл/выкл сервиса (только старт/стоп установленного): off = stop + kill +
+    перенос init-скрипта в /data/opt/disabled (автостарт снят, rootfs RO);
+    on = возврат init-скрипта в /etc/init.d + start. service: sq | ap | wp | bt."""
+    service = service or "wp"
+    if service == "sq":
+        init = "S98squeeze"
+        extra_kill = "killall squeezelite 2>/dev/null"
+    elif service == "ap":
+        init = "S99zairplay-lite1"
+        extra_kill = (
+            "killall shairport-sync 2>/dev/null; killall nqptp 2>/dev/null; "
+            "killall avahi-daemon 2>/dev/null; killall avahi 2>/dev/null"
+        )
+    elif service == "bt":
+        init = "S99btkeys"  # может не существовать — просто скрипт
+        extra_kill = (
+            "for p in $(ps | grep -E 'btke[y]s-grab|btrc[v]' | awk '{print $1}'); do kill -9 $p 2>/dev/null; done; "
+            "killall -9 bluetoothd bluetoothctl tail 2>/dev/null; "
+            "setsid sh -c 'setsid /usr/libexec/bluetooth/bluetoothd -E -d </dev/null >/dev/null 2>&1 &'"
+            " >/dev/null 2>&1; echo 'вендор bluetoothd возвращён'"
+        )
+    else:
+        init = "S97cmdlistener"
+        extra_kill = (
+            "ps | grep 'commandslistene[r]' | awk '{print $1}' | xargs -r kill 2>/dev/null; "
+            "killall alice_ipc_mon tcpcat 2>/dev/null; "
+            "ps | grep 'main[d] --cli' | awk '{print $1}' | xargs -r kill 2>/dev/null"
+        )
+    if on:
+        if service == "bt":
+            return "sh /data/opt/bin/bt-listeners-start.sh 2>&1; sleep 2\n"
+        return (
+            "D=/data/opt/disabled\n"
+            f"if [ -f $D/{init} ]; then\n"
+            "  mount -o remount,rw /\n"
+            f"  cp $D/{init} /etc/init.d/{init}\n"
+            f"  chmod 755 /etc/init.d/{init}\n"
+            "  mount -o remount,ro /\n"
+            "  echo 'автостарт возвращён'\n"
+            "fi\n"
+            f"if [ -f /etc/init.d/{init} ]; then /etc/init.d/{init} start && echo 'start ок';"
+            " else echo 'init-скрипта нет — сервис не установлен'; fi\n"
+            "sleep 2\n"
+        )
+    return (
+        f"I=/etc/init.d/{init}\n"
+        "D=/data/opt/disabled\n"
+        "mkdir -p $D\n"
+        "[ -f $I ] && $I stop 2>/dev/null\n"
+        f"{extra_kill}\n"
+        "sleep 1\n"
+        "if [ -f $I ]; then\n"
+        "  mount -o remount,rw /\n"
+        f"  mv $I $D/{init}\n"
+        "  mount -o remount,ro /\n"
+        "  echo 'автостарт снят'\n"
+        "else\n"
+        "  echo 'init-скрипта в /etc/init.d нет'\n"
+        "fi\n"
+    )
+
+
+def script_service_remove(service: str) -> str:
+    """ПОЛНОЕ удаление фичи со станции: stop init + процессы + init-скрипты
+    (/etc/init.d и /data/opt/disabled, rootfs RO) + файлы фичи. Бинари-хелперы
+    alice_ipc_mon/tcpcat у wp оставляем — без скриптов ничего не делают."""
+    service = service or "wp"
+    if service == "sq":
+        init = "S98squeeze"
+        extra_kill = "killall squeezelite 2>/dev/null"
+        rm_files = "rm -f /data/opt/bin/squeezelite"
+    elif service == "ap":
+        init = "S99zairplay-lite1"
+        extra_kill = (
+            "killall shairport-sync 2>/dev/null; killall nqptp 2>/dev/null; "
+            "killall avahi-daemon 2>/dev/null; killall avahi 2>/dev/null"
+        )
+        rm_files = "rm -rf /data/opt/airplay"
+    else:
+        init = "S97cmdlistener"
+        extra_kill = (
+            "ps | grep -E 'commandslistene[r]|whatplay[s]' | awk '{print $1}' | xargs -r kill 2>/dev/null; "
+            "killall alice_ipc_mon tcpcat 2>/dev/null"
+        )
+        rm_files = "rm -f /data/opt/bin/commandslistener.sh /data/opt/bin/whatplays.sh"
+    return (
+        f"I=/etc/init.d/{init}\n"
+        "D=/data/opt/disabled\n"
+        "[ -f \"$I\" ] && $I stop 2>/dev/null\n"
+        f"{extra_kill}\n"
+        "sleep 1\n"
+        "mount -o remount,rw / 2>/dev/null\n"
+        f"rm -f $I $D/{init} 2>/dev/null\n"
+        "mount -o remount,ro / 2>/dev/null\n"
+        f"{rm_files}\n"
+        f"echo 'удалено: init {init} + файлы фичи'\n"
+    )
+
+
+def script_bt_remove(mac: str) -> str:
+    """Отвязка BT-пульта (кнопка «удалить» у пульта): бонд (все хранилища),
+    слушатель + супервизор, btmgmt-whitelist, строка bt.conf (пульт-«призрак»
+    без бонда тоже вычищается). Порт java scriptBtRemove."""
+    return (
+        "U=" + mac.lower() + "\n"
+        "M=$(echo $U | tr '[:lower:]' '[:upper:]')\n"
+        "echo \"отвязываю $M (бонд + слушатель + bt.conf)...\"\n"
+        "/opt/bin/bluetoothctl disconnect \"$M\" >/dev/null 2>&1\n"
+        "/opt/bin/bluetoothctl remove \"$M\" >/dev/null 2>&1\n"
+        "for D in /opt/var/lib/bluetooth/*/ /data/opt/bluetooth/*/ /data/bluez_data/lib/bluetooth/*/;"
+        " do rm -rf \"$D$M\" 2>/dev/null; done\n"
+        "for p in $(ps | grep -E \"btke[y]s-(grab|listener)[.]sh $U|btrc[v] $U\" | awk '{print $1}');"
+        " do kill -9 $p 2>/dev/null; done\n"
+        "if [ -x /opt/bin/btmgmt ]; then printf 'del-device %s\\n' \"$M\" | /opt/bin/btmgmt >/dev/null 2>&1 &"
+        " BP=$!; i=0; while [ $i -lt 5 ] && kill -0 $BP 2>/dev/null; do sleep 1; i=$((i+1)); done;"
+        " kill -9 $BP 2>/dev/null; fi\n"
+        "rm -f \"/tmp/bt.status.$(echo $U | tr ':' '.')\" 2>/dev/null\n"
+        "[ -f /data/opt/bt.conf ] && { grep -v \"^$U \" /data/opt/bt.conf >/tmp/bt.conf.x 2>/dev/null;"
+        " cp /tmp/bt.conf.x /data/opt/bt.conf; }\n"
+        "echo '--- bt.conf теперь:'\n"
+        "grep -vE '^#|^$' /data/opt/bt.conf 2>/dev/null\n"
+    )
+
+
+# bt-connect.sh на станции (автопоиск + подключение пульта, фон) — как java btConnect
+BT_CONNECT_CMD = (
+    "setsid sh -c 'setsid /bin/sh /data/opt/bin/bt-connect.sh </dev/null >/tmp/btc-page.log 2>&1 &'"
+    " >/dev/null 2>&1; sleep 1; echo ЗАПУЩЕНО"
+)
+
+
+# ==================== разбор статуса и УДЯ-инфо ====================
+
+
+def parse_kv(res: str) -> dict[str, str]:
+    """Строки вида КЛЮЧ=значение с коротким ключом из [A-Z_] (порт parseKv)."""
+    kv: dict[str, str] = {}
+    for line in (res or "").splitlines():
+        i = line.find("=")
+        if 0 < i <= 16 and KEY_RE.match(line[:i]):
+            kv[line[:i]] = line[i + 1:].strip()
+    return kv
+
+
+def parse_bt_player(conf: str) -> str:
+    """Пульты рулят плеером: строки bt.conf «uniq|default <плеер…> <комната>»."""
+    if not (conf or "").strip():
+        return ""
+    out: list[str] = []
+    default = ""
+    for line in (conf or "").split("|"):
+        words = line.strip().split()
+        if len(words) < 2:
+            continue
+        uniq = bool(MAC_RE.match(words[0]))
+        is_def = words[0] == "default"
+        if not uniq and not is_def:
+            continue
+        player = " ".join(words[1:-1]) if len(words) >= 3 else words[1]
+        if uniq:
+            if player not in out:
+                out.append(player)
+        elif not default:
+            default = player
+    return ", ".join(out) if out else default
+
+
+def remotes_of(st: dict) -> dict[str, str]:
+    """Пульты станции: MAC (lower) → имя (бонды + uniq-строки bt.conf)."""
+    out: dict[str, str] = {}
+    for entry in str(st.get("btBonds") or "").split(","):
+        t = entry.strip()
+        sp = t.find(" ")
+        mac = t if sp < 0 else t[:sp]
+        if not MAC_RE.match(mac):
+            continue
+        out[mac.lower()] = "" if sp < 0 else t[sp + 1:].strip()
+    for line in str(st.get("btConf") or "").split("|"):
+        words = line.strip().split()
+        if words and MAC_RE.match(words[0]):
+            out.setdefault(words[0].lower(), "")
+    return out
+
+
+def learn_oui(root: dict, mac: str) -> None:
+    """Рутованная станция = источник OUI-префикса Яндекса (порт learnOui)."""
+    if not mac or len(mac) < 8:
+        return
+    oui = mac[:8].upper()
+    if oui not in root["yandexOui"]:
+        root["yandexOui"].append(oui)
+
+
+def is_yandex_mac(mac: str, root: dict) -> bool:
+    """MAC начинается с известного OUI-префикса Яндекса."""
+    if not mac or len(mac) < 8:
+        return False
+    return mac[:8].upper() in root.get("yandexOui") or []
+
+
+def session_token(raw_cookies: str) -> str:
+    """Session_id из строки кук (config.yandexToken java — то же значение)."""
+    for part in (raw_cookies or "").split(";"):
+        k, _, v = part.strip().partition("=")
+        if k.strip() == "Session_id":
+            return v.strip()
+    return ""
+
+
+async def fetch_yandex_info(token: str) -> dict | None:
+    """Свежие устройства/комнаты УДЯ (api.iot.yandex.net/v1.0/user/info).
+
+    Возвращает {"devices": [...], "rooms": [{"id","name"}, ...]} или None
+    (Яндекс недоступен — текущие данные станций не трогаем, как в java).
+    """
+    if not token:
+        return None
+    try:
+        timeout = aiohttp.ClientTimeout(total=8)
+        async with aiohttp.ClientSession(timeout=timeout) as session:
+            async with session.get(
+                YANDEX_IOT_INFO_URL,
+                headers={"Authorization": f"OAuth {token}"},
+            ) as resp:
+                if resp.status != 200:
+                    LOGGER.warning("stations: iot user/info HTTP %s", resp.status)
+                    return None
+                data = await resp.json()
+    except Exception as exc:  # noqa: BLE001
+        LOGGER.warning("stations: iot user/info failed: %s", exc)
+        return None
+    return {
+        "devices": [d for d in (data.get("devices") or []) if isinstance(d, dict)],
+        "rooms": [r for r in (data.get("rooms") or []) if isinstance(r, dict)],
+    }
+
+
+def yandex_device_by_serial(yinfo: dict | None, serial: str) -> tuple[str, str]:
+    """(имя, комната) станции УДЯ по серийнику (SERIAL cmdline = quasar_info.device_id).
+
+    Переименование/переопределение комнаты станции в УДЯ подхватывается здесь.
+    """
+    if not yinfo or not serial:
+        return "", ""
+    room_name_by_id = {
+        str(r.get("id") or ""): str(r.get("name") or "") for r in yinfo.get("rooms") or []
+    }
+    for dv in yinfo.get("devices") or []:
+        qi = dv.get("quasar_info") or {}
+        if not serial == qi.get("device_id"):
+            continue
+        name = str(dv.get("name") or "")
+        room = room_name_by_id.get(str(dv.get("room") or ""), "")
+        return name, room
+    return "", ""
+
+
+def player_of_room(ctx, room: str) -> str:
+    """Плеер комнаты (ПРАВИЛО ВЛАДЕЛЬЦА: пульт станции рулит плеером КОМНАТЫ,
+    привязка комната→плеер — конфиг провайдера). Пусто = в комнате нет плеера."""
+    if not room:
+        return ""
+    try:
+        pid = ctx.rooms.get(room)
+        if not pid:
+            return ""
+        player = ctx.mass.players.get_player(pid) if ctx.mass else None
+        return player.name if player else ""
+    except Exception:  # noqa: BLE001
+        return ""
+
+
+async def local_ip() -> str:
+    """Локальный IP хоста (UDP-«connect» к 8.8.8.8 — пакет не отправляется)."""
+    loop = asyncio.get_running_loop()
+
+    def _probe() -> str:
+        try:
+            s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+            try:
+                s.connect(("8.8.8.8", 80))
+                return str(s.getsockname()[0])
+            finally:
+                s.close()
+        except Exception:  # noqa: BLE001
+            return ""
+
+    try:
+        return await loop.run_in_executor(None, _probe)
+    except Exception:  # noqa: BLE001
+        return ""
+
+
+def apply_status_sync(root: dict, st: dict, res: str, yinfo: dict | None) -> str:
+    """Разбор вывода script_status() и обновление записи станции (порт applyStatus).
+
+    Имя/комната станции берутся из УДЯ по серийнику (свежий yinfo); если комната
+    на станции (ROOM=) не совпала с УДЯ — возвращается команда room_sync
+    (вызывающий отправит её по ssh и допишет лог), как java roomSync.
+    """
+    kv = parse_kv(res)
+    mac = kv.get("MAC", "")
+    serial = kv.get("SERIAL", "")
+    room = kv.get("ROOM", "")
+    if mac:
+        st["mac"] = mac
+        learn_oui(root, mac)
+    if serial:
+        st["serial"] = serial
+    if room:
+        st["room"] = room
+    name = str(st.get("name") or "")
+    if room and (not name or name == "?" or name.startswith("станция ")):
+        st["name"] = room
+    # УДЯ: НАСТОЯЩЕЕ имя станции и её ТЕКУЩАЯ комната — по серийнику
+    room_sync = ""
+    if serial and yinfo:
+        y_name, y_room = yandex_device_by_serial(yinfo, serial)
+        if y_name:
+            st["name"] = y_name
+        if y_room:
+            st["room"] = y_room
+            # СИНХРОНИЗАЦИЯ ROOM-ONLY: колонка переехала в УДЯ — обновить
+            # ROOM= на станции (whatplays/commandslistener + bt.conf)
+            if y_room != room:
+                room_sync = y_room
+    services = {}
+    for key, pref in (("sq", "SQ"), ("ap", "AP"), ("bt", "BT"), ("wp", "WP")):
+        services[key] = {
+            "inst": kv.get(f"{pref}_INST") == "1",
+            "run": kv.get(f"{pref}_RUN") == "1",
+        }
+    st["services"] = services
+    st["btRemotes"] = kv.get("BT_REMOTES", "0")
+    st["btBonds"] = kv.get("BT_BONDS", "")
+    st["btConf"] = kv.get("BT_CONF", "")
+    bt_player = parse_bt_player(kv.get("BT_CONF", ""))
+    if bt_player:
+        st["btPlayer"] = bt_player
+    # ПРАВИЛО ВЛАДЕЛЬЦА: пульт лайта рулит LMS-плеером его КОМНАТЫ (привязка
+    # комнаты к плееру — конфиг провайдера); комната может переехать — плеер
+    # меняется вместе с комнатой УДЯ, а не «прицепом» из bt.conf.
+    room_player = player_of_room(_current_ctx(), str(st.get("room") or ""))
+    if room_player:
+        st["btPlayer"] = room_player
+    st["statusAt"] = datetime.now().strftime("%d.%m %H:%M")
+    return room_sync
+
+
+# контекст для player_of_room проставляет StationsManager при создании
+_current_ctx_holder: list = []
+
+
+def _current_ctx():
+    return _current_ctx_holder[0] if _current_ctx_holder else None
+
+
+def set_context(ctx) -> None:
+    """Проставить ctx для player_of_room (вызывается из StationsManager)."""
+    if _current_ctx_holder and _current_ctx_holder[0] is ctx:
+        return
+    _current_ctx_holder.clear()
+    _current_ctx_holder.append(ctx)
+
+
+# ==================== менеджер: таймер + операции ====================
+
+
+class StationsManager:
+    """Обслуживание станций ТОЛЬКО по нажатию кнопки на странице (автораундов нет).
+
+    «Обновить»/«обновить всё»: script_status() + script_repoint() (полный репойнт
+    на IP этого сервера с рестартом сервисов + bt.conf и перезапуск BT-слушателей),
+    apply_status, room_sync при переезде колонки в УДЯ. Результаты пишутся
+    в config entry `stations`.
+    """
+
+    def __init__(self, ctx):
+        self._ctx = ctx
+        self._busy = False  # дедуп: обновление не должно идти параллельно само с собой
+        self.last_round_at = ""
+        self.last_round_log = ""
+        self.last_scan_rows: list[dict] = []
+        self.last_scan_at = ""
+        self.last_scan_rooted: list[str] = []
+        set_context(ctx)
+
+    # --- lifecycle (задач не создаём — работа только по кнопке) ---
+
+    def start(self) -> None:
+        LOGGER.info("stations: менеджер готов (обновление по кнопке, автораундов нет)")
+
+    def stop(self) -> None:
+        pass
+
+    # --- хранилище через провайдера (config entry CONF_STATIONS) ---
+
+    def _root(self) -> dict:
+        provider = getattr(self._ctx, "provider", None)
+        raw = ""
+        getter = getattr(provider, "stations_raw", None)
+        if callable(getter):
+            try:
+                raw = getter() or ""
+            except Exception as exc:  # noqa: BLE001
+                LOGGER.warning("stations_raw failed: %s", exc)
+        return parse_stations_root(raw)
+
+    async def _save(self, root: dict) -> None:
+        provider = getattr(self._ctx, "provider", None)
+        setter = getattr(provider, "set_stations_root", None)
+        if callable(setter):
+            await setter(stations_string(root))
+        else:  # standalone/sim — некуда persist'ить
+            LOGGER.info("stations: провайдера нет — изменения не сохраняются")
+
+    # --- обновление (только по кнопке «Обновить»/«обновить всё») ---
+
+    async def run_round(self, only: str = "") -> str:
+        """По станциям: статус + ПОЛНЫЙ репойнт (адрес + рестарт сервисов).
+        only = ip или имя станции ('' = все). Сохраняет root, возвращает лог."""
+        if self._busy:
+            return "предыдущее обновление ещё идёт — подожди и повтори"
+        self._busy = True
+        try:
+            return await self._run_round_inner(only)
+        finally:
+            self._busy = False
+
+    async def _run_round_inner(self, only: str) -> str:
+        root = self._root()
+        password = root["sshPassword"]
+        token = session_token(getattr(self._ctx.provider, "ya_cookies_raw", lambda: "")())
+        # свежие устройства/комнаты УДЯ (сопоставление станций по серийнику)
+        yinfo = await fetch_yandex_info(token) if token else None
+        if token and yinfo is None:
+            LOGGER.info("stations: yandexInfo недоступен — имена/комнаты УДЯ не обновляются")
+        my_ip = await local_ip()
+        out: list[str] = []
+        touched = False
+        for st in root["stations"]:
+            ip = st["ip"]
+            if only and ip != only and st.get("name") != only:
+                continue
+            out.append(f"=== {st.get('name') or ip} ({ip}) ===")
+            script = script_status() + "\n" + script_repoint(my_ip or "127.0.0.1")
+            res = await ssh_run(ip, st.get("port", SSH_PORT), password, script)
+            out.append(res)
+            touched = True
+            if not res.startswith(("SSH", "таймаут", "ошибка")):
+                room_sync = apply_status_sync(root, st, res, yinfo)
+                if room_sync:
+                    sync_out = await ssh_run(ip, st.get("port", SSH_PORT), password, script_room_sync(room_sync))
+                    out.append(f"room-sync: {room_sync}\n{sync_out}")
+                    LOGGER.info("stations room-sync %s -> %s", ip, room_sync)
+            else:
+                st["statusAt"] = datetime.now().strftime("%d.%m %H:%M")
+        if only and not touched:
+            out.append(f"станция не найдена: {only}")
+        if touched and root["stations"]:
+            await self._save(root)
+        self.last_round_at = datetime.now().strftime("%d.%m %H:%M")
+        self.last_round_log = "\n".join(out)
+        LOGGER.info("stations обновление %s:\n%s", only or "ALL", self.last_round_log)
+        return self.last_round_log
+
+    # --- точечные операции (по ip, пароль из root) ---
+
+    async def op_ssh(self, ip: str, script: str, timeout: int = SSH_RUN_TIMEOUT) -> str:
+        root = self._root()
+        st = find_by_ip(root["stations"], ip)
+        port = st.get("port", SSH_PORT) if st else SSH_PORT
+        return await ssh_run(ip, port, root["sshPassword"], script, timeout)
+
+    async def bt_connect(self, ip: str) -> str:
+        """bt-connect.sh на станции (автопоиск + подключение пульта, фон)."""
+        return await self.op_ssh(ip, BT_CONNECT_CMD)
+
+    async def bt_remove(self, ip: str, mac: str) -> str:
+        """Отвязать пульт + свежий статус (как java btRemove)."""
+        root = self._root()
+        st = find_by_ip(root["stations"], ip)
+        if not st:
+            return f"станция не найдена: {ip}"
+        res = await self.op_ssh(ip, script_bt_remove(mac) + "\n" + script_status())
+        apply_status_sync(root, st, res, None)
+        await self._save(root)
+        return res
+
+    async def service(self, ip: str, service: str, on: bool) -> str:
+        """Вкл/выкл сервиса + свежий статус (как java serviceOn/Off)."""
+        root = self._root()
+        st = find_by_ip(root["stations"], ip)
+        if not st:
+            return f"станция не найдена: {ip}"
+        res = await self.op_ssh(ip, script_service(service, on) + "\n" + script_status())
+        apply_status_sync(root, st, res, None)
+        await self._save(root)
+        return res
+
+    async def service_remove(self, ip: str, service: str) -> str:
+        """ПОЛНОЕ удаление фичи + свежий статус (как java serviceRemove)."""
+        root = self._root()
+        st = find_by_ip(root["stations"], ip)
+        if not st:
+            return f"станция не найдена: {ip}"
+        res = await self.op_ssh(ip, script_service_remove(service) + "\n" + script_status())
+        apply_status_sync(root, st, res, None)
+        await self._save(root)
+        return res
+
+    # --- список/скан ---
+
+    async def add_station(self, ip_or_line: str) -> str:
+        """Добавить станцию по ip («*» = все найденные с рутом после скана)."""
+        root = self._root()
+        targets = self.last_scan_rooted if ip_or_line.strip() in ("*", "ALL") else [ip_or_line]
+        out: list[str] = []
+        added = 0
+        for raw in targets:
+            ip = extract_ip(raw)
+            if not ip or find_by_ip(root["stations"], ip):
+                continue
+            st = dict(EMPTY_STATION)
+            st["ip"] = ip
+            st["port"] = SSH_PORT
+            st["name"] = f"станция {ip}"
+            root["stations"].append(st)
+            out.append(f"добавлена {ip} (имя подтянется после «Обновить»)")
+            added += 1
+        await self._save(root)
+        return f"Добавлено станций: {added}\n" + "\n".join(out)
+
+    async def remove_station(self, ip: str) -> str:
+        """Убрать станцию из списка (на самой станции ничего не делается)."""
+        root = self._root()
+        before = len(root["stations"])
+        root["stations"] = [s for s in root["stations"] if s["ip"] != ip]
+        removed = before - len(root["stations"])
+        await self._save(root)
+        return (
+            f"Станция {ip} убрана из списка (на самой станции ничего не удалено)"
+            if removed
+            else f"станция не найдена: {ip}"
+        )
+
+    async def scan(self) -> str:
+        """Автопоиск в своей /24: :2222 (рут ssh) и :5555 (adb), затем ARP → MAC."""
+        base = await local_ip()
+        if not base:
+            return "ошибка: не удалось определить локальный ip"
+        prefix = base.rsplit(".", 1)[0]
+        t0 = datetime.now()
+        sem = asyncio.Semaphore(64)
+
+        async def probe(ip: str, port: int) -> bool:
+            try:
+                async with asyncio.timeout(0.7):
+                    _, writer = await asyncio.open_connection(ip, port)
+                    writer.close()
+                    return True
+            except Exception:  # noqa: BLE001 — refused/timeout = закрыт
+                return False
+
+        async def check(ip: str) -> tuple[str, bool, bool]:
+            async with sem:
+                p2 = await probe(ip, 2222)
+                p5 = await probe(ip, 5555)
+            return ip, p2, p5
+
+        hosts = await asyncio.gather(*(check(f"{prefix}.{i}") for i in range(1, 255)))
+        arp = read_arp()  # ПОСЛЕ скана: попытки connect наполняют ARP-таблицу
+        root = self._root()
+        rows: list[dict] = []
+        rooted: list[str] = []
+        for ip, p2, p5 in hosts:
+            if ip == base:
+                continue
+            mac = arp.get(ip, "")
+            if not p2 and not p5 and not mac:
+                continue  # хост не отвечает — не показываем
+            rows.append({
+                "ip": ip,
+                "mac": mac,
+                "p2": p2,
+                "p5": p5,
+                "yandex": is_yandex_mac(mac, root),
+            })
+            if p2:
+                rooted.append(ip)
+        self.last_scan_rows = rows
+        self.last_scan_rooted = rooted
+        sec = int((datetime.now() - t0).total_seconds())
+        self.last_scan_at = f"{prefix}.0/24, {sec} с"
+        summary = (
+            f"Скан {prefix}.0/24 завершён за {sec} с; "
+            f"с рутом (:2222): {len(rooted)}, устройств в ARP: {len(arp)}"
+        )
+        LOGGER.info("stations scan: rooted=%s arp=%d", rooted, len(arp))
+        return summary
+
+
+def read_arp() -> dict[str, str]:
+    """ARP-таблица хоста (/proc/net/arp): ip → mac (после скана там живые хосты)."""
+    out: dict[str, str] = {}
+    try:
+        with open("/proc/net/arp", encoding="ascii", errors="replace") as fh:
+            next(fh)  # строка заголовка
+            for line in fh:
+                parts = line.split()
+                if len(parts) < 6:
+                    continue
+                ip, _hw, flags, _tmp, _dev, mac = parts[:6]
+                if flags != "0x0" and MAC_RE.match(mac):
+                    out[ip] = mac.lower()
+    except Exception as exc:  # noqa: BLE001
+        LOGGER.warning("read /proc/net/arp error: %s", exc)
+    return out
+
+
+# ==================== страница /stations (контент для _page_shell phrases) ====================
+
+
+def _esc(text) -> str:
+    return (
+        str(text if text is not None else "")
+        .replace("&", "&amp;")
+        .replace("<", "&lt;")
+        .replace(">", "&gt;")
+        .replace('"', "&quot;")
+    )
+
+
+def _sbtn(name: str, ip: str, args: str, label: str, warn: bool = False) -> str:
+    cls = " class='btn-s danger'" if warn else " class='btn-s'"
+    return (
+        f"<form style='display:inline;padding:0;border:none;background:none' "
+        f"method='post' action=''>"
+        f"<input type='hidden' name='name' value='{_esc(name)}'>"
+        f"<input type='hidden' name='ip' value='{_esc(ip)}'>"
+        f"<input type='hidden' name='op' value='{args}'>"
+        f"<button{cls}>{label}</button></form>"
+    )
+
+
+def _service_html(st: dict, key: str, title: str) -> str:
+    """Сервисная ячейка: «работает/остановлен/не установлен» + кнопки
+    вкл/выкл/удалить (только для установленного) — порт java-ячеек сервисов."""
+    info = (st.get("services") or {}).get(key) or {}
+    ip = st.get("ip", "")
+    if not info.get("inst"):
+        return f"<span class='off'>{title}: не установлен</span>"
+    state = (
+        "<span class='ok'>работает</span>" if info.get("run") else "<span class='bad'>остановлен</span>"
+    )
+    btns = (
+        _sbtn("", ip, f"srv:{key}:off", "стоп")
+        + _sbtn("", ip, f"srv:{key}:on", "старт")
+        + _sbtn("", ip, f"srvrm:{key}", "удалить фичу", warn=True)
+    )
+    return f"<span class='srv muted'>{title}:</span> {state} {btns}"
+
+
+def _station_row(n: int, st: dict) -> str:
+    """Строка таблицы станции — №, статус, пульты, сервисы, кнопки
+    (обновить / убрать из списка)."""
+    ip = st.get("ip", "")
+    name = st.get("name") or ip
+    services = st.get("services") or {}
+    at = _esc(st.get("statusAt") or "")
+    mac = _esc(st.get("mac") or "?")
+    serial = _esc(st.get("serial") or "?")
+    room = _esc(st.get("room") or "?")
+
+    status_line = (
+        f"<span class='muted'>{at}</span> mac={mac} sn={serial} комната=<b>{room}</b>"
+    )
+    cell_status = (
+        f"<a href='http://{_esc(ip)}:8080' target='_blank'>{_esc(name)}</a> ({_esc(ip)})<br>"
+        f"{status_line}"
+    )
+
+    remotes = remotes_of(st)
+    remotes_html = _esc(str(st.get("btRemotes") or "0")) + " шт"
+    if remotes:
+        items = "".join(
+            f"<li>{_esc(mac_addr.upper() + (' ' + nm if nm else ''))} "
+            f"{_sbtn('', ip, f'btrm:{mac_addr}', 'удалить', warn=True)}</li>"
+            for mac_addr, nm in remotes.items()
+        )
+        remotes_html += f"<ul style='margin:4px 0 0 16px;padding:0'>{items}</ul>"
+        remotes_html += " " + _sbtn("", ip, "btconn", "подключить пульт")
+    bt_cell = remotes_html
+    bt_conf = str(st.get("btConf") or "")
+    if bt_conf:
+        bt_cell += f"<br><span class='muted'>bt.conf: {_esc(bt_conf)}</span>"
+    player = str(st.get("btPlayer") or "")
+    if player:
+        bt_cell += f"<br><span class='muted'>рулит плеером: <b>{_esc(player)}</b></span>"
+
+    # сервисные ячейки
+    sq = _service_html(st, "sq", "squeezelite")
+    ap = _service_html(st, "ap", "AirPlay")
+    wp = _service_html(st, "wp", "лок.команды")
+    bt = _service_html(st, "bt", "BT-пульт")
+
+    buttons = (
+        _sbtn("", ip, "upd", "обновить")
+        + _sbtn("", ip, "rm", "убрать из списка", warn=True)
+    )
+
+    return (
+        f"<tr>"
+        f"<td class='n'>{n}</td>"
+        f"<td>{cell_status}</td>"
+        f"<td>{sq}</td>"
+        f"<td>{ap}</td>"
+        f"<td>{wp}</td>"
+        f"<td>{bt}</td>"
+        f"<td>{bt_cell}</td>"
+        f"<td>{buttons}</td>"
+        f"</tr>"
+    )
+
+
+# светлые стили страницы (поверх каркаса _page_shell): таблицы станций/скана,
+# статусы ok/bad/off, кнопка-«опасная», лог операций
+PAGE_INNER_STYLE = """
+ .st td:first-child, .sc td:first-child { width:auto; font-weight:normal;
+   color:#666; text-align:right; }
+ .ok { color:#3c763d; } .bad { color:#a94442; } .off { color:#999; }
+ .muted { color:#777; } .srv { font-size:12px; }
+ button.danger { color:#a94442; border-color:#c94f44; background:#fbf0ef; }
+ pre#out { margin:0 0 16px; padding:10px 12px; background:#f6f6f6;
+   border:1px solid #ddd; white-space:pre-wrap; min-height:1em;
+   font:12px/1.5 ui-monospace,monospace; }
+ form.panel { margin:0 0 16px; }
+ form.panel button { margin-left:8px; }
+"""
+
+
+def render_page(mgr: StationsManager, root: dict, out_text: str = "") -> str:
+    """Контент вкладки «root Ястанции» (каркас с закладками строит
+    phrases._page_shell). Обновление — только по кнопке, автораундов нет."""
+    ssh_state = (
+        "<span class='ok'>asyncssh на месте</span>"
+        if SSH_OK
+        else f"<span class='bad'>asyncssh не установлен ({_esc(SSH_IMPORT_ERROR)}) — "
+        "в контейнере MA: /app/venv/bin/python -m pip install asyncssh</span>"
+    )
+    stations_html = "".join(
+        _station_row(i + 1, st) for i, st in enumerate(root["stations"])
+    )
+    scan_html = ""
+    if mgr.last_scan_rows:
+        rows = "".join(
+            f"<tr><td class='n'>{i + 1}</td>"
+            f"<td>{_esc(r['ip'])}</td>"
+            f"<td class='muted'>{_esc(r['mac'] or '?')}</td>"
+            f"<td>{'<span class=ok>рут :2222</span>' if r['p2'] else '<span class=off>-</span>'}</td>"
+            f"<td>{'adb :5555' if r['p5'] else '<span class=off>-</span>'}</td>"
+            f"<td>{'Яндекс' if r['yandex'] else ''}</td>"
+            + (
+                f"<td>{_sbtn('', r['ip'], 'add', 'добавить')}</td>"
+                if r["p2"]
+                else "<td></td>"
+            )
+            + "</tr>"
+            for i, r in enumerate(mgr.last_scan_rows)
+        )
+        scan_html = (
+            "<fieldset><legend><b>Скан сети</b> "
+            f"<small>{_esc(mgr.last_scan_at)}</small></legend>"
+            "<table class='sc'><tr><th>#</th><th>IP</th><th>MAC</th>"
+            "<th>2222</th><th>5555</th><th>OUI</th><th></th></tr>" + rows + "</table>"
+            + _sbtn("", "*", "add", "добавить все станции с рутом")
+            + "</fieldset>"
+        )
+    pwd = _esc(root.get("sshPassword") or "")
+    upd_line = (
+        f"последнее обновление: <b>{_esc(mgr.last_round_at)}</b>"
+        if mgr.last_round_at
+        else "ещё не обновлялось — жми «обновить всё»"
+    )
+    return (
+        f"<style>{PAGE_INNER_STYLE}</style>"
+        f"<p><b>root Ястанции</b> · {upd_line}. {ssh_state}.<br>"
+        "<small>Обновление — только вручную по кнопкам «обновить»/«обновить всё» "
+        "(автораундов нет): опрос станции (mac/sn/room/фичи/пульты) + полный репойнт "
+        "на адрес этого сервера с рестартом сервисов; имена/комнаты — из УДЯ по "
+        "серийнику; при переезде колонки в другую комнату — синк комнаты.</small></p>"
+        "<table class='st'>"
+        "<tr><th>#</th><th>Станция</th><th>squeezelite</th>"
+        "<th>AirPlay</th><th>лок.команды</th><th>BT-пульт</th>"
+        "<th>пульты</th><th>операции</th></tr>"
+        + (stations_html or "<tr><td colspan='8' class='muted'>список пуст — просканируй сеть</td></tr>")
+        + "</table>"
+        "<div style='margin:0 0 16px'>"
+        + _sbtn("", "", "updall", "обновить всё")
+        + _sbtn("", "", "scan", "скан сети")
+        + "</div>"
+        + scan_html
+        + f"<pre id='out'>{_esc(out_text)}</pre>"
+        "<form method='post' action='' class='panel'>"
+        f"<input type='hidden' name='op' value='pwd'>"
+        "ssh-пароль root станций: "
+        f"<input type='password' name='pwd' value='{pwd}' size='12'>"
+        "<button class='btn-s'>сохранить пароль</button></form>"
+        "<form method='post' action='' class='panel'>"
+        f"<input type='hidden' name='op' value='add'>"
+        "добавить станцию по ip: <input type='text' name='ip' size='15' placeholder='192.168.1.123'>"
+        "<button class='btn-s'>добавить</button> "
+        "<span class='muted'>формат прежний совместим: «имя;ip» или просто ip</span></form>"
+    )
+
