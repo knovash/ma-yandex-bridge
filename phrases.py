@@ -11,7 +11,9 @@
   prev, volume, toggle_music, play_pause, volume_up/volume_dn, whats_playing/title,
   switch_room, switch_here; кнопки BT-пульта: channel&value=N (каналы УДЯ 1..9),
   next_channel, prev_channel — через ctx.do_command (тот же путь, что голос УДЯ);
-- voice_say НЕ перенесён (этап 2: cookies+csrf+4 движка, см. план 2026-12-10).
+- voice_say — озвучка голосом Алисы: облачный сценарий УДЯ (alice_say.py,
+  порт YandexAliceSay sa_client, cookies CONF_YA_COOKIES + csrf quasar m-API);
+  ответ "ALICE ok"/"ERROR …" (контракт commandslistener станции).
 redirect=<path> → 302 (как в java: Таскер открывает URL из ответа).
 Запуск: из провайдера (__init__.py → PhraseServer(ctx, port)), MA в host-network,
 поэтому порт слушается прямо на хосте .112.
@@ -52,6 +54,7 @@ try:
     from . import ma_api
     from . import stations as stations_mod
     from . import ya_login
+    from . import alice_say
     from .config import (
         BUTTONS_ALL,
         BUTTONS_DEFAULT,
@@ -81,6 +84,7 @@ except ImportError:  # standalone-загрузка модуля по файлу 
     import ma_api  # type: ignore[no-redef]
     import stations as stations_mod  # type: ignore[no-redef]
     import ya_login  # type: ignore[no-redef]
+    import alice_say  # type: ignore[no-redef]
     from config import (  # type: ignore[no-redef]
         BUTTONS_ALL,
         BUTTONS_DEFAULT,
@@ -1346,7 +1350,9 @@ async def handle_phrase(ctx, params: dict) -> str:
         return await _ma_simple_text(ctx, action, params.get("player"))
 
     if action == "voice_say":
-        return "ERROR voice_say не перенесён (этап 2, план 2026-12-10) — пока только на sa_client"
+        # этап 2 готов: облачный сценарий УДЯ — колонка говорит голосом Алисы
+        # (порт YandexAliceSay sa_client; cookies — CONF_YA_COOKIES)
+        return await alice_say.voice_say(ctx, params.get("alice"), value)
     return f"ERROR unknown action: {action}"
 
 
