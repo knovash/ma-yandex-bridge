@@ -1,0 +1,450 @@
+"""Тесты навыка «Раз Два» (alice_handler.py) — порт HandleVoiceAlice sa_client.
+
+Проверки: формат ответа Диалогов (response/end_session/version + correlationId),
+рекурсивный парс command/application_id, привязка «это комната X [с колонкой Y]»
+(персист RAW-ключа alice_rooms), «выбери/включи колонку», фаззи комнат/колонок,
+что играет / какая громкость / лимит / включи артиста-альбом-канал, отказы
+(пульт/файл), fallback при исключении, маршрут /alice в yandex_handler.
+Модули грузятся по файлу вне MA-окружения (приём tests/test_phrases.py).
+Запуск: python3 tests/test_alice_handler.py  (или pytest)
+"""
+
+from __future__ import annotations
+
+import asyncio
+import importlib.util
+import json
+import sys
+from pathlib import Path
+
+BASE = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(BASE / "yandex_bridge"))  # from config import ... (standalone-режим)
+
+
+def _load(name: str):
+    spec = importlib.util.spec_from_file_location(name, BASE / "yandex_bridge" / f"{name}.py")
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[name] = module  # обязателен для fallback-импортов
+    spec.loader.exec_module(module)
+    return module
+
+
+ma_api = _load("ma_api")
+device_ids = _load("device_ids")
+context = _load("context")
+alice_handler = _load("alice_handler")
+yandex_handler = _load("yandex_handler")
+
+handle_alice = alice_handler.handle_alice
+MassBridgeContext = context.MassBridgeContext
+
+
+# --- фейки MA (как в test_phrases.py) ----------------------------------------
+
+
+class _State:
+    def __init__(self, value: str) -> None:
+        self.value = value
+
+
+class _FakePlayer:
+    def __init__(self, pid: str, name: str, playback: str = "idle",
+                 available: bool = True, volume: int = 10) -> None:
+        self.player_id = pid
+        self.name = name
+        self.available = available
+        self.volume_level = volume
+        self.playback_state = _State(playback)
+
+
+class _FakePlayers:
+    def __init__(self, players: list[_FakePlayer]) -> None:
+        self._players = {p.player_id: p for p in players}
+        self.volume_calls: list[tuple[str, int]] = []
+        self.play_calls: list[str] = []
+
+    def all_players(self) -> list[_FakePlayer]:
+        return list(self._players.values())
+
+    def get_player(self, pid: str):
+        return self._players.get(pid)
+
+    async def cmd_volume_set(self, pid: str, level: int) -> None:
+        self.volume_calls.append((pid, level))
+
+    async def cmd_play(self, pid: str) -> None:
+        self.play_calls.append(pid)
+
+
+class _FakeArtist:
+    def __init__(self, name: str, uri: str, item_id: str = "a1",
+                 provider: str = "spotify") -> None:
+        self.name = name
+        self.uri = uri
+        self.item_id = item_id
+        self.provider = provider
+
+
+class _FakeTrack:
+    def __init__(self, name: str, uri: str) -> None:
+        self.name = name
+        self.uri = uri
+
+
+class _FakeResults:
+    def __init__(self, artists=None, tracks=None, albums=None, playlists=None) -> None:
+        self.artists = artists or []
+        self.tracks = tracks or []
+        self.albums = albums or []
+        self.playlists = playlists or []
+
+
+class _FakeArtists:
+    def __init__(self, by_id: dict) -> None:
+        self._by_id = by_id
+
+    async def top_tracks(self, item_id: str, provider: str) -> list[_FakeTrack]:
+        return self._by_id.get((item_id, provider), [])
+
+
+class _FakeLibraryCtl:
+    def __init__(self, items: list) -> None:
+        self._items = items
+
+    async def library_items(self, favorite=None, **kwargs):
+        return list(self._items)
+
+
+class _FakeMusic:
+    def __init__(self, search_results: _FakeResults, top_by_id: dict,
+                 favorites: dict) -> None:
+        self.search_results = search_results
+        self.artists = _FakeArtists(top_by_id)
+        self.playlists = _FakeLibraryCtl(favorites.get("playlists", []))
+        self.radios = _FakeLibraryCtl(favorites.get("radios", []))
+        self.tracks = _FakeLibraryCtl(favorites.get("tracks", []))
+        self.albums = _FakeLibraryCtl(favorites.get("albums", []))
+
+    async def search(self, search_query, media_types=None, limit=None, **kwargs):
+        return self.search_results
+
+
+class _FakeQueue:
+    def __init__(self, current_item) -> None:
+        self.current_item = current_item
+
+
+class _FakeQueueItem:
+    def __init__(self, name: str, artist: str = "") -> None:
+        self.name = name
+        self.artist = artist
+
+
+class _FakeQueues:
+    def __init__(self) -> None:
+        self.played: list[tuple[str, object]] = []
+        self.queue: _FakeQueue | None = None
+
+    async def play_media(self, queue_id: str, media, option=None) -> None:
+        self.played.append((queue_id, media))
+
+    def get_active_queue(self, player_id: str):  # СИНХРОННЫЙ, как в MA
+        return self.queue
+
+
+class _FakeConfig:
+    """mass.config: RAW-чтение alice_rooms (как ya_cookies/stations)."""
+
+    def __init__(self) -> None:
+        self.store: dict[str, str] = {}
+
+    def get_raw_provider_config_value(self, instance_id: str, key: str, default=None):
+        return self.store.get(key, default)
+
+
+class _FakeMass:
+    def __init__(self, players: list[_FakePlayer], search_results=None,
+                 top_by_id=None, favorites=None) -> None:
+        self.players = _FakePlayers(players)
+        self.music = _FakeMusic(
+            search_results or _FakeResults(), top_by_id or {}, favorites or {}
+        )
+        self.player_queues = _FakeQueues()
+        self.config = _FakeConfig()
+
+
+class _FakeProvider:
+    def __init__(self, mass) -> None:
+        self.id_gen_uid = "409821939"
+        self.instance_id = "inst1"
+        self.mass = mass
+        self.room_calls: list[tuple[str, str]] = []
+        self.config_writes: list[tuple[str, str]] = []
+
+    def _collect_rooms(self):
+        return {"Душ": "p1", "Гараж": "p2"}
+
+    async def set_player_room(self, player_id: str, room: str) -> None:
+        self.room_calls.append((player_id, room))
+
+    def _update_config_value(self, key: str, value, encrypted=False,
+                             immediate=False) -> None:
+        self.mass.config.store[key] = str(value)
+        self.config_writes.append((key, str(value)))
+
+
+def _ctx(mass) -> MassBridgeContext:
+    return MassBridgeContext(_FakeProvider(mass))
+
+
+def _envelope(command, alice_id="AAA", correlation="c1") -> dict:
+    """Конверт облака как для вебхука Диалогов (рекурсивная структура Яндекса)."""
+    body: dict = {}
+    if command is not None:
+        body["request"] = {"type": "SimpleUtterance", "command": command}
+    if alice_id is not None:
+        body["session"] = {
+            "session_id": "s1",
+            "application": {"application_id": alice_id},
+            "user": {"user_id": "u1", "access_token": "y0_Aa"},
+        }
+    return {
+        "correlationId": correlation,
+        "request": {
+            "method": "POST",
+            "path": "/alice",
+            "headers": "content-type=[application/json]",
+            "body": json.dumps(body, ensure_ascii=False),
+        },
+    }
+
+
+def _mass() -> _FakeMass:
+    """Плееры p1 «Душ-спикер» / p2 «Гараж-спикер»; комнаты: Душ→p1, Гараж→p2."""
+    return _FakeMass([_FakePlayer("p1", "Душ-спикер"), _FakePlayer("p2", "Гараж-спикер")])
+
+
+# --- тесты -------------------------------------------------------------------
+
+
+def test_response_format_dialogs() -> None:
+    """Ответ строго в формате Диалогов: response.text/end_session + version."""
+    resp = asyncio.run(handle_alice(_envelope("помощь"), _ctx(_mass())))
+    assert resp["correlationId"] == "c1"
+    assert resp["version"] == "1.0"
+    assert resp["response"]["end_session"] is True
+    assert "Music Assistant" in resp["response"]["text"]
+    assert "payload" not in resp  # текст в payload Яндекс игнорировал (эталон)
+
+
+def test_no_command() -> None:
+    """Пустое тело/нет command → «я не поняла команду» (как в sa_client)."""
+    resp = asyncio.run(handle_alice(_envelope(None), _ctx(_mass())))
+    assert resp["response"]["text"] == "я не поняла команду"
+
+
+def test_unbound_station_prompt() -> None:
+    """Станция без привязки → подсказка «это комната …» (HandleVoiceAlice)."""
+    ctx = _ctx(_mass())
+    resp = asyncio.run(handle_alice(_envelope("что играет"), ctx))
+    assert resp["response"]["text"] == "скажите навыку: это комната и название комнаты"
+
+
+def test_bind_room_and_persist() -> None:
+    """«это комната душ» → привязка AAA→Душ в RAW-ключе + ответ с колонкой."""
+    mass = _mass()
+    ctx = _ctx(mass)
+    resp = asyncio.run(handle_alice(_envelope("это комната душ"), ctx))
+    assert resp["response"]["text"] == "это комната Душ с колонкой Душ-спикер"
+    saved = json.loads(mass.config.store["alice_rooms"])
+    assert saved == {"AAA": "Душ"}
+    # вторая фраза той же станции уже работает без повторной привязки
+    resp2 = asyncio.run(handle_alice(_envelope("какая громкость"), ctx))
+    assert resp2["response"]["text"] == "громкость 10"
+
+
+def test_bind_room_fuzzy_case() -> None:
+    """«это комната гараж» (регистр) → комната Гараж."""
+    ctx = _ctx(_mass())
+    resp = asyncio.run(handle_alice(_envelope("это комната Гараж"), ctx))
+    assert "комната Гараж" in resp["response"]["text"]
+
+
+def test_bind_room_unknown() -> None:
+    ctx = _ctx(_mass())
+    resp = asyncio.run(handle_alice(_envelope("это комната марс"), ctx))
+    assert resp["response"]["text"] == "нет такой комнаты"
+
+
+def test_bind_with_speaker() -> None:
+    """«это комната Душ с колонкой Гараж-спикер» → комната + перепривязка плеера."""
+    mass = _mass()
+    ctx = _ctx(mass)
+    resp = asyncio.run(handle_alice(
+        _envelope("это комната Душ с колонкой Гараж-спикер"), ctx))
+    assert resp["response"]["text"] == "это комната Душ с колонкой Гараж-спикер"
+    assert ctx.provider.room_calls == [("p2", "Душ")]
+    assert json.loads(mass.config.store["alice_rooms"]) == {"AAA": "Душ"}
+
+
+def test_bind_with_unknown_speaker() -> None:
+    ctx = _ctx(_mass())
+    resp = asyncio.run(handle_alice(
+        _envelope("это комната Душ с колонкой бумбокс"), ctx))
+    assert resp["response"]["text"] == "нет такой колонки"
+
+
+def test_select_speaker_in_room() -> None:
+    """«выбери колонку …» — привязка плеера к уже привязанной комнате."""
+    ctx = _ctx(_mass())
+    asyncio.run(handle_alice(_envelope("это комната Душ"), ctx))
+    resp = asyncio.run(handle_alice(_envelope("выбери колонку Гараж-спикер"), ctx))
+    assert resp["response"]["text"] == "в комнате Душ выбрана колонка Гараж-спикер"
+    assert ctx.provider.room_calls == [("p2", "Душ")]
+
+
+def test_include_speaker_plays() -> None:
+    """«включи колонку …» — привязка + play на назначенном плеере."""
+    mass = _mass()
+    ctx = _ctx(mass)
+    asyncio.run(handle_alice(_envelope("это комната Душ"), ctx))
+    resp = asyncio.run(handle_alice(_envelope("включи колонку Гараж-спикер"), ctx))
+    assert resp["response"]["text"] == "включаю колонку Гараж-спикер в комнате Душ"
+    assert mass.players.play_calls == ["p2"]
+
+
+def test_whats_playing() -> None:
+    """«что играет» — текст из очереди, префикс «MA: » убран для Алисы."""
+    mass = _mass()
+    mass.player_queues.queue = _FakeQueue(_FakeQueueItem("Personal Jesus", "Depeche Mode"))
+    mass.players._players = {
+        "p1": _FakePlayer("p1", "Душ-спикер", playback="playing"),
+        "p2": _FakePlayer("p2", "Гараж-спикер"),
+    }
+    ctx = _ctx(mass)
+    asyncio.run(handle_alice(_envelope("это комната Душ"), ctx))
+    resp = asyncio.run(handle_alice(_envelope("что играет"), ctx))
+    assert resp["response"]["text"] == "сейчас играет «Personal Jesus» — Depeche Mode"
+
+
+def test_volume_limit() -> None:
+    mass = _mass()
+    ctx = _ctx(mass)
+    asyncio.run(handle_alice(_envelope("это комната Душ"), ctx))
+    resp = asyncio.run(handle_alice(_envelope("лимит 40"), ctx))
+    assert resp["response"]["text"] == "лимит громкости 40"
+    assert mass.players.volume_calls == [("p1", 40)]
+    # «лимит» без числа → дефолт 80% (владелец, 2026-12-12)
+    resp2 = asyncio.run(handle_alice(_envelope("лимит"), ctx))
+    assert resp2["response"]["text"] == "лимит громкости 80"
+    assert mass.players.volume_calls == [("p1", 40), ("p1", 80)]
+
+
+def test_play_artist_top_tracks() -> None:
+    """«включи Depeche Mode» → топ-треки артиста (дефолт «включи X» = артист)."""
+    mass = _FakeMass(
+        [_FakePlayer("p1", "Душ-спикер"), _FakePlayer("p2", "Гараж-спикер")],
+        search_results=_FakeResults(
+            artists=[_FakeArtist("Depeche Mode", "spotify://artist/dm")]
+        ),
+        top_by_id={("a1", "spotify"): [
+            _FakeTrack("T1", "spotify://t1"), _FakeTrack("T2", "spotify://t2")
+        ]},
+    )
+    ctx = _ctx(mass)
+    asyncio.run(handle_alice(_envelope("это комната Душ"), ctx))
+    resp = asyncio.run(handle_alice(_envelope("включи Depeche Mode"), ctx))
+    assert resp["response"]["text"].startswith("играю топ-треки (2 шт.")
+    assert mass.player_queues.played == [("p1", ["spotify://t1", "spotify://t2"])]
+
+
+def test_play_album() -> None:
+    mass = _FakeMass(
+        [_FakePlayer("p1", "Душ-спикер"), _FakePlayer("p2", "Гараж-спикер")],
+        search_results=_FakeResults(
+            albums=[_FakeTrack("Music for the Masses", "spotify://album/mftm")]
+        ),
+    )
+    ctx = _ctx(mass)
+    asyncio.run(handle_alice(_envelope("это комната Душ"), ctx))
+    resp = asyncio.run(handle_alice(_envelope("включи альбом Music for the Masses"), ctx))
+    assert resp["response"]["text"] == (
+        "играю альбом «Music for the Masses» на MA-плеере комнаты"
+    )
+    assert mass.player_queues.played == [("p1", "spotify://album/mftm")]
+
+
+def test_play_favorite_channel() -> None:
+    mass = _FakeMass(
+        [_FakePlayer("p1", "Душ-спикер"), _FakePlayer("p2", "Гараж-спикер")],
+        favorites={"radios": [_FakeTrack("Европа Плюс", "radio://europa")]},
+    )
+    ctx = _ctx(mass)
+    asyncio.run(handle_alice(_envelope("это комната Душ"), ctx))
+    resp = asyncio.run(handle_alice(_envelope("включи канал Европа"), ctx))
+    assert resp["response"]["text"] == "играю радио «Европа Плюс» на MA-плеере комнаты"
+    assert mass.player_queues.played == [("p1", "radio://europa")]
+
+
+def test_remote_and_file_refusals() -> None:
+    ctx = _ctx(_mass())
+    asyncio.run(handle_alice(_envelope("это комната Душ"), ctx))
+    remote = asyncio.run(handle_alice(_envelope("где пульт"), ctx))
+    assert "LMS" in remote["response"]["text"]
+    file = asyncio.run(handle_alice(_envelope("включи файл блюз"), ctx))
+    assert "не включаю" in file["response"]["text"]
+
+
+def test_unknown_command() -> None:
+    ctx = _ctx(_mass())
+    asyncio.run(handle_alice(_envelope("это комната Душ"), ctx))
+    resp = asyncio.run(handle_alice(_envelope("свари суп"), ctx))
+    assert resp["response"]["text"] == "я не поняла команду"
+
+
+def test_fallback_on_error() -> None:
+    """Исключение в обработке → запасной текст (не None → нет client timeout)."""
+
+    class _BoomCtx:
+        provider = None
+        mass = None
+
+        @property
+        def rooms(self):
+            raise RuntimeError("boom")
+
+    resp = asyncio.run(handle_alice(_envelope("это комната Душ"), _BoomCtx()))
+    assert resp["response"]["text"] == "произошла ошибка, попробуйте позже"
+    assert resp["correlationId"] == "c1" and resp["version"] == "1.0"
+
+
+def test_yandex_handler_routes_alice() -> None:
+    """yandex_handler.handle_envelope: /alice → формат Диалогов, /v1.0 → УДЯ."""
+    ctx = _ctx(_mass())
+    resp = asyncio.run(yandex_handler.handle_envelope(_envelope("помощь"), ctx))
+    assert "response" in resp and resp["version"] == "1.0"
+    udya = asyncio.run(yandex_handler.handle_envelope({
+        "correlationId": "c2",
+        "request": {"method": "GET", "path": "/v1.0/user/devices",
+                    "headers": "", "body": "{}"},
+    }, ctx))
+    assert "payload" in udya and udya["correlationId"] == "c2"
+
+
+def test_alice_route_not_caught_by_unlink() -> None:
+    """Путь /alice/… не проваливается в УДЯ-ветку unlink."""
+    env = _envelope("помощь")
+    env["request"]["path"] = "/alice/unlink-similar"
+    resp = asyncio.run(yandex_handler.handle_envelope(env, _ctx(_mass())))
+    assert "response" in resp  # отвечает навык, а не unlink-ветка
+
+
+if __name__ == "__main__":
+    tests = [v for k, v in sorted(globals().items()) if k.startswith("test_")]
+    for t in tests:
+        t()
+    print(f"OK: {len(tests)} тестов навыка «Раз Два» (alice_handler.py) прошли")
+
+
+
+
