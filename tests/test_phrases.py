@@ -302,13 +302,13 @@ def test_whats_playing() -> None:
     mass = _FakeMass([_FakePlayer("p1", "Душ-спикер", playback="playing")])
     mass.player_queues.queue = _FakeQueue(_FakeQueueItem("Personal Jesus", "Depeche Mode"))
     text = asyncio.run(handle_phrase(_ctx(mass), {"action": "whats_playing", "room": "Душ"}))
-    assert text == "MA: сейчас играет «Personal Jesus» — Depeche Mode"
+    assert text == "сейчас играет «Personal Jesus» — Depeche Mode"
 
 
 def test_whats_playing_nothing() -> None:
     mass = _FakeMass([_FakePlayer("p1", "Душ-спикер")])
     text = asyncio.run(handle_phrase(_ctx(mass), {"action": "title", "room": "Душ"}))
-    assert text == "MA: сейчас ничего не играет"
+    assert text == "сейчас ничего не играет"
 
 
 def test_whats_playing_paused_queue() -> None:
@@ -316,7 +316,7 @@ def test_whats_playing_paused_queue() -> None:
     mass = _FakeMass([_FakePlayer("p1", "Душ-спикер", playback="paused")])
     mass.player_queues.queue = _FakeQueue(_FakeQueueItem("The Model", "Kraftwerk"))
     text = asyncio.run(handle_phrase(_ctx(mass), {"action": "whats_playing", "room": "Душ"}))
-    assert text == "MA: на паузе «The Model»"
+    assert text == "на паузе «The Model»"
 
 
 def test_ma_next_by_player_name() -> None:

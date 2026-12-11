@@ -1474,7 +1474,9 @@ async def _room_command(ctx, action: str, room: str | None, value: str | None) -
             return "ERROR ma channel step"
         return f"MA: канал {ctx.current_channel(room)}"
     if action in ("whats_playing", "whats_playing_text", "title"):
-        return await ma_api.whats_playing_text(mass, pid)
+        # «MA:» — служебный префикс ma_api, голосом станции не произносится
+        text = await ma_api.whats_playing_text(mass, pid)
+        return re.sub(r"^MA:\s*", "", text, count=1)
     if action == "switch_here":
         return await _switch_transfer(ctx, room)
     if action == "switch_room":
