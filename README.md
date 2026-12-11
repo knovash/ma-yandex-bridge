@@ -75,20 +75,20 @@ CONTAINER=music-assistant-server ./install.sh
 - Подключение BT‑пульта к рутованной Яндекс станции для управления плеером MA
   (G20S PRO, ATV Remote 3, BPR2S)
 - Автоматическая синхронизация колонок при включении — группы MA
-  <font color="red">**TODO**</font> (сейчас вкл = join к играющей группе)
+  ![TODO](https://img.shields.io/badge/TODO-red) (сейчас вкл = join к играющей группе)
 - Озвучивание ответа «Что играет» голосом Алисы / Piper —
-  <font color="red">**TODO**</font> (cookies уже собираются, voice_say — этап 2)
+  ![TODO](https://img.shields.io/badge/TODO-red) (cookies уже собираются, voice_say — этап 2)
 - Ограничение максимальной громкости при включении, громкость по времени суток —
-  <font color="red">**TODO**</font>
+  ![TODO](https://img.shields.io/badge/TODO-red)
 - Быстрое включение из Spotify через Поделиться → Скопировать —
-  <font color="red">**TODO**</font>
+  ![TODO](https://img.shields.io/badge/TODO-red)
 - Управление с телефона виджетами Tasker — работает через `/cmd`
   (проект виджетов — в репозитории lyrion‑моста)
-- Голосовой поиск с пульта (Yandex SST) — <font color="red">**TODO**</font>
+- Голосовой поиск с пульта (Yandex SST) — ![TODO](https://img.shields.io/badge/TODO-red)
 - Передача голосовых и звуковых уведомлений на колонки —
-  <font color="red">**TODO**</font> (voice_say — этап 2)
+  ![TODO](https://img.shields.io/badge/TODO-red) (voice_say — этап 2)
 - Управление голосовым навыком «раз два» — реализовано, подключение в процессе
-  <font color="red">**TODO**</font>
+  ![TODO](https://img.shields.io/badge/TODO-red)
 
 ## Голосовое управление устройством УДЯ «музыка»
 
@@ -97,7 +97,7 @@ CONTAINER=music-assistant-server ./install.sh
 - **«Алиса, выключи музыку»** — Остановит воспроизведение на колонке в комнате;
   если колонка была в группе, остальные комнаты продолжат играть.
 - **«Алиса, выключи музыку везде»** — Остановит воспроизведение на всех
-  устройствах Музыка — <font color="red">**TODO**</font>
+  устройствах Музыка — ![TODO](https://img.shields.io/badge/TODO-red)
 - **«Алиса, переключи сюда»** — Перенесёт воспроизведение на колонку MA в этой
   комнате (источник встанет на паузу); если ничего не играет — включит
   последнюю очередь этой комнаты.
@@ -112,8 +112,8 @@ CONTAINER=music-assistant-server ./install.sh
 - **«Алиса, вместе»** — Вернёт плеер в группу (к играющей).
 - **«Алиса, повтор»** / **«Алиса, рандом»** — Включит/выключит повтор и
   случайный порядок.
-- **«Алиса, добавь в избранное»** — <font color="red">**TODO**</font>
-- **«Алиса, подключи пульт»** — <font color="red">**TODO**</font>
+- **«Алиса, добавь в избранное»** — ![TODO](https://img.shields.io/badge/TODO-red)
+- **«Алиса, подключи пульт»** — ![TODO](https://img.shields.io/badge/TODO-red)
   (BT‑пульт подключается на станции, см. раздел про рут)
 
 ![команды устройства «музыка»](img/device_commands.png)
@@ -122,7 +122,7 @@ CONTAINER=music-assistant-server ./install.sh
 
 «раз два» — имя для активации навыка.
 
-> <font color="red">**TODO**</font> — в MA‑версии навык уже реализован
+> ![TODO](https://img.shields.io/badge/TODO-red) — в MA‑версии навык уже реализован
 > (обработчик `/alice`), публикация и привязка навыка — в процессе.
 
 - **«Алиса, скажи раз два, включи Kraftwerk»** — Найдёт исполнителя Kraftwerk
@@ -134,7 +134,7 @@ CONTAINER=music-assistant-server ./install.sh
   Избранном MA по названию (русский запрос понимает английские названия:
   «саммер джаз» → Summer Jazz, «смуз джаз» → Smooth Jazz).
 - **«Алиса, скажи раз два, включи файл меззанин»** — поиск по локальным файлам —
-  <font color="red">**TODO**</font>
+  ![TODO](https://img.shields.io/badge/TODO-red)
 - **«Алиса, скажи раз два, что играет»** — Алиса ответит название трека и громкость.
 - **«Алиса, скажи раз два, какая громкость»** — Алиса ответит текущую громкость.
 
@@ -168,7 +168,7 @@ SSH, отключение OTA, слушатель whatplays и (опционал
 | OTA-off (`yandex-noupdate.sh`) | Яндекс не затирает рут обновлениями прошивки (подмена OTA-ключа + заглушка апдейтера; обратимо через `restore`) |
 | whatplays (`S97whatplays`) | локальные голосовые фразы без навыка и облака — раздел ниже |
 | AirPlay 2 (опция, `airplay.sh`) | приём звука с iPhone (shairport-sync + nqptp + avahi через Entware) |
-| squeezelite (`S98squeeze`) | станция как плеер LMS — <font color="red">**TODO**</font> для MA: станция подключается к MA своими протоколами (AirPlay и др.) |
+| squeezelite (`S98squeeze`) | станция как плеер LMS — ![TODO](https://img.shields.io/badge/TODO-red) для MA: станция подключается к MA своими протоколами (AirPlay и др.) |
 
 > ⚠️ Рут — на свой риск: сброс колонки отвязывает аккаунт, неудачная прошивка
 > может окирпичить устройство. Всё только со своими устройствами в своей сети.
@@ -239,7 +239,7 @@ ssh -p 2222 root@<IP>
 
 Арбитраж звука (музыка ставится на паузу, пока Алиса слушает/говорит) работает
 на LMS‑плеере станции (squeezelite `-C 1`) —
-<font color="red">**TODO**</font> для MA‑плеера станции.
+![TODO](https://img.shields.io/badge/TODO-red) для MA‑плеера станции.
 
 ### Почему локальные фразы лучше голосового навыка «раз два»
 
@@ -257,7 +257,7 @@ ssh -p 2222 root@<IP>
 
 В приложении Spotify: **⋮ → Поделиться → Копировать ссылку** у трека, альбома,
 плейлиста или артиста — и через секунду он заиграет на выбранном плеере.
-<font color="red">**TODO**</font> — приём ссылки в MA‑провайдер пока не
+![TODO](https://img.shields.io/badge/TODO-red) — приём ссылки в MA‑провайдер пока не
 перенесён (есть в LMS‑версии).
 
 ## Управление с телефона виджетами Tasker
@@ -272,7 +272,7 @@ ssh -p 2222 root@<IP>
 - текстовый виджет состояния всех плееров
 - текстовый виджет плейлиста
 - отправка голосового сообщения на колонку —
-  <font color="red">**TODO**</font> (voice_say — этап 2)
+  ![TODO](https://img.shields.io/badge/TODO-red) (voice_say — этап 2)
 
 ![виджеты Tasker](img/tasker_widgets.png)
 ![избранное в Tasker](img/tasker_favorites.png)
@@ -280,7 +280,7 @@ ssh -p 2222 root@<IP>
 
 ## Управление с голосового пульта
 
-<font color="red">**TODO**</font> — python‑скрипты пульта (`btremote.py`,
+![TODO](https://img.shields.io/badge/TODO-red) — python‑скрипты пульта (`btremote.py`,
 `voice.py`) не перенесены в MA‑версию (есть в LMS‑версии, там тоже в статусе
 доработки). Кнопки BT‑пульта при этом работают — см. раздел BT‑пульта выше.
 
@@ -298,7 +298,7 @@ ssh -p 2222 root@<IP>
 - 🔼 / 🔽 — previous / next channel
 - 1️⃣ … 9️⃣ — каналы №1–№9
 
-<font color="red">**TODO**</font>: 🎤 голосовой поиск · ⏮️ rewind 20s ·
+![TODO](https://img.shields.io/badge/TODO-red): 🎤 голосовой поиск · ⏮️ rewind 20s ·
 ⏭️ forward 20s · ⏹ stop all · **Del** «что играет» голосом · 🏠 «переключи
 сюда» из Spotify с телефона · **Pg+** переключение пульта на следующую колонку.
 
@@ -309,7 +309,7 @@ ssh -p 2222 root@<IP>
 Если использовать пульт в комнате далеко от сервера, можно использовать
 orangePiZero как репитер для пульта (`squeeze_remote/btremote.py`, `voice.py`).
 
-<font color="red">**TODO**</font> — скрипты репитера пока в репозитории
+![TODO](https://img.shields.io/badge/TODO-red) — скрипты репитера пока в репозитории
 [LMS-моста](https://github.com/knovash/lyrion-yandex-bridge) (squeeze-alice).
 
 ![orangePiZero — репитер пульта](img/orange.jpg)
@@ -321,7 +321,7 @@ orangePiZero как репитер для пульта (`squeeze_remote/btremote
 tvQuickActions, команды уходят на `/cmd` моста — работает с MA-версией:
 
 - mute — play/pause
-- mute (double) — stop all <font color="red">**TODO**</font>
+- mute (double) — stop all ![TODO](https://img.shields.io/badge/TODO-red)
 - mute (long) — каналы/избранное
 - menu (long) — виртуальный dpad tvQuickActions для громкости и треков
 
@@ -336,7 +336,7 @@ tvQuickActions, команды уходят на `/cmd` моста — рабо�
 аккаунта Яндекса, лимит 100 символов) и **Piper (local)** (офлайн-нейро-TTS
 на сервере, русский голос irina).
 
-<font color="red">**TODO**</font> — в MA-версии пока не работает: задел готов
+![TODO](https://img.shields.io/badge/TODO-red) — в MA-версии пока не работает: задел готов
 (cookies собираются кнопкой «Войти по коду с телефона» на `:8888/ya_cookies`),
 сам voice_say и Piper — этап 2.
 
