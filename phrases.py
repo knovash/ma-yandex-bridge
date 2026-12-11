@@ -41,6 +41,7 @@ import asyncio
 import html as html_mod
 import logging
 import re
+import socket
 import time
 import uuid
 
@@ -397,17 +398,23 @@ class PhraseServer:
             cookies_cell = (
                 "<span style='color:green'>connected</span> "
                 f"<small>{html_mod.escape(_cookie_names(raw_cookies))}</small>"
+                "<small style='color:#888'> — для озвучивания голосовых "
+                "уведомлений голосом Алисы</small>"
             )
         elif raw_cookies and raw_cookies != "---":
             cookies_cell = (
                 f"<span style='color:red'>недостаточно (не хватает: "
                 f"{html_mod.escape(', '.join(cookies_missing))})</span> "
                 "<a class=btn href='/ya_cookies'>Получить cookies</a>"
+                "<small style='color:#888'> — для озвучивания голосовых "
+                "уведомлений голосом Алисы</small>"
             )
         else:
             cookies_cell = (
                 "<span style='color:red'>не заданы</span> "
                 "<a class=btn href='/ya_cookies'>Получить cookies</a>"
+                "<small style='color:#888'> — для озвучивания голосовых "
+                "уведомлений голосом Алисы</small>"
             )
         # комнаты аккаунта УДЯ (пул для выпадающих списков); API не ответил —
         # комнаты, у которых уже есть привязки

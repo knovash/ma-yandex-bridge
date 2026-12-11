@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import html as html_mod
 import logging
+import socket
 from typing import TYPE_CHECKING
 
 from aiohttp import web
@@ -57,6 +58,24 @@ if TYPE_CHECKING:
     from music_assistant_models.provider import ProviderManifest
 
     from .context import MassBridgeContext
+
+
+def _detect_lan_ip() -> str:
+    """LAN-IP машины с MA — для ссылки «Settings» на мост (без хардкода).
+
+    UDP-connect к внешнему адресу пакеты не отправляет — ОС просто выбирает
+    маршрут, getsockname() возвращает IP интерфейса по умолчанию. MA в
+    host-network → это LAN-IP хоста. Любой сбой → 127.0.0.1.
+    """
+    try:
+        sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        try:
+            sock.connect(("8.8.8.8", 80))
+            return str(sock.getsockname()[0])
+        finally:
+            sock.close()
+    except Exception:  # noqa: BLE001 — страница не должна падать
+        return "127.0.0.1"
 
 LOGGER = logging.getLogger(__name__)
 
@@ -162,7 +181,7 @@ class YandexBridgeProvider(PluginProvider):
             phrases_port = int(raw_port) if raw_port is not None else 8888
         except Exception:  # noqa: BLE001 — конфиг ещё не загружен/кривое значение
             phrases_port = 8888
-        bridge_url = f"http://localhost:{phrases_port if phrases_port > 0 else 8888}"
+        bridge_url = f"http://{_detect_lan_ip()}:{phrases_port if phrases_port > 0 else 8888}"
         entries.append(
             ConfigEntry(
                 key="bridge_settings_link",
