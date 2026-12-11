@@ -162,7 +162,7 @@ class YandexBridgeProvider(PluginProvider):
             phrases_port = int(raw_port) if raw_port is not None else 8888
         except Exception:  # noqa: BLE001 — конфиг ещё не загружен/кривое значение
             phrases_port = 8888
-        bridge_url = f"http://192.168.1.112:{phrases_port if phrases_port > 0 else 8888}"
+        bridge_url = f"http://localhost:{phrases_port if phrases_port > 0 else 8888}"
         entries.append(
             ConfigEntry(
                 key="bridge_settings_link",
