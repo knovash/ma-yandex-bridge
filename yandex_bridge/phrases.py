@@ -41,6 +41,7 @@ from __future__ import annotations
 
 import asyncio
 import html as html_mod
+import json
 import logging
 import re
 import socket
@@ -66,6 +67,7 @@ try:
         CONF_REMOTE_VOLUME_STEP,
         CONF_YANDEX_UID,
         DEFAULT_CHANNEL_SOURCE,
+        radio_order_key,
         DEFAULT_CLOUD_URL,
         KNOWN_ROOMS,
         REMOTE_VOLUME_STEP_DEFAULT,
@@ -96,6 +98,7 @@ except ImportError:  # standalone-загрузка модуля по файлу 
         CONF_REMOTE_VOLUME_STEP,
         CONF_YANDEX_UID,
         DEFAULT_CHANNEL_SOURCE,
+        radio_order_key,
         DEFAULT_CLOUD_URL,
         KNOWN_ROOMS,
         REMOTE_VOLUME_STEP_DEFAULT,
@@ -298,6 +301,8 @@ class PhraseServer:
         app.router.add_get("/auth", self._handle_auth)
         app.router.add_post("/rooms", self._handle_room_set)
         app.router.add_post("/channels", self._handle_channel_set)
+        app.router.add_post("/jsonrpc.js", self._handle_jsonrpc)
+        app.router.add_get("/jsonrpc.js", self._handle_jsonrpc)
         app.router.add_post("/buttons", self._handle_player_buttons)
         app.router.add_post("/settings_buttons_save", self._handle_buttons_save)
         app.router.add_post("/ya_qr_start", self._handle_ya_qr_start)
@@ -1258,6 +1263,65 @@ class PhraseServer:
                 LOGGER.info("rooms (sim): %s → «%s»; комнаты: %s", player_id, room, dict(self.ctx.rooms))
         raise web.HTTPFound(back)
 
+    async def _handle_jsonrpc(self, request: web.Request) -> web.Response:
+        """POST/GET /jsonrpc.js — СОВМЕСТИМОСТЬ с LMS slim.request для Tasker.
+
+        Tasker v50 тянет список избранного напрямую из LMS: POST /jsonrpc.js
+        {"id":…,"method":"slim.request","params":["<player>",
+        ["favorites","items","0","<count>","want_url:1"]]} и парсит
+        result.loop_loop[].name; выбор пункта играет штатный
+        /cmd?action=channel&player=…&value=<индекс>. Здесь отдаём тот же
+        формат: result.loop_loop ≤20 записей текущего «Источник каналов»
+        (Shortcuts | Favorite Radio). Прочие методы LMS не поддерживаются.
+        """
+        body: dict = {}
+        if request.can_read_body:
+            try:
+                loaded = await request.json()
+                if isinstance(loaded, dict):
+                    body = loaded
+            except Exception:  # noqa: BLE001 — мусорное тело не роняет эндпоинт
+                body = {}
+        rid = body.get("id") if isinstance(body, dict) else None
+        params = body.get("params") if isinstance(body, dict) else None
+        cmdlist = params[1] if isinstance(params, list) and len(params) > 1 else []
+        if not isinstance(cmdlist, list):
+            cmdlist = []
+        low = [str(x).lower() for x in cmdlist]
+        # slim.request favorites: ["favorites", "items", "<start>", "<count>", …]
+        nums = [int(x) for x in low if x.isdigit()]
+        start = nums[0] if nums else 0
+        count = nums[1] if len(nums) > 1 else 20
+        count = max(1, min(20, count))
+
+        loop: list[dict] = []
+        if "favorites" in low and "items" in low:
+            try:
+                items = await ma_api.channel_list(
+                    self.ctx.mass,
+                    source=self._current_channel_source(),
+                    order_by=radio_order_key(
+                        getattr(self.ctx.provider, "radio_order", None)
+                    ),
+                    limit=20,
+                )
+                loop = [
+                    {
+                        "name": str(getattr(it, "name", "") or ""),
+                        "url": str(getattr(it, "uri", "") or ""),
+                    }
+                    for it in items[start:start + count]
+                ]
+            except Exception as exc:  # noqa: BLE001 — отдаём пустой список
+                LOGGER.warning("jsonrpc favorites failed: %s", exc)
+        return web.json_response(
+            {
+                "id": rid,
+                "result": {"loop_loop": loop, "count": len(loop)},
+                "params": params if isinstance(params, list) else [],
+            }
+        )
+
     async def _handle_channel_set(self, request: web.Request) -> web.Response:
         """POST /channels — источник каналов УДЯ 1–9 (форма на странице статуса).
 
@@ -1317,6 +1381,18 @@ async def handle_phrase(ctx, params: dict) -> str:
     action = (params.get("action") or "").strip()
     if not action:
         return "BAD REQUEST NO ACTION IN QUERY"
+
+    # --- Tasker-эндпоинты (без привязки к комнате) ---
+    if action == "stop_all":
+        return await _stop_all_text(ctx)
+    if action == "spotify_link":
+        return await _spotify_link_text(ctx, params)
+    if action == "get_playlist":
+        return _tasker_playlist_text(ctx, params)
+    if action == "get_refresh_json":
+        return json.dumps(
+            await _tasker_refresh_data(ctx, params), ensure_ascii=False
+        )
     room = (params.get("room") or "").strip() or None
     value = params.get("value")
     if value is not None:
@@ -1615,3 +1691,190 @@ async def _volume_step_text(ctx, ref: str | None, action: str) -> str:
         return "ERROR ma volume_set"
     p = ctx.mass.players.get_player(pid)
     return f"ma volume {cur}→{level} OK ({p.name if p else pid})"
+
+
+# --- Tasker-эндпоинты (порт sa_client Tasker.java / CommandsWith*) ----------
+
+# ссылка из «Поделиться» Spotify: open.spotify.com/<тип>/<id> или spotify:<тип>:<id>
+_SPOTIFY_LINK_RE = re.compile(
+    r"(?:open\.spotify\.com/(?:intl-[a-z]{2}/)?(track|album|playlist|artist)/([A-Za-z0-9]+)"
+    r"|spotify:(track|album|playlist|artist):([A-Za-z0-9]+))",
+    re.IGNORECASE,
+)
+_SPOTIFY_LABELS = {
+    "track": "трек",
+    "album": "альбом",
+    "playlist": "плейлист",
+    "artist": "артиста",
+}
+
+
+async def _stop_all_text(ctx) -> str:
+    """stop_all: пауза всех привязанных комнат (java CommandsWithoutPlayer)."""
+    rooms = dict(ctx.rooms)
+    if not rooms:
+        return "MA: комнат не найдено"
+    done = 0
+    for room in rooms:
+        try:
+            # on=False = пауза ( Ungroup при группе), как «выключи музыку»
+            if await ctx.do_command(room, "on", False, False):
+                done += 1
+        except Exception as exc:  # noqa: BLE001 — идём дальше по комнатам
+            LOGGER.warning("stop_all %s failed: %s", room, exc)
+    if not done:
+        return "MA: никого не удалось остановить"
+    return f"MA: пауза на {done}/{len(rooms)}"
+
+
+async def _spotify_link_text(ctx, params: dict) -> str:
+    """spotify_link: ссылка из «Поделиться» Spotify → play_media по uri.
+    Плеер: player= (id/имя) или room= (комната УДЯ)."""
+    ref = str(params.get("player") or params.get("room") or "").strip()
+    pid = _player_ref(ctx, ref) if ref else None
+    if not pid and ref:
+        pid = ctx.resolve_player_id(ref) if ref in ctx.rooms else None
+    if not pid:
+        return f"ERROR: плеер не найден ({ref or 'player не задан'})"
+    m = _SPOTIFY_LINK_RE.search(str(params.get("value") or ""))
+    if not m:
+        return "ERROR: в value нет ссылки Spotify"
+    kind = (m.group(1) or m.group(3)).lower()
+    item_id = m.group(2) or m.group(4)
+    uri = f"spotify:{kind}:{item_id}"
+    label = _SPOTIFY_LABELS.get(kind, kind)
+    ok = await ma_api.play_media(ctx.mass, pid, uri)
+    if not ok:
+        return "ERROR ma play_media"
+    return f"MA: играю {label} по ссылке"
+
+
+def _tasker_playlist_text(ctx, params: dict) -> str:
+    """get_playlist: текст плейлиста для виджета Tasker (порт forTaskerPlaylist):
+    «N. Исполнитель — Трек», «>» у текущей позиции, запятые из названий
+    убраны (в Tasker запятая = разделитель строк), окно value строк вокруг
+    текущей (по умолчанию 10), «empty»/«no player» если ничего."""
+    ref = str(params.get("player") or params.get("room") or "").strip()
+    pid = _player_ref(ctx, ref) if ref else None
+    if not pid and ref:
+        pid = ctx.resolve_player_id(ref) if ref in ctx.rooms else None
+    if not pid:
+        return "no player"
+    try:
+        lines = max(1, int(str(params.get("value") or "10")))
+    except ValueError:
+        lines = 10
+    try:
+        queue = ctx.mass.player_queues.get_active_queue(pid)  # СИНХРОННЫЙ (MA)
+    except Exception:  # noqa: BLE001
+        queue = None
+    items = list(getattr(queue, "items", None) or [])
+    if not items:
+        return "empty"
+    cur = getattr(queue, "current_item", None)
+    cur_uri = getattr(cur, "uri", None)
+    rows = []
+    cur_i = -1
+    for i, it in enumerate(items):
+        title = str(getattr(it, "name", "") or "").replace(",", " ")
+        rows.append(f"{i + 1}. {title}")
+        if (cur is not None and it is cur) or (
+            cur_uri and getattr(it, "uri", None) == cur_uri
+        ):
+            cur_i = i
+    if 0 <= cur_i < len(rows):
+        rows[cur_i] = ">" + rows[cur_i]
+    if lines < len(rows):
+        start = max(0, min(cur_i, len(rows) - lines))
+        rows = rows[start:start + lines]
+    return ",".join(rows)
+
+
+def _mode_str(player) -> str:
+    st = getattr(getattr(player, "playback_state", None), "value",
+                 getattr(player, "playback_state", None))
+    return {"playing": "play", "paused": "pause"}.get(str(st), "stop")
+
+
+def _current_track_title(ctx, pid: str) -> str:
+    """«Исполнитель — Трек» текущего элемента очереди (для NOWPLAYING)."""
+    try:
+        queue = ctx.mass.player_queues.get_active_queue(pid)  # СИНХРОННЫЙ (MA)
+    except Exception:  # noqa: BLE001
+        return ""
+    it = getattr(queue, "current_item", None) if queue else None
+    if it is None:
+        return ""
+    name = str(getattr(it, "name", "") or "")
+    artist = str(getattr(it, "artist", "") or "")
+    return f"{name} — {artist}" if artist else name
+
+
+async def _tasker_refresh_data(ctx, params: dict) -> dict:
+    """get_refresh_json — JSON-состояние для виджетов Tasker
+    (порт forTaskerWidgetsRefreshJson/forTaskerWidgetsIcons)."""
+    ref = str(params.get("player") or params.get("room") or "").strip()
+    try:
+        lines = max(1, int(str(params.get("value") or "10")))
+    except ValueError:
+        lines = 10
+    rooms = dict(ctx.rooms)
+    players = _all_players(ctx)
+    by_id = {p.player_id: p for p in players}
+
+    covered = set(rooms.values())
+    icons = list(rooms.keys())
+    icons += [p.name for p in players
+              if p.player_id not in covered and p.name not in set(icons)]
+    names_l: list[str] = []
+    modes_l: list[str] = []
+    syncs_l: list[str] = []
+    seps_l: list[str] = []
+    for icon in icons:
+        room_pid = rooms.get(icon)
+        p = by_id.get(room_pid) if room_pid else None
+        if p is None:
+            p = next((x for x in players if x.name == icon), None)
+        if p is None:
+            names_l.append(icon)
+            modes_l.append("null")
+            syncs_l.append("false")
+            seps_l.append("null")
+            continue
+        sync = bool(getattr(p, "synced_to", None))
+        names_l.append(icon)  # ROOMSPLAYERS — имена иконок (комнаты УДЯ + плееры)
+        modes_l.append(_mode_str(p))
+        syncs_l.append("true" if sync else "false")
+        seps_l.append("false" if sync else "true")
+
+    playing = [p.name for p in players if _mode_str(p) == "play"]
+    stopped = [p.name for p in players if _mode_str(p) != "play"]
+
+    # выбранный плеер: player=/room= → иначе первая играющая → иначе первая комната
+    pid = _player_ref(ctx, ref) if ref else None
+    if not pid and ref:
+        pid = ctx.resolve_player_id(ref) if ref in rooms else None
+    if not pid:
+        playing_pids = [p.player_id for p in players if _mode_str(p) == "play"]
+        pid = (playing_pids or [None])[0] or (next(iter(rooms.values()), None) if rooms else None)
+    player = by_id.get(pid) if pid else None
+    p_name = str(getattr(player, "name", "") or "") if player else (ref or "unknown")
+    p_volume = str(int(getattr(player, "volume_level", 0) or 0)) if player else "0"
+    p_mode = _mode_str(player) if player else "stop"
+    p_room = next((r for r, p2 in rooms.items() if p2 == pid), ref or "")
+    title = _current_track_title(ctx, pid) if pid else ""
+
+    return {
+        "PLAYLIST": _tasker_playlist_text(ctx, {"player": p_name or ref, "value": str(lines)}),
+        "PLAYERS_PLAY": ",".join(playing) or "all players stop",
+        "PLAYERS_STOP": ",".join(stopped) or "all players play",
+        "ROOMSPLAYERS": ",".join(names_l),
+        "MODES": ",".join(modes_l),
+        "SYNCS": ",".join(syncs_l),
+        "SEPARATES": ",".join(seps_l),
+        "NOWPLAYING": title,
+        "NOWPLAYINGTV": f"{p_name} - {p_volume} - {p_mode} - {title}",
+        "CURRENTVOLUME": p_volume,
+        "CURRENTPLAYER": p_name,
+        "CURRENTROOM": p_room,
+    }
