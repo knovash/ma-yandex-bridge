@@ -108,6 +108,11 @@ CONF_YA_COOKIES = "ya_cookies"
 
 # префикс per-player ключа «Действия вкл/выкл» (паритет createButtons у плеера
 # sa_client: кнопки создаются в комнатах, где есть плеер с включённым флагом)
+# RAW-ключ «Отдельно» per-плеер: JSON {player_id: true} — пользовательский
+# флаг «Отдельно» (SEPARATES для Tasker-refresh; паритет player.separate sa_client).
+# Дефолт false; меняется кнопками «Отдельно/Вместе» и /cmd separate_on/off.
+CONF_SEPARATES = "separates"
+
 CONF_BUTTONS_PLAYER_PREFIX = "buttons_"
 
 # шаг громкости (в %) кнопок Vol+/Vol− BT-пульта — глобально для всех пультов,

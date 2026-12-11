@@ -141,11 +141,29 @@ class _FakeMass:
         self.music = _FakeMusic(radios)
         self.webserver = _FakeWebserver(shortcuts or [])
         self.player_queues = _FakeQueues(queue_items, queue_current)
+        self.config = _FakeConfig()
+
+
+class _FakeConfig:
+    """mass.config: RAW-хранилище (separates и пр.)."""
+
+    def __init__(self) -> None:
+        self.store: dict[str, str] = {}
+
+    def get_raw_provider_config_value(self, instance_id: str, key: str, default=None):
+        return self.store.get(key, default)
 
 
 class _FakeProvider:
-    def __init__(self, channel_source: str | None = None) -> None:
+    def __init__(self, channel_source: str | None = None,
+                 store: dict | None = None) -> None:
         self.channel_source = channel_source
+        self.instance_id = "inst1"
+        self.store = store if store is not None else {}
+
+    def _update_config_value(self, key: str, value, encrypted: bool = False,
+                             immediate: bool = False) -> None:
+        self.store[key] = str(value)
 
 
 class _FakeCtx:
@@ -365,6 +383,69 @@ def test_yandex_handler_ignores_tasker_routes() -> None:
                     "headers": "", "body": "{}"},
     }, _FakeCtx(_FakeMass([]))))
     assert resp is None, "УДЯ-конверт /jsonrpc.js не маршрутизируется"
+
+
+
+
+
+# --- separates: пользовательский флаг «Отдельно» (RAW-ключ separates) -------
+
+
+def _ctx_with_store():
+    mass = _FakeMass([
+        _FakePlayer("p1", "Душ-спикер", playback="playing", volume=30),
+        _FakePlayer("p2", "Гараж-спикер", playback="paused"),
+    ])
+    ctx = _FakeCtx(mass)
+    return mass, ctx
+
+
+def test_separates_default_false() -> None:
+    """Дефолт: пользователь ничего не менял → SEPARATES false у всех."""
+    ctx = _FakeCtx(_FakeMass([
+        _FakePlayer("p1", "Душ-спикер", playback="playing"),
+        _FakePlayer("p2", "Гараж-спикер", playback="paused"),
+    ]))
+    raw = asyncio.run(handle_phrase(ctx, {
+        "action": "get_refresh_json", "player": "Душ", "value": "10",
+    }))
+    data = json.loads(raw)
+    assert data["SEPARATES"] == "false,false", "дефолт false, не из состояния группы"
+
+
+def test_separate_on_off_flow() -> None:
+    """«отдельно» → флаг p1=true (persist) + SEPARATES true,false;
+    «вместе» → флаг false. Отдельно также разгруппировывает."""
+    mass = _FakeMass([
+        _FakePlayer("p1", "Душ-спикер", playback="playing"),
+        _FakePlayer("p2", "Гараж-спикер", playback="paused"),
+    ])
+    provider = _FakeProvider(channel_source=None, store=mass.config.store)
+    ctx = _FakeCtx(mass)
+    ctx.provider = provider
+    asyncio.run(handle_phrase(ctx, {"action": "separate_on", "player": "Душ"}))
+    assert json.loads(mass.config.store["separates"]) == {"p1": True}
+    raw = asyncio.run(handle_phrase(ctx, {
+        "action": "get_refresh_json", "player": "Душ", "value": "10",
+    }))
+    assert json.loads(raw)["SEPARATES"] == "true,false"
+    asyncio.run(handle_phrase(ctx, {"action": "separate_off", "player": "Душ"}))
+    raw = asyncio.run(handle_phrase(ctx, {
+        "action": "get_refresh_json", "player": "Душ", "value": "10",
+    }))
+    assert json.loads(raw)["SEPARATES"] == "false,false"
+
+
+def test_separate_on_by_room_and_persist_shape() -> None:
+    """room= тоже резолвится; в хранилище только имя RAW-ключа separates."""
+    mass = _FakeMass([
+        _FakePlayer("p1", "Душ-спикер"), _FakePlayer("p2", "Гараж-спикер"),
+    ])
+    provider = _FakeProvider(channel_source=None, store=mass.config.store)
+    ctx = _FakeCtx(mass)
+    ctx.provider = provider
+    asyncio.run(handle_phrase(ctx, {"action": "separate_on", "room": "Гараж"}))
+    assert json.loads(mass.config.store["separates"]) == {"p2": True}
 
 
 if __name__ == "__main__":

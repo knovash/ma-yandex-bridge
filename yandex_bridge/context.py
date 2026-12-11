@@ -9,6 +9,7 @@
 
 from __future__ import annotations
 
+import json
 import logging
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
@@ -20,6 +21,7 @@ try:
         BUTTONS_VOLUME_STEP,
         channel_source,
         radio_order_key,
+        CONF_SEPARATES,
     )
 except ImportError:  # standalone-загрузка модуля по файлу (tests, scripts/local_run.py)
     import ma_api  # type: ignore[no-redef]
@@ -29,6 +31,7 @@ except ImportError:  # standalone-загрузка модуля по файлу 
             BUTTONS_VOLUME_STEP,
             channel_source,
             radio_order_key,
+            CONF_SEPARATES,
         )
     except ImportError:  # пофайловая загрузка без sys.path на yandex_bridge
         import importlib.util
@@ -55,6 +58,47 @@ except ImportError:  # standalone-загрузка модуля по файлу 
     from device_ids import action_device_id, music_device_id  # type: ignore[no-redef]
 
 LOGGER = logging.getLogger(__name__)
+
+
+def load_separates(ctx) -> dict[str, bool]:
+    """RAW-ключ `separates` → {player_id: bool} — пользовательский флаг
+    «Отдельно» (SEPARATES для Tasker-refresh; паритет player.separate sa_client).
+    Дефолт — false (пользователь ничего не менял). RAW-ключ безопасен без
+    ConfigEntry (правило CLINE.md 2026-12-11)."""
+    raw = None
+    provider = getattr(ctx, "provider", None)
+    if provider is not None:
+        try:
+            raw = ctx.mass.config.get_raw_provider_config_value(
+                provider.instance_id, CONF_SEPARATES
+            )
+        except Exception as exc:  # noqa: BLE001
+            LOGGER.warning("separates: чтение не удалось: %s", exc)
+    if raw is None:
+        raw = getattr(ctx, "_separates_raw", None)  # sim/standalone
+    try:
+        data = json.loads(str(raw or "") or "{}")
+    except (TypeError, ValueError):
+        LOGGER.warning("separates: мусор в значении — считаю пустым")
+        data = {}
+    if not isinstance(data, dict):
+        return {}
+    return {str(k): bool(v) for k, v in data.items()}
+
+
+def set_separate(ctx, player_id: str, val: bool) -> None:
+    """Сохранить флаг «Отдельно» плеера (конфиг MA, без рестарта)."""
+    mapping = load_separates(ctx)
+    mapping[str(player_id)] = bool(val)
+    payload = json.dumps(mapping, ensure_ascii=False)
+    provider = getattr(ctx, "provider", None)
+    setter = getattr(provider, "_update_config_value", None)
+    if callable(setter):
+        setter(CONF_SEPARATES, payload, immediate=True)
+        LOGGER.info("separates: %s = %s — сохранено в конфиг MA", player_id, val)
+    else:  # standalone/sim — персиста нет
+        ctx._separates_raw = payload
+        LOGGER.info("separates (sim): %s = %s", player_id, val)
 
 
 @dataclass
@@ -348,10 +392,11 @@ class MassBridgeContext(BridgeContext):
             return bool(ma_api.queue_flags(self.mass, player_id).get("repeat"))
         if name == "Рандом":
             return bool(ma_api.queue_flags(self.mass, player_id).get("shuffle"))
+        sep = load_separates(self).get(player_id, False)
         if name == "Отдельно":
-            return not self._is_grouped(player_id)
+            return sep
         if name == "Вместе":
-            return self._is_grouped(player_id)
+            return not sep
         return False  # одноразовые кнопки всегда «выкл» (как в sa_client)
 
     async def do_action(self, room: str, name: str, on: bool) -> bool:
@@ -392,10 +437,12 @@ class MassBridgeContext(BridgeContext):
                     self.mass, player_id, BUTTONS_VOLUME_STEP
                 )
             if name == "Отдельно":
+                set_separate(self, player_id, True)  # пользовательский флаг
                 if self._is_grouped(player_id):
                     return await ma_api.ungroup(self.mass, player_id)
                 return True  # уже отдельно — успех (unsync у sa_client)
             if name == "Вместе":
+                set_separate(self, player_id, False)  # автосинк снова разрешён
                 playing_other = self._find_playing_other(player_id)
                 if playing_other is not None:
                     return await ma_api.group(self.mass, player_id, playing_other)

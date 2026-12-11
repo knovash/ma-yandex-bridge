@@ -56,6 +56,8 @@ try:
     from . import stations as stations_mod
     from . import ya_login
     from . import alice_say
+    from .context import load_separates as _ctx_load_separates
+    from .context import set_separate as _ctx_set_separate
     from .config import (
         BUTTONS_ALL,
         BUTTONS_DEFAULT,
@@ -87,6 +89,8 @@ except ImportError:  # standalone-загрузка модуля по файлу 
     import stations as stations_mod  # type: ignore[no-redef]
     import ya_login  # type: ignore[no-redef]
     import alice_say  # type: ignore[no-redef]
+    from context import load_separates as _ctx_load_separates  # type: ignore[no-redef]
+    from context import set_separate as _ctx_set_separate  # type: ignore[no-redef]
     from config import (  # type: ignore[no-redef]
         BUTTONS_ALL,
         BUTTONS_DEFAULT,
@@ -1387,6 +1391,8 @@ async def handle_phrase(ctx, params: dict) -> str:
         return await _stop_all_text(ctx)
     if action == "spotify_link":
         return await _spotify_link_text(ctx, params)
+    if action in ("separate_on", "separate_off"):
+        return await _separate_text(ctx, params, want=(action == "separate_on"))
     if action == "get_playlist":
         return _tasker_playlist_text(ctx, params)
     if action == "get_refresh_json":
@@ -1853,13 +1859,14 @@ async def _tasker_refresh_data(ctx, params: dict) -> dict:
             names_l.append(icon)
             modes_l.append("null")
             syncs_l.append("false")
-            seps_l.append("null")
+            seps_l.append("false")
             continue
         sync = bool(getattr(p, "synced_to", None))
+        sep = _ctx_load_separates(ctx).get(str(p.player_id), False)
         names_l.append(icon)  # ROOMSPLAYERS — имена иконок (комнаты УДЯ + плееры)
         modes_l.append(_mode_str(p))
         syncs_l.append("true" if sync else "false")
-        seps_l.append("false" if sync else "true")
+        seps_l.append("true" if sep else "false")  # пользовательский флаг, дефолт false
 
     playing = [p.name for p in players if _mode_str(p) == "play"]
     stopped = [p.name for p in players if _mode_str(p) != "play"]
@@ -1892,3 +1899,30 @@ async def _tasker_refresh_data(ctx, params: dict) -> dict:
         "CURRENTPLAYER": p_name,
         "CURRENTROOM": p_room,
     }
+
+
+
+async def _separate_text(ctx, params: dict, want: bool) -> str:
+    """separate_on/separate_off («отдельно»/«вместе» со станций и Tasker):
+    пользовательский флаг «Отдельно» плеера (persist в RAW-ключ separates)
+    + применение сейчас: on → разгруппировать; off → присоединить к играющей."""
+    ref = str(params.get("player") or params.get("room") or "").strip()
+    pid = _player_ref(ctx, ref) if ref else None
+    if not pid and ref:
+        pid = ctx.resolve_player_id(ref) if ref in ctx.rooms else None
+    if not pid:
+        return f"ERROR: плеер не найден ({ref or 'player не задан'})"
+    _ctx_set_separate(ctx, pid, want)
+    try:
+        if want:
+            is_grouped = getattr(ctx, "_is_grouped", None)
+            if callable(is_grouped) and is_grouped(pid):
+                await ma_api.ungroup(ctx.mass, pid)
+        else:
+            finder = getattr(ctx, "_find_playing_other", None)
+            other = finder(pid) if callable(finder) else None
+            if other:
+                await ma_api.group(ctx.mass, pid, other)
+    except Exception as exc:  # noqa: BLE001 — флаг уже сохранён
+        LOGGER.warning("separate apply pid=%s want=%s failed: %s", pid, want, exc)
+    return "MA: отдельно" if want else "MA: вместе"
