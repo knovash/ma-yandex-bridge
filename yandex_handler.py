@@ -1,6 +1,9 @@
-"""Обработка УДЯ-запросов Яндекса (M2).
+"""Обработка УДЯ-запросов Яндекса (M2) + навык «Раз Два» (/alice).
 
 Пути из облака (sa_server пересылает as-is):
+- POST /alice, /alice/**          → навык «Раз Два» (alice_handler): текст команды
+  → действие на MA, ответ в формате Диалогов {"response":{"text",…}}, порт
+  HandleVoiceAlice sa_client
 - GET  /v1.0/user/devices        → список устройств ma_client (его комнаты):
   устройства «музыка» + кнопки-действия rooms с включённым флагом «Действия»
   (паритет ProviderUserDevices.createButtonsInAllRooms sa_client)
@@ -84,6 +87,16 @@ async def handle_envelope(envelope: dict[str, Any], ctx: BridgeContext) -> dict[
     correlation_id = str(envelope.get("correlationId", ""))
 
     LOGGER.info("УДЯ %s %s (request_id=%s)", method, path, request_id)
+
+    if path.startswith("/alice"):
+        # Навык «Раз Два» (Яндекс.Диалоги, вебхук sa_server /alice → релей в WS):
+        # ответ в ФОРМАТЕ ДИАЛОГОВ с correlationId сверху (не УДЯ request_id),
+        # см. alice_handler.handle_alice (порт HandleVoiceAlice sa_client).
+        try:
+            from .alice_handler import handle_alice
+        except ImportError:  # standalone-загрузка по файлу (tests, local_run)
+            from alice_handler import handle_alice  # type: ignore[no-redef]
+        return await handle_alice(envelope, ctx)
 
     if path == "/v1.0/user/devices":
         response = await _user_devices(ctx, request_id)
