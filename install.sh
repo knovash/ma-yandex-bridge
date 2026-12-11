@@ -29,7 +29,8 @@ fi
 echo "Путь: $DEST/yandex_bridge"
 
 docker exec "$C" mkdir -p "$DEST/yandex_bridge"
-tar cf - --exclude='.git' --exclude='__pycache__' --exclude='*.pyc' --exclude='tmp' . |
+tar cf - --exclude='.git' --exclude='__pycache__' --exclude='*.pyc' \
+    --exclude='tmp' --exclude='img' . |
   docker exec -i "$C" tar xf - -C "$DEST/yandex_bridge"
 
 echo '--- py_compile'
