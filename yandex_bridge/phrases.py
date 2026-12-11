@@ -1768,7 +1768,21 @@ def _tasker_playlist_text(ctx, params: dict) -> str:
         queue = ctx.mass.player_queues.get_active_queue(pid)  # СИНХРОННЫЙ (MA)
     except Exception:  # noqa: BLE001
         queue = None
-    items = list(getattr(queue, "items", None) or [])
+    if queue is None:
+        return "no player"
+    # wire-модель PlayerQueue несёт только items-счётчик; список треков —
+    # в серверном состоянии контроллера (_queue_data[queue_id].items)
+    items: list = []
+    qid = getattr(queue, "queue_id", None)
+    qdata = getattr(ctx.mass.player_queues, "_queue_data", None)
+    if qid is not None and qdata is not None and hasattr(qdata, "get"):
+        q = qdata.get(qid)
+        items = list(getattr(q, "items", None) or [])
+    if not items:
+        # sim/фейк: items лежат прямо на queue-объекте
+        fake_items = getattr(queue, "items", None)
+        if fake_items and not isinstance(fake_items, int):
+            items = list(fake_items)
     if not items:
         return "empty"
     cur = getattr(queue, "current_item", None)
