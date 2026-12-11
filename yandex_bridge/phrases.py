@@ -1801,7 +1801,7 @@ def _tasker_playlist_text(ctx, params: dict) -> str:
     if lines < len(rows):
         start = max(0, min(cur_i, len(rows) - lines))
         rows = rows[start:start + lines]
-    return ",".join(rows)
+    return ", ".join(rows)  # ", " — заменяется в Tasker на %BREAK (перевод строки)
 
 
 def _mode_str(player) -> str:

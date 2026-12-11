@@ -311,7 +311,7 @@ def test_get_playlist_numbered_with_current_marker() -> None:
     text = asyncio.run(handle_phrase(_FakeCtx(mass), {
         "action": "get_playlist", "player": "Душ", "value": "10",
     }))
-    rows = text.split(",")
+    rows = text.split(", ")
     assert rows[2].startswith(">3."), "текущая позиция помечена >"
     assert rows[0] == "1. Track 1" and rows[4] == "5. Track 5"
 
@@ -321,7 +321,7 @@ def test_get_playlist_window_and_empty() -> None:
     text = asyncio.run(handle_phrase(_FakeCtx(mass), {
         "action": "get_playlist", "player": "Душ", "value": "2",
     }))
-    rows = text.split(",")
+    rows = text.split(", ")
     assert len(rows) == 2, "окно value строк вокруг текущей"
     assert rows[0] == ">4. Track 4" and rows[1] == "5. Track 5"
     empty_mass = _FakeMass([_FakePlayer("p1", "Душ-спикер")])
