@@ -451,7 +451,8 @@ async def search_first_play(
 ) -> str:
     """spotify_track/spotify_album/spotify_playlist: первый результат поиска → play_media.
 
-    media_type: «track» | «album» | «playlist» (имя поля SearchResults в ед. числе).
+    media_type: «track» | «album» | «playlist» | «radio» — имя поля SearchResults
+    в ед. числе (для radio поле тоже «radio», без «s»: media_items/__init__.py).
     """
     try:
         results = await mass.music.search(
@@ -460,7 +461,8 @@ async def search_first_play(
     except Exception as exc:  # noqa: BLE001
         LOGGER.warning("ma search(%s, %s) failed: %s", query, media_type, exc)
         return f"ERROR ma search: {exc}"
-    items = list(getattr(results, f"{media_type}s", []) or [])
+    field = "radio" if media_type == "radio" else f"{media_type}s"
+    items = list(getattr(results, field, []) or [])
     if not items:
         return f"ERROR ma search: «{query}» не найдено"
     item = items[0]
@@ -474,6 +476,34 @@ async def search_first_play(
     if not ok:
         return "ERROR ma play_media (MA недоступен)"
     return f"MA: играю {label} «{name}» на MA-плеере комнаты"
+
+
+async def radio_search_play(mass: MusicAssistant, player_id: str, query: str) -> str:
+    """«(включи) радио <станция>»: MA-поиск MediaType.RADIO → первый результат → play_media.
+
+    mass.music.search идёт сначала по библиотеке (раздел Radio в UI MA: избранные
+    и добавленные станции), затем по radio-провайдерам; результат лежит в
+    SearchResults.radio (ед. ч.). Тексты возврата — под озвучку станцией
+    (commandslistener: announce на «Включаю*» / «не нашла*»).
+    """
+    try:
+        results = await mass.music.search(query, media_types=_media_types(["RADIO"]), limit=5)
+    except Exception as exc:  # noqa: BLE001
+        LOGGER.warning("ma search radio(%s) failed: %s", query, exc)
+        return f"ERROR ma search: {exc}"
+    items = list(getattr(results, "radio", []) or [])
+    if not items:
+        return f"не нашла радио «{query}»"
+    item = items[0]
+    name = _item_text(item, query)
+    uri = getattr(item, "uri", "") or ""
+    if not uri:
+        return "ERROR ma search: у результата нет uri"
+    ok = await play_media(mass, player_id, uri)
+    LOGGER.info("MA search play radio: %s «%s» (%s)", player_id, name, uri)
+    if not ok:
+        return "ERROR ma play_media (MA недоступен)"
+    return f"Включаю радио «{name}»"
 
 
 async def favorite_name_play(mass: MusicAssistant, player_id: str, query: str) -> str:

@@ -61,7 +61,8 @@ _ma_models_config_entries.ConfigValueOption = type(
 _ma_models_config_entries.ProviderConfig = _ProviderConfig
 _ma_models_enums = types.ModuleType("music_assistant_models.enums")
 _ma_models_enums.ConfigEntryType = type(
-    "ConfigEntryType", (), {"STRING": 1, "SECURE_STRING": 2, "INTEGER": 3, "BOOLEAN": 4}
+    "ConfigEntryType", (), {"STRING": 1, "SECURE_STRING": 2, "INTEGER": 3,
+                            "BOOLEAN": 4, "LABEL": 5}
 )
 _ma_models_enums.ProviderFeature = type("ProviderFeature", (), {})
 _ma_models_pkg = types.ModuleType("music_assistant_models")
@@ -240,13 +241,23 @@ class _FakeCtx:
 
 
 class _FakeRequest:
-    """request.post() → dict (для POST /rooms); GET / его не использует."""
+    """request.post() → dict (для POST /rooms); request.method для роутов
+    GET/POST (btremote/volstep в bridge-версии phrases.py)."""
 
-    def __init__(self, form: dict[str, str] | None = None) -> None:
+    def __init__(self, form: dict[str, str] | None = None,
+                 method: str = "GET") -> None:
         self._form = form or {}
+        self.method = method
 
     async def post(self) -> dict[str, str]:
         return dict(self._form)
+
+
+class _FakeProviderForPages:
+    """Провайдер для страниц, где bridge читает RAW-ключ stations (root Ястанции)."""
+
+    def stations_raw(self) -> str:
+        return ""
 
 
 def _server(ctx) -> PhraseServer:
@@ -342,20 +353,15 @@ def _post_channels(srv: PhraseServer, form: dict[str, str]) -> str:
 
 
 def test_root_renders_channel_source_select() -> None:
-    """Строка «Каналы»: select с двумя источниками, текущее значение выбрано."""
+    """Реверс владельца 2026-12-11: строку «Каналы» с General убрали (настройка
+    источника — в UI MA); POST /channels сохранён. На General селектора нет."""
     provider = _FakeProvider(channel_source="shortcuts")
     srv = _server(_FakeCtx(provider, [_FakePlayer("ap_dush", "HomePod2")]))
     srv._yandex_iot_info = lambda token: asyncio.sleep(0, result=[])
     page = asyncio.run(srv._handle_root(_FakeRequest())).text
-    assert "<select name='channel_source'>" in page
-    assert "action='/channels'" in page, "форма сохранения источника на странице"
-    assert "value='shortcuts' selected" in page, "выбран сохранённый Shortcuts"
-    assert "value='favorite_radios'>Favorite Radio stations</option>" in page
-    provider2 = _FakeProvider()  # дефолт — Избранное радио
-    srv2 = _server(_FakeCtx(provider2, []))
-    srv2._yandex_iot_info = lambda token: asyncio.sleep(0, result=[])
-    page2 = asyncio.run(srv2._handle_root(_FakeRequest())).text
-    assert "value='favorite_radios' selected" in page2
+    assert "<select name='channel_source'>" not in page, (
+        "Каналы убраны с General (решение владельца 2026-12-11)"
+    )
 
 
 def test_post_channels_saves_and_redirects() -> None:
@@ -487,17 +493,29 @@ def test_provider_buttons_enabled_default_and_set() -> None:
     assert prov.mass.config.store["buttons"] == "Переключи сюда,Дальше"
 
 
-def test_config_entries_include_buttons_entries() -> None:
-    """CONF_BUTTONS (строка включённых кнопок) + per-player BOOLEAN buttons_<pid>."""
+def test_config_entries_match_bridge_layout() -> None:
+    """Layout entries bridge-версии: 9 записей — 4 видимых (Settings-ссылка на
+    мост, Каналы, Шаг громкости bt пультов, список плееров) + 5 hidden
+    (cloud_token/yandex_uid/phrases_port/radio_order/rooms).
+    buttons/buttons_<pid> — RAW-ключи БЕЗ entry (правило CLINE.md 2026-12-11:
+    RAW читаются get_raw_provider_config_value и без entry; страница
+    /settings_buttons пишет их _update_config_value)."""
     prov = _provider([_FakePlayer("ap1", "HomePod2")])
     entries = asyncio.run(prov.get_config_entries())
     by_key = {e.key: e for e in entries}
-    btn = by_key.get("buttons")
-    assert btn is not None, "entry «Устройства-Действия» в настройках провайдера"
-    assert btn.default_value == ",".join(config_mod.BUTTONS_DEFAULT)
-    per_player = by_key.get("buttons_ap1")
-    assert per_player is not None, "per-player ключ buttons_<pid> в настройках"
-    assert per_player.default_value is False, "опт-ин: кнопки не создаются до включения"
+    assert set(by_key) == {
+        "bridge_settings_link", "channel_source", "remote_volume_step",
+        "bridge_players_list",
+        "cloud_token", "yandex_uid", "phrases_port", "radio_order", "rooms",
+    }, "итоговый layout 9 entries (4 видимых + 5 hidden)"
+    assert "buttons" not in by_key and "buttons_ap1" not in by_key, (
+        "кнопки — RAW-ключи, ConfigEntry им не нужен"
+    )
+    for key in ("cloud_token", "yandex_uid", "phrases_port", "radio_order", "rooms"):
+        assert by_key[key].hidden is True, f"{key} обязан быть hidden=True"
+    for key in ("bridge_settings_link", "channel_source", "remote_volume_step",
+                "bridge_players_list"):
+        assert not getattr(by_key[key], "hidden", False), f"{key} — видимый"
 
 
 # --- тесты закладок страницы (каркас как pageOuter java sa_client) ------------
@@ -505,7 +523,13 @@ def test_config_entries_include_buttons_entries() -> None:
 
 def test_page_shell_tabs_on_all_pages() -> None:
     """Шапка + десять закладок на всех страницах; активная = текущая."""
-    srv = _server(_FakeCtx(provider=None, players=[]))
+    srv = _server(_FakeCtx(provider=_FakeProviderForPages(), players=[]))
+    # /stations в bridge-версии живёт через StationsManager (создаётся в _start);
+    # для каркасного теста — минимальный фейк менеджера (render_page читает
+    # last_round_at/last_scan_at/last_scan_rows)
+    srv.stations_mgr = types.SimpleNamespace(
+        last_round_at="", last_scan_at="", last_scan_rows=[]
+    )
     pages = {
         "/": asyncio.run(srv._handle_root(_FakeRequest())).text,
         "/commands": asyncio.run(srv._handle_commands(_FakeRequest())).text,
@@ -565,16 +589,22 @@ def test_btremote_page_lists_keys() -> None:
         assert remote in page
 
 
-def test_stations_page_stub() -> None:
-    """«root Ястанции» — заглушка: таблица станций и формы disabled, без POST."""
-    srv = _server(_FakeCtx(provider=None, players=[]))
+def test_stations_page_live_render() -> None:
+    """«root Ястанции» — ЖИВАЯ страница (stations.py render_page): таблица
+    станций (пустая до добавления), кнопки обновления/скана, ssh-пароль,
+    добавление станции по ip, статус asyncssh."""
+    srv = _server(_FakeCtx(provider=_FakeProviderForPages(), players=[]))
+    srv.stations_mgr = types.SimpleNamespace(
+        last_round_at="", last_scan_at="", last_scan_rows=[]
+    )
     page = asyncio.run(srv._handle_stations(_FakeRequest())).text
     assert "<th>Станция</th>" in page and "<th>squeezelite</th>" in page
     assert "<th>лок.команды</th>" in page
-    assert "станции не заданы" in page, "пустая таблица с пояснением"
-    assert page.count(" disabled") >= 3, "кнопки/поля заглушки неактивны"
-    assert "alice-root-wizard.zip" in page, "ссылка на рут-комплект"
-    assert "<form" not in page, "форм нет — логики ещё нет"
+    assert "список пуст" in page, "пустая таблица до первого скана/добавления"
+    assert "скан сети" in page and "обновить всё" in page
+    assert "ssh-пароль root станций" in page and "добавить станцию по ip" in page
+    assert "asyncssh" in page, "строка статуса asyncssh"
+    assert "<form" in page, "живая страница — формы операций"
 
 
 def test_tasker_page_stub() -> None:
@@ -724,7 +754,8 @@ class _FakeFlow:
 
 
 def test_ya_cookies_page_live_phone_login() -> None:
-    """«cookies яндекс»: живой «Войти по коду с телефона» (YandexQrLogin)."""
+    """«cookies яндекс»: живая страница — статусы по полноте кук, ручная
+    вставка (/ya_cookies_save, применяется сразу), «Войти по коду с телефона»."""
     provider = _FakeProvider(
         ya_cookies="Session_id=abc; yandex_login=user; yandexuid=123"
     )
@@ -732,19 +763,30 @@ def test_ya_cookies_page_live_phone_login() -> None:
     page = asyncio.run(srv._handle_ya_cookies(_FakeRequest())).text
     assert "Страница-заглушка" not in page
     assert "Ключ из cookie Яндекса" in page
-    # статус кук из конфига провайдера + имена кук
-    assert "Cookies заданы" in page
+    # частичные куки (нет sessionid2) → «Получены не все куки» + имена/нехватка
+    assert "Получены не все куки" in page
     assert "Session_id, yandex_login, yandexuid" in page
+    assert "sessionid2" in page, "нехватка по REQUIRED_COOKIES видна на странице"
     # формы кода с телефона живые, логин префиллом из куки yandex_login
     assert "action=/ya_qr_start" in page and "action=/ya_qr_code" in page
     assert "value='user'" in page
-    assert "не запускался" in page
-    # ручная вставка кук осталась заглушкой (textarea disabled, кнопка не живая)
-    assert "textarea" in page and "disabled" in page
+    # ручная вставка — живая форма, применяется сразу (без рестарта)
+    assert "action=/ya_cookies_save" in page
+    assert "применяется сразу" in page
     assert "Session_id" in page, "список нужных кук в справке"
     assert "Безопасность" in page
 
-    # без провайдера (sim): статус «не заданы», пустой префилл, без падений
+    # полные куки → «Cookies заданы» + озвучка голосом настоящей Алисы
+    full = _FakeProvider(ya_cookies="Session_id=a; sessionid2=b; yandexuid=123")
+    page_full = asyncio.run(
+        _server(_FakeCtx(provider=full, players=[]))._handle_ya_cookies(
+            _FakeRequest()
+        )
+    ).text
+    assert "Cookies заданы" in page_full
+    assert "голосом настоящей Алисы" in page_full
+
+    # без провайдера (sim): «Cookies не заданы» (Piper), пустой префилл
     page2 = asyncio.run(
         _server(_FakeCtx(provider=None, players=[]))._handle_ya_cookies(
             _FakeRequest()

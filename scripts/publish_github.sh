@@ -1,0 +1,45 @@
+#!/usr/bin/env bash
+# Публикация ma_client в GitHub (knovash/ma-yandex-bridge).
+#
+# ma_client — ЕДИНСТВЕННАЯ рабочая копия проекта. Публичное содержимое
+# собирается из этого каталога и коммитится во временном git-worktree поверх
+# публичной истории (github/main), рабочее дерево ma_client НЕ трогается.
+#
+# Публичными являются ТОЛЬКО:
+#   yandex_bridge/*.py + yandex_bridge/manifest.json → корень публичного репо
+#   publish/README.md   → README.md   (публичный README с картинками)
+#   publish/install.sh  → install.sh
+#   publish/img/        → img/
+# Внутреннее НЕ публикуется: README.md проекта, docs/, logs/, .env.token,
+# tests/, scripts/, publish/ — остаются только в ma_client.
+#
+# Использование:
+#   scripts/publish_github.sh                    # «sync from ma_client <sha>»
+#   scripts/publish_github.sh "Сообщение"        # своё сообщение коммита
+set -euo pipefail
+cd "$(dirname "$0")/.."
+REMOTE=github
+MSG="${1:-sync from ma_client $(git rev-parse --short master)}"
+
+git fetch "$REMOTE" main
+WORKTREE="$(mktemp -d /tmp/ma-bridge-publish.XXXXXX)"
+cleanup() { git worktree remove --force "$WORKTREE" 2>/dev/null || rm -rf "$WORKTREE"; }
+trap cleanup EXIT
+git worktree add --detach "$WORKTREE" "$REMOTE/main" >/dev/null
+
+# свежие публичные файлы (старые .py/manifest/img сносим — состав может меняться)
+rm -f "$WORKTREE"/*.py "$WORKTREE"/manifest.json
+rm -rf "$WORKTREE"/img
+cp yandex_bridge/*.py yandex_bridge/manifest.json "$WORKTREE"/
+cp publish/README.md "$WORKTREE"/README.md
+cp publish/install.sh "$WORKTREE"/install.sh
+mkdir -p "$WORKTREE"/img && cp publish/img/* "$WORKTREE"/img/
+
+if git -C "$WORKTREE" diff --quiet && git -C "$WORKTREE" diff --cached --quiet; then
+  echo "Публикация не нужна: публичное дерево совпадает с $REMOTE/main"
+  exit 0
+fi
+git -C "$WORKTREE" add -A
+git -C "$WORKTREE" commit -q -m "$MSG (ma_client $(git rev-parse --short master))"
+git -C "$WORKTREE" push "$REMOTE" HEAD:main
+echo "Опубликовано: $REMOTE main ← ma_client $(git rev-parse --short master)"

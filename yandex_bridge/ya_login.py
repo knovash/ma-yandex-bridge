@@ -52,6 +52,20 @@ NEEDED_COOKIES: tuple[str, ...] = (
     "ymex",
 )
 
+# Минимум для озвучки Алисой (YandexAliceSay sa_client: авторизация m/-API —
+# Session_id + csrf; изменение сценариев УДЯ требует и yandexuid).
+REQUIRED_COOKIES: tuple[str, ...] = ("Session_id", "sessionid2", "yandexuid")
+
+
+def missing_required_cookies(cookie_header: str | None) -> list[str]:
+    """Обязательные куки, которых нет в строке (в порядке REQUIRED_COOKIES)."""
+    present = {
+        pair.split("=", 1)[0].strip().lower()
+        for pair in (cookie_header or "").split(";")
+        if "=" in pair
+    }
+    return [n for n in REQUIRED_COOKIES if n.lower() not in present]
+
 POST_HEADERS = {
     "User-Agent": UA,
     "Accept": "application/json",
@@ -120,6 +134,53 @@ def login_from_cookies(cookie_header: str | None) -> str:
         if eq > 0 and pair[:eq].strip().lower() == "yandex_login":
             return pair[eq + 1 :].strip()
     return ""
+
+
+def extract_cookies(raw: str | None) -> str:
+    """Нужные куки из вставки любого вида (PageYaCookies.extractCookies).
+
+    Понимает: таблицу devtools (строки «имя TAB значение TAB домен…»),
+    заголовок Cookie («имя=значение; имя2=значение2»), пары имя=значение
+    по строкам — в любой последовательности. Возвращает «name=value; …»
+    только из NEEDED_COOKIES (в их порядке); '' — если ни одной не найдено.
+    """
+    if not raw or not raw.strip():
+        return ""
+    found: dict[str, str] = {}
+    for line in raw.splitlines():
+        line = line.strip()
+        # заголовок целиком («Cookie: имя=значение; …») → срезать имя заголовка
+        if line.lower().startswith("cookie:"):
+            line = line[7:].strip()
+        if "\t" in line:  # devtools-таблица: имя TAB значение TAB…
+            fields = line.split("\t")
+            pairs = (
+                [f"{fields[0].strip()}={fields[1].strip()}"]
+                if len(fields) >= 2
+                else [line]
+            )
+        else:
+            pairs = line.split(";")
+            # табы потерялись при копировании (отрисованная таблица/чат):
+            # строка «Session_id 3:17969… .yandex.ru …» без «=» — парсим
+            # по пробелам: имя = первый токен, значение = второй
+            eq = line.find("=")
+            if " " in line and (eq < 0 or " " in line[:eq]):
+                tokens = line.split()
+                if len(tokens) >= 2:
+                    pairs = [f"{tokens[0]}={tokens[1]}"]
+        for pair in pairs:
+            eq = pair.find("=")
+            if eq <= 0:
+                continue
+            name = pair[:eq].strip()
+            value = pair[eq + 1 :].strip()
+            if not value:
+                continue
+            for needed in NEEDED_COOKIES:
+                if needed.lower() == name.lower() and needed not in found:
+                    found[needed] = value
+    return "; ".join(f"{n}={found[n]}" for n in NEEDED_COOKIES if n in found)
 
 
 def extract_csrf(html: str | None) -> str:

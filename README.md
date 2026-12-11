@@ -6,6 +6,31 @@ MA-комнат (Душ, Улица). Работает в паре с [sa_client
 
 План работ: `/home/konstantin/IdeaProjects/cline/docs/plans/2026-12-10-ma-client-python-provider.md`
 
+## ⭐ Схема работы с 2026-12-12: ma_client — ЕДИНСТВЕННАЯ физическая копия
+
+Отдельная папка `ma-yandex-bridge` упразднена. Всё здесь:
+
+- **Код провайдера** — `yandex_bridge/` (синхронизирован с GitHub-версией,
+  включая `stations.py` и навык «Раз Два» `alice_handler.py`);
+- **Публикация в GitHub** (knovash/ma-yandex-bridge):
+  `scripts/publish_github.sh ["сообщение"]` — собирает публичное дерево
+  (`yandex_bridge/*.py` + `manifest.json` → корень, `publish/README.md` →
+  `README.md`, `publish/img/`, `publish/install.sh`) во временном worktree и
+  пушит `github main`. Рабочее дерево ma_client не трогает; внутреннее
+  (этот README, docs/, logs/, .env.token, tests/, scripts/) в GitHub НЕ
+  попадает. Публичная история продолжается (не переписывается).
+- **Деплой на .112**: `scripts/deploy_112.sh` (бэкап в контейнере → scp →
+  `cat >` → py_compile py3.14 → md5-сверка → rm __pycache__ → рестарт;
+  `--no-restart` — без рестарта). ЗАПУСКАТЬ ТОЛЬКО ПО ЯВНОМУ «ДА» владельца
+  (правила владельца). До первого деплоя после правки — навык «Раз Два»
+  не активен в проде.
+- **Публичный README** (для GitHub) — `publish/README.md` + `publish/img/`;
+  внутренний — этот файл.
+- Тесты — `tests/` (9 файлов, standalone: `python3 tests/test_<имя>.py`).
+
+Публичный репо: https://github.com/knovash/ma-yandex-bridge (remote `github`).
+Контакт: https://t.me/yandex_bridge
+
 ## Архитектура
 
 ```

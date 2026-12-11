@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import html as html_mod
 import logging
+import socket
 from typing import TYPE_CHECKING
 
 from aiohttp import web
@@ -27,7 +28,6 @@ from music_assistant_models.enums import ConfigEntryType, ProviderFeature
 from music_assistant.models.plugin import PluginProvider
 
 from .config import (
-    BUTTONS_DEFAULT,
     CHANNEL_SOURCES,
     CONF_BUTTONS,
     CONF_CHANNEL_SOURCE,
@@ -35,7 +35,9 @@ from .config import (
     CONF_CLOUD_URL,
     CONF_PHRASES_PORT,
     CONF_RADIO_ORDER,
+    CONF_REMOTE_VOLUME_STEP,
     CONF_ROOMS,
+    CONF_STATIONS,
     CONF_YA_COOKIES,
     CONF_YANDEX_UID,
     DEFAULT_CLOUD_URL,
@@ -56,6 +58,24 @@ if TYPE_CHECKING:
     from music_assistant_models.provider import ProviderManifest
 
     from .context import MassBridgeContext
+
+
+def _detect_lan_ip() -> str:
+    """LAN-IP машины с MA — для ссылки «Settings» на мост (без хардкода).
+
+    UDP-connect к внешнему адресу пакеты не отправляет — ОС просто выбирает
+    маршрут, getsockname() возвращает IP интерфейса по умолчанию. MA в
+    host-network → это LAN-IP хоста. Любой сбой → 127.0.0.1.
+    """
+    try:
+        sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        try:
+            sock.connect(("8.8.8.8", 80))
+            return str(sock.getsockname()[0])
+        finally:
+            sock.close()
+    except Exception:  # noqa: BLE001 — страница не должна падать
+        return "127.0.0.1"
 
 LOGGER = logging.getLogger(__name__)
 
@@ -84,6 +104,7 @@ class YandexBridgeProvider(PluginProvider):
         super().__init__(mass, manifest, config, supported_features)
         self._cloud_task = None
         self._phrase_server = None
+        self._stations_mgr = None
         self.id_gen_uid: str = str(self.get_config_value(CONF_YANDEX_UID) or "")
 
     @property
@@ -130,51 +151,79 @@ class YandexBridgeProvider(PluginProvider):
     async def get_config_entries(self) -> tuple[ConfigEntry, ...]:
         """Настройки провайдера (UI MA: Настройки → Провайдеры).
 
-        Для КАЖДОГО MA-плеера генерируется отдельное поле выбора комнаты УДЯ —
-        значение сохраняется по ключу room_<player_id>. Старое общее поле
-        CONF_ROOMS (строка «Комната:player_id, ...») читается как fallback.
-        Браузерные web-плееры MA (is_web_player, например «Web (Opera on
-        Linux)») не показываются: голос «комната …» играет на станциях.
+        В UI MA — только база: ссылка на страницу моста :8888 (первым
+        пунктом), источник каналов, шаг громкости и read-only список
+        подключённых плееров (плеер — комната УДЯ).
+        Cloud token / Yandex UID / порт фраз в UI НЕ показываются, НО их
+        entries обязаны существовать с hidden=True: без entry MA при загрузке
+        отбрасывает значения из settings.json (инцидент 2026-12-11: убрали
+        entries → «cloud url/token не заданы», коннектор не стартовал).
+        token+uid автоматом ставит «Логин в яндекс» моста (:8888 /auth →
+        OAuth-брокер sa_server, пакет token+uid+name → _apply_auth).
+        Привязка комнат, станции, cookies и BT-пульт настраиваются на
+        странице моста (тот же ip:порт, что у фразового /cmd). Хранилища
+        room_<player_id>, buttons_<player_id>, buttons, ya_cookies,
+        stations объявлены БЕЗ config-entry: провайдер читает/пишет их RAW
+        (get_raw_provider_config_value / _update_config_value), а сервер MA
+        при сейве из UI сохраняет хранимые значения, у которых нет поля
+        (preserve-блок в _update_provider_config). CONF_RADIO_ORDER и
+        legacy CONF_ROOMS оставлены как hidden-entries: их значения читаются
+        get_config_value (radio_order; legacy-страница _render_page).
+        Браузерные web-плееры MA (is_web_player) в списке не показываются:
+        устройства УДЯ создаются по комнатам, фраза «комната …» играет
+        на станциях.
         """
-        entries: list[ConfigEntry] = [
+        entries: list[ConfigEntry] = []
+        # ссылка на страницу настроек моста — первым пунктом сверху
+        # (тип LABEL рендерится фронтендом как markdown: LabelField → MarkdownText)
+        try:
+            raw_port = self.get_config_value(CONF_PHRASES_PORT)
+            phrases_port = int(raw_port) if raw_port is not None else 8888
+        except Exception:  # noqa: BLE001 — конфиг ещё не загружен/кривое значение
+            phrases_port = 8888
+        bridge_url = f"http://{_detect_lan_ip()}:{phrases_port if phrases_port > 0 else 8888}"
+        entries.append(
+            ConfigEntry(
+                key="bridge_settings_link",
+                type=ConfigEntryType.LABEL,
+                label=f"**[Settings]({bridge_url})**",
+                default_value="",
+            )
+        )
+        entries.extend([
+            # token/uid/порт — hidden: UI не рисует, но значения читаются
+            # get_config_value (как radio_order/rooms ниже). Без entries MA
+            # выбрасывает значения при загрузке провайдера — см. докстринг.
             ConfigEntry(
                 key=CONF_CLOUD_TOKEN,
                 type=ConfigEntryType.SECURE_STRING,
                 label="Cloud token",
                 description=(
-                    "Яндекс access_token. ПОЛУЧИТЬ: открой ссылку "
-                    "https://oauth.yandex.ru/authorize?response_type=token"
-                    "&client_id=9aa97fffe29849bb945db5b82b3ee015 — авторизуйся, "
-                    "токен будет в адресной строке после #access_token=. "
-                    "Запасной вариант: config.json sa_client на .131 (ключ yandexToken). "
-                    "Токен периодически устаревает: если УДЯ перестал отвечать — обнови."
+                    "Ставится автоматически: «Логин в яндекс» на странице моста (:8888)."
                 ),
+                hidden=True,
                 default_value="",
             ),
             ConfigEntry(
                 key=CONF_YANDEX_UID,
                 type=ConfigEntryType.STRING,
                 label="Yandex UID",
-                description="Числовой uid владельца (входит в seed id устройств)",
+                description="Приходит автоматически вместе с токеном («Логин в яндекс»).",
+                hidden=True,
                 default_value="",
             ),
             ConfigEntry(
                 key=CONF_PHRASES_PORT,
                 type=ConfigEntryType.INTEGER,
-                label="Порт фраз /cmd",
-                description=(
-                    "HTTP-приёмник фраз станций (замена sa_client :8888). "
-                    "Станция шлёт GET /cmd?action=...&room=...&value=... и озвучивает "
-                    "ответ. 8888 — как у sa_client (переключение bt.conf станций на "
-                    "этот ip:порт); 0 — приёмник выключен. Порт занят чем-то другим — "
-                    "провайдер продолжит работать без фраз."
-                ),
+                label="Порт фраз",
+                description="HTTP-приёмник фраз станций (:8888). 0 — выключен.",
+                hidden=True,
                 default_value=8888,
             ),
             ConfigEntry(
                 key=CONF_CHANNEL_SOURCE,
                 type=ConfigEntryType.STRING,
-                label="Каналы",
+                label="Источник каналов для УДЯ",
                 description=(
                     "Источник цифровых каналов УДЯ 1–9 («канал N» в УДЯ). "
                     "Favorite Radio stations — избранное радио MA (Discover → "
@@ -189,93 +238,63 @@ class YandexBridgeProvider(PluginProvider):
                 ],
             ),
             ConfigEntry(
+                key=CONF_REMOTE_VOLUME_STEP,
+                type=ConfigEntryType.INTEGER,
+                label="Шаг громкости bt пультов",
+                description=(
+                    "Шаг кнопок Vol+/Vol− BT-пульта в % громкости — один для "
+                    "всех пультов (тот же выбор на странице /btremote моста "
+                    ":8888). Действует на плеер комнаты, в которой стоит колонка."
+                ),
+                default_value=3,
+            ),
+            # скрытые хранилища: поля в UI MA больше нет, но значения ещё
+            # читаются get_config_value — оставляем записи с hidden=True
+            ConfigEntry(
                 key=CONF_RADIO_ORDER,
                 type=ConfigEntryType.STRING,
                 label="Порядок каналов 1–9",
-                description=(
-                    "Какой по счёту записей соответствует «канал N» для источника "
-                    "Favorite Radio stations (избранное = Radio station → Favorite "
-                    "в UI MA). По алфавиту — стабильно; «недавно добавленные» — как "
-                    "сортировка по умолчанию на странице Radio в UI MA (новое в "
-                    "избранном становится каналом 1 и сдвигает остальные). "
-                    "Для Shortcuts порядок всегда как в UI MA."
-                ),
+                description="Правится на странице моста :8888 (источник «Каналы»).",
+                hidden=True,
                 default_value="name",
-                options=[
-                    ConfigValueOption(value=key, title=title)
-                    for key, title in (
-                        ("name", "По алфавиту"),
-                        ("added_desc", "Недавно добавленные"),
-                    )
-                ],
             ),
             ConfigEntry(
-                key=CONF_BUTTONS,
+                key=CONF_ROOMS,
                 type=ConfigEntryType.STRING,
-                label="Устройства-Действия",
-                description=(
-                    "Какие кнопки-действия создавать в УДЯ (имена через запятую). "
-                    "Кнопки создаются в комнатах, где у плеера включены «Действия» "
-                    "(страница :8888, колонка «Действия» таблицы плееров; тот же "
-                    "выбор на закладке «Устройства-Действия» :8888). После смены "
-                    "обнови устройства в приложении Яндекса. Исполняются: Переключи "
-                    "сюда, Дальше, Назад, Отдельно, Вместе, Повтор, Рандом."
-                ),
-                default_value=",".join(BUTTONS_DEFAULT),
-            ),
-            ConfigEntry(
-                key=CONF_YA_COOKIES,
-                type=ConfigEntryType.SECURE_STRING,
-                label="Cookies Яндекса",
-                description=(
-                    "Куки аккаунта Яндекса (Session_id=…; …) для озвучки голосом "
-                    "Алисы (план этапа 2: voice_say через облачные сценарии УДЯ). "
-                    "Получаются кнопкой «Войти по коду с телефона» на закладке "
-                    "«cookies яндекс» (:8888) — без копирования кук из браузера. "
-                    "Пока voice_say не перенесён, поле просто хранит куки."
-                ),
+                label="Комнаты (legacy)",
+                description="Правится на странице моста :8888 (привязка комнат).",
+                hidden=True,
                 default_value="",
             ),
-        ]
+        ])
 
-        legacy = parse_rooms_string(str(self.get_config_value(CONF_ROOMS) or ""))
-        legacy_by_pid = invert_rooms(legacy)
+        # подключённые плееры: read-only список «плеер — комната УДЯ»
         try:
             players = sorted(self.mass.players.all_players(), key=lambda p: p.name)
         except Exception as exc:  # noqa: BLE001
             LOGGER.warning("players listing failed: %s", exc)
             players = []
-        for p in players:
-            if getattr(p, "is_web_player", False):
-                continue  # браузерный web-плеер MA — не цель для фраз «комната …»
-            stored = str(self.get_config_value(f"room_{p.player_id}") or "").strip()
-            if not stored:
-                stored = legacy_by_pid.get(p.player_id, "")
-            entries.append(
-                ConfigEntry(
-                    key=f"room_{p.player_id}",
-                    type=ConfigEntryType.STRING,
-                    label=f"Плеер {p.name} — комната УДЯ",
-                    description=(
-                        f"Комната УДЯ для фраз «комната …» этого плеера. "
-                        f"player_id: {p.player_id}"
-                    ),
-                    default_value=stored,
-                )
+        try:
+            rooms_by_pid = self.player_rooms_raw()
+        except Exception as exc:  # noqa: BLE001
+            LOGGER.warning("players list: rooms raw failed: %s", exc)
+            rooms_by_pid = {}
+        rows = [
+            f"- **{p.name}** — {(rooms_by_pid.get(p.player_id) or '').strip() or '—'}"
+            for p in players
+            if not getattr(p, "is_web_player", False)
+        ]
+        entries.append(
+            ConfigEntry(
+                key="bridge_players_list",
+                type=ConfigEntryType.LABEL,
+                label=(
+                    "**Плеер - Комната в УДЯ:**\n\n"
+                    + ("\n".join(rows) if rows else "— (подключённых плееров нет)")
+                ),
+                default_value="",
             )
-            entries.append(
-                ConfigEntry(
-                    key=player_buttons_key(p.player_id),
-                    type=ConfigEntryType.BOOLEAN,
-                    label=f"Плеер {p.name} — Действия (кнопки УДЯ)",
-                    description=(
-                        "Создавать кнопки-действия УДЯ в комнате этого плеера "
-                        "(«Переключи сюда», «Дальше», …). Тот же выбор — колонка "
-                        "«Действия» на странице :8888."
-                    ),
-                    default_value=False,
-                )
-            )
+        )
         return tuple(entries)
 
     def _collect_rooms(self) -> dict[str, str]:
@@ -482,6 +501,30 @@ class YandexBridgeProvider(PluginProvider):
         )
         return value
 
+    # --- root Ястанции (stations.py; страница :8888/stations) -------------------
+
+    def stations_raw(self) -> str:
+        """RAW-строка JSON хранилища станций (CONF_STATIONS; '' = пусто)."""
+        try:
+            raw = self.mass.config.get_raw_provider_config_value(
+                self.instance_id, CONF_STATIONS
+            )
+        except Exception as exc:  # noqa: BLE001
+            LOGGER.warning("stations_raw: конфиг недоступен: %s", exc)
+            raw = None
+        return str(raw or "")
+
+    async def set_stations_root(self, value: str) -> str:
+        """Сохранить хранилище станций (страница :8888/stations; SECURE_STRING).
+
+        Рестарт НЕ нужен: StationsManager сам перечитывает root перед каждым
+        ssh-действием (parse_stations_root(stations_raw())).
+        """
+        value = value or ""
+        self._update_config_value(CONF_STATIONS, value, immediate=True)
+        LOGGER.info("stations: хранилище сохранено (%d байт)", len(value))
+        return value
+
     async def handle_async_init(self) -> None:
         """Асинхронная инициализация: собрать контекст и стартовать WS к облаку."""
         # при повторной инициализации (update_config) — гасим старый коннектор,
@@ -555,6 +598,9 @@ class YandexBridgeProvider(PluginProvider):
                 self._phrase_server = None
         else:
             LOGGER.info("YandexBridge: phrases_port=0 — приёмник фраз выключен")
+
+        # менеджер root Ястанций живёт в PhraseServer (создаётся в start(),
+        # гасится в stop()) — страницы /stations без сервера не бывает
 
     async def loaded_in_mass(self) -> None:
         """Вызывается после полной загрузки провайдера."""

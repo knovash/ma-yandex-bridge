@@ -4,9 +4,13 @@
 и ОЗВУЧИВАЕТ тело ответа (text/plain). Контракт совместим с HandlePathCmd.java:
 - поиск/избранное: spotify_artist, spotify_track, spotify_album, spotify_playlist,
   favorite_name (MA-комната → player_id через ctx.resolve_player_id);
+- радио: radio_station «(включи) радио X» — MA-поиск в Radio (библиотека → провайдеры),
+  первый результат на плеер комнаты; необязательное «включи» срезается и тут тоже;
 - команды плеера: ma_players, ma_state, ma_play_pause, ma_next, ma_prev, ma_volume,
   ma_vol_up, ma_vol_dn (порт MaCommands.java) и без префикса: play, pause, next,
-  prev, volume, toggle_music, whats_playing/title, switch_room, switch_here;
+  prev, volume, toggle_music, play_pause, volume_up/volume_dn, whats_playing/title,
+  switch_room, switch_here; кнопки BT-пульта: channel&value=N (каналы УДЯ 1..9),
+  next_channel, prev_channel — через ctx.do_command (тот же путь, что голос УДЯ);
 - voice_say НЕ перенесён (этап 2: cookies+csrf+4 движка, см. план 2026-12-10).
 redirect=<path> → 302 (как в java: Таскер открывает URL из ответа).
 Запуск: из провайдера (__init__.py → PhraseServer(ctx, port)), MA в host-network,
@@ -36,6 +40,9 @@ from __future__ import annotations
 import asyncio
 import html as html_mod
 import logging
+import re
+import socket
+import time
 import uuid
 
 import aiohttp
@@ -43,6 +50,7 @@ from aiohttp import web
 
 try:
     from . import ma_api
+    from . import stations as stations_mod
     from . import ya_login
     from .config import (
         BUTTONS_ALL,
@@ -52,20 +60,26 @@ try:
         CHANNEL_SOURCES,
         CONF_CLOUD_TOKEN,
         CONF_CLOUD_URL,
+        CONF_REMOTE_VOLUME_STEP,
         CONF_YANDEX_UID,
         DEFAULT_CHANNEL_SOURCE,
         DEFAULT_CLOUD_URL,
         KNOWN_ROOMS,
+        REMOTE_VOLUME_STEP_DEFAULT,
         channel_source,
         cloud_http_url,
         invert_rooms,
+        remote_volume_step,
     )
     from .ya_login import (
         cookie_names as _cookie_names,
+        extract_cookies as _extract_cookies,
         login_from_cookies as _login_from_cookies,
+        missing_required_cookies as _missing_required_cookies,
     )
 except ImportError:  # standalone-загрузка модуля по файлу (тесты, scripts/local_run.py)
     import ma_api  # type: ignore[no-redef]
+    import stations as stations_mod  # type: ignore[no-redef]
     import ya_login  # type: ignore[no-redef]
     from config import (  # type: ignore[no-redef]
         BUTTONS_ALL,
@@ -75,22 +89,39 @@ except ImportError:  # standalone-загрузка модуля по файлу 
         CHANNEL_SOURCES,
         CONF_CLOUD_TOKEN,
         CONF_CLOUD_URL,
+        CONF_REMOTE_VOLUME_STEP,
         CONF_YANDEX_UID,
         DEFAULT_CHANNEL_SOURCE,
         DEFAULT_CLOUD_URL,
         KNOWN_ROOMS,
+        REMOTE_VOLUME_STEP_DEFAULT,
         channel_source,
         cloud_http_url,
         invert_rooms,
+        remote_volume_step,
     )
     from ya_login import (  # type: ignore[no-redef]
         cookie_names as _cookie_names,
+        extract_cookies as _extract_cookies,
         login_from_cookies as _login_from_cookies,
+        missing_required_cookies as _missing_required_cookies,
     )
 
 LOGGER = logging.getLogger(__name__)
 
-VOL_STEP = 10  # шаг ma_vol_up/ma_vol_dn
+VOL_STEP = 10  # шаг ma_vol_up/ma_vol_dn (кнопки пульта Vol+/Vol− — CONF_REMOTE_VOLUME_STEP)
+
+# optimistic-громкость пульта: плеер (HomePod) сообщает новый уровень в MA с
+# задержкой, поэтому быстрые Vol+/Vol− подряд читали бы устаревший уровень и
+# «съедали» нажатие. Храним последний установленный уровень (player_id →
+# (monotonic, level)): в течение TTL после set считаем шаг от него, а не от
+# (возможно отставшего) состояния MA; когда состояние подтянулось (совпало) или
+# TTL истёк — снова живой уровень. Компромисс: внешняя смена громкости в
+# течение TTL после нажатия пульта будет перекрыта следующим нажатием.
+# Резерв пишется ДО await volume_set (и откатывается при сбое), чтобы
+# перекрывающиеся запросы не вычислили шаг от одной и той же старой базы.
+_REMOTE_LAST_VOL: dict[str, tuple[float, int]] = {}
+_REMOTE_LAST_VOL_TTL = 10.0
 # поллинг /token после входа через Яндекс (как LocalAuthBase sa_client: 3с × 60 = 3 мин)
 AUTH_POLL_INTERVAL_S = 3
 AUTH_POLL_ATTEMPTS = 60
@@ -250,6 +281,8 @@ class PhraseServer:
         self.port = int(port)
         self._runner: web.AppRunner | None = None
         self._auth_tasks: set[asyncio.Task] = set()
+        # менеджер root Ястанций (таймер статуса/репойнта; создаётся в start())
+        self.stations_mgr: stations_mod.StationsManager | None = None
         # флоу «Войти по коду с телефона» (YandexQrLogin sa_client): куки —
         # в конфиг провайдера сразу (ya_login.CONF_YA_COOKIES через set_ya_cookies)
         self.ya_flow = ya_login.YaPhoneLogin(save_cookies=self._save_ya_cookies)
@@ -265,10 +298,13 @@ class PhraseServer:
         app.router.add_post("/settings_buttons_save", self._handle_buttons_save)
         app.router.add_post("/ya_qr_start", self._handle_ya_qr_start)
         app.router.add_post("/ya_qr_code", self._handle_ya_qr_code)
+        app.router.add_post("/ya_cookies_save", self._handle_ya_cookies_save)
         app.router.add_get("/", self._handle_root)
         app.router.add_get("/commands", self._handle_commands)
         app.router.add_get("/btremote", self._handle_btremote)
+        app.router.add_post("/btremote", self._handle_btremote)
         app.router.add_get("/stations", self._handle_stations)
+        app.router.add_post("/stations", self._handle_stations)
         app.router.add_get("/tasker", self._handle_tasker)
         app.router.add_get("/settings_buttons", self._handle_buttons)
         app.router.add_get("/settings_voice", self._handle_voice)
@@ -276,6 +312,9 @@ class PhraseServer:
         app.router.add_get("/requests", self._handle_requests)
         app.router.add_get("/settings", self._handle_tests)
         self._runner = web.AppRunner(app)
+        # менеджер станций: таймер статуса/автопривязки (5 мин) — живёт с сервером
+        self.stations_mgr = stations_mod.StationsManager(self.ctx)
+        self.stations_mgr.start()
         try:
             await self._runner.setup()
             site = web.TCPSite(self._runner, "0.0.0.0", self.port)
@@ -292,6 +331,9 @@ class PhraseServer:
         for task in list(self._auth_tasks):
             task.cancel()
         self._auth_tasks.clear()
+        if self.stations_mgr is not None:
+            self.stations_mgr.stop()
+            self.stations_mgr = None
         if self._runner is not None:
             await self._runner.cleanup()
             self._runner = None
@@ -325,17 +367,17 @@ class PhraseServer:
             if name:
                 yandex_cell = (
                     f"<span style='color:green'>подключен</span> {html_mod.escape(name)} "
-                    f"<small>(<a href='/auth'>перелогиниться</a>)</small>"
+                    f"<small>(<a href='/auth' target='_blank' rel='noopener'>перелогиниться</a>)</small>"
                 )
             else:
                 yandex_cell = (
                     "<span style='color:red'>токен не отвечает</span> "
-                    "<a class=btn href='/auth'>Логин в яндекс</a>"
+                    "<a class=btn href='/auth' target='_blank' rel='noopener'>Логин в яндекс</a>"
                 )
             # комнаты УДЯ для вариантов выпадающих списков (как sa_client /user/info)
             yandex_rooms = await self._yandex_iot_info(token)
         else:
-            yandex_cell = "<a class=btn href='/auth'>Логин в яндекс</a>"
+            yandex_cell = "<a class=btn href='/auth' target='_blank' rel='noopener'>Логин в яндекс</a>"
             yandex_rooms = []
 
         connected = bool(getattr(getattr(provider, "_connector", None), "connected", False))
@@ -344,6 +386,36 @@ class PhraseServer:
             if connected
             else "<span style='color:red'>отключен</span>"
         )
+        # cookies аккаунта Яндекса (голос настоящей Алисы): достаточно
+        # обязательных (Session_id, sessionid2, yandexuid) — зелёный connected;
+        # пусто или нехватка обязательных — красный + ссылка на /ya_cookies
+        cookies_getter = getattr(provider, "ya_cookies_raw", None)
+        raw_cookies = str(cookies_getter() or "").strip() if callable(cookies_getter) else ""
+        cookies_missing = (
+            _missing_required_cookies(raw_cookies) if raw_cookies and raw_cookies != "---" else list(ya_login.REQUIRED_COOKIES)
+        )
+        if not cookies_missing:
+            cookies_cell = (
+                "<span style='color:green'>connected</span> "
+                f"<small>{html_mod.escape(_cookie_names(raw_cookies))}</small>"
+                "<small style='color:#888'> — для озвучивания голосовых "
+                "уведомлений голосом Алисы</small>"
+            )
+        elif raw_cookies and raw_cookies != "---":
+            cookies_cell = (
+                f"<span style='color:red'>недостаточно (не хватает: "
+                f"{html_mod.escape(', '.join(cookies_missing))})</span> "
+                "<a class=btn href='/ya_cookies'>Получить cookies</a>"
+                "<small style='color:#888'> — для озвучивания голосовых "
+                "уведомлений голосом Алисы</small>"
+            )
+        else:
+            cookies_cell = (
+                "<span style='color:red'>не заданы</span> "
+                "<a class=btn href='/ya_cookies'>Получить cookies</a>"
+                "<small style='color:#888'> — для озвучивания голосовых "
+                "уведомлений голосом Алисы</small>"
+            )
         # комнаты аккаунта УДЯ (пул для выпадающих списков); API не ответил —
         # комнаты, у которых уже есть привязки
         rooms_cell = html_mod.escape(
@@ -355,12 +427,13 @@ class PhraseServer:
             f"""<table>
 <tr><td><b>Yandex</b></td><td>{yandex_cell}</td></tr>
 <tr><td><b>Облако (WS sa_server)</b></td><td>{cloud_cell}</td></tr>
+<tr><td><b>Cookies</b></td><td>{cookies_cell}</td></tr>
 <tr><td><b>Комнаты УДЯ</b></td><td>{rooms_cell}</td></tr>
-<tr><td><b>Каналы</b></td><td>{self._channels_html()}</td></tr>
 <tr><td><b>Плееры MA</b></td><td>{self._players_html(yandex_rooms)}</td></tr>
 </table>""",
         )
         return web.Response(text=page, content_type="text/html")
+
 
     async def _handle_commands(self, request: web.Request) -> web.Response:
         """GET /commands — справочник «Свои команды Алисы» (фича localcommands
@@ -382,11 +455,21 @@ class PhraseServer:
                     "switch_room",
                     "перенести музыку в комнату X (комната УДЯ или имя плеера, нечётко)",
                 ),
-                ("«спотифай X»", "spotify_artist", "включить исполнителя X на плеере комнаты"),
                 (
-                    "«спотифай X альбом/трек/плейлист Y»",
+                    "«(включи) спотифай X»",
+                    "spotify_artist",
+                    "включить исполнителя X на плеере комнаты («включи» необязательно)",
+                ),
+                (
+                    "«(включи) спотифай X альбом/трек/плейлист Y»",
                     "spotify_album / spotify_track / spotify_playlist",
                     "поиск и включение альбома/трека/плейлиста",
+                ),
+                (
+                    "«(включи) радио X»",
+                    "radio_station",
+                    "найти в Radio станцию X и включить на плеере комнаты "
+                    "(«включи» необязательно; ответ озвучивается)",
                 ),
                 ("«избранное X»", "favorite_name", "закладка Избранного MA по названию (нечётко)"),
             )
@@ -407,14 +490,54 @@ class PhraseServer:
         )
 
     async def _handle_btremote(self, request: web.Request) -> web.Response:
-        """GET /btremote — раскладка кнопок BT-пультов рутованных станций
-        (как renderBtSettings sa_client). Пока только справка, без настроек."""
+        """GET/POST /btremote — раскладка кнопок BT-пультов рутованных станций
+        (как renderBtSettings sa_client) + настройка «Шаг громкости пульта»:
+        POST volstep=N сохраняет шаг кнопок Vol+/Vol− глобально для всех
+        пультов (config провайдера CONF_REMOTE_VOLUME_STEP, дефолт 3)."""
+        out_text = ""
+        if request.method == "POST":
+            form = await request.post()
+            raw = str(form.get("volstep") or "").strip()
+            step = remote_volume_step(raw)
+            provider = getattr(self.ctx, "provider", None)
+            setter = getattr(provider, "_update_config_value", None)
+            if not callable(setter):
+                LOGGER.info(
+                    "btremote (sim): POST volstep=%s → %s — провайдера нет",
+                    raw, step,
+                )
+                out_text = "провайдера нет — шаг не сохранён (sim)"
+            else:
+                try:
+                    setter(CONF_REMOTE_VOLUME_STEP, str(step), immediate=True)
+                    LOGGER.info("btremote: POST volstep=%s → сохранено %s%%", raw, step)
+                    out_text = f"сохранено: шаг громкости пульта {step}%"
+                except Exception as exc:  # noqa: BLE001 — ошибка видна на странице
+                    LOGGER.exception("btremote: сохранение шага не удалось")
+                    out_text = f"ОШИБКА сохранения шага: {exc}"
+        provider = getattr(self.ctx, "provider", None)
+        getter = getattr(provider, "get_config_value", None)
+        step = remote_volume_step(
+            getter(CONF_REMOTE_VOLUME_STEP) if callable(getter) else None,
+        )
+        msg_html = (
+            f" <b style=\"color:green\">{html_mod.escape(out_text)}</b>" if out_text else ""
+        )
         rows = "".join(
             f"<tr><td><b>{html_mod.escape(btn)}</b></td>"
             f"<td>{html_mod.escape(cmd)}</td></tr>"
             for btn, cmd in BT_REMOTE_KEYS
         )
         inner = (
+            "<fieldset><legend><b>Шаг громкости пульта</b></legend>"
+            "<p>Шаг кнопок <b>Vol+</b>/<b>Vol−</b> в % громкости — один для всех "
+            "BT-пультов, действует на плеер комнаты, в которой стоит колонка. "
+            f"По умолчанию {REMOTE_VOLUME_STEP_DEFAULT}.</p>"
+            "<form method=POST action=/btremote>"
+            f"<input type=number name=volstep min=1 max=100 step=1 value={step} "
+            "style=\"width:6em\"> % "
+            "<button type=submit>Сохранить</button>"
+            f"{msg_html}</form></fieldset><br>"
             "<fieldset><legend><b>BT пульт</b></legend>"
             "<h3>Стандартная раскладка кнопок BT-пульта</h3>"
             "<p>Раскладка одинакова для всех пультов, подключённых к рутованным станциям. "
@@ -436,50 +559,62 @@ class PhraseServer:
         )
 
     async def _handle_stations(self, request: web.Request) -> web.Response:
-        """GET /stations — «root Ястанции», заглушка в оформлении PageStations
-        sa_client (список станций, скан сети, SSH-доступ). Логики пока нет:
-        все кнопки/поля disabled, таблица пустая."""
-        disabled = " disabled"
-        inner = (
-            "<p><b>Страница-заглушка:</b> только оформление как в sa_client, "
-            "логика будет добавлена отдельно.</p>"
-            "<fieldset><legend><b>Рутованные станции</b></legend>"
-            "<p>Привязка станций к серверу: commandslistener шлёт локальные фразы "
-            "на веб этого моста, squeezelite станции подключается к плееру. Кнопка "
-            "<b>«Обновить»</b> обновит статус всех станций и, если IP сервера сменился, "
-            "перепропишет адреса и перезапустит сервисы. Ничего автоматического "
-            "не происходит.</p>"
-            "<table border=1 cellpadding=4 cellspacing=0 style=\"width:100%\">"
-            "<tr><th>Станция</th><th>Адрес</th><th>Комната</th><th>Плеер (пульт)</th>"
-            "<th>squeezelite</th><th>AirPlay</th><th>лок.команды</th><th>пульт</th><th></th></tr>"
-            "<tr><td colspan=9>станции не заданы — заглушка, логика будет позже</td></tr>"
-            "</table><br>"
-            f"<button type=button{disabled}>Обновить</button>"
-            "</fieldset>"
-            "<fieldset><legend><b>Поиск и добавление станций</b></legend>"
-            f"<button type=button{disabled}>Найти станции с рутом в сети</button> "
-            "<small>Скан подсети: :2222 открыт = рут (ssh), :5555 = adb; "
-            "остальные живые хосты — по MAC.</small><br><br>"
-            "Добавить вручную (скан не видит — другая подсеть): "
-            f"<input type=text size=16 placeholder='192.168.1.115'{disabled}> "
-            f"<button type=button{disabled}>Добавить</button>"
-            "<h3>Доступ</h3>"
-            "SSH-пароль root станций: "
-            f"<input type=text size=20{disabled}> "
-            "<small>(хранится в конфиге провайдера)</small> "
-            f"<button type=button{disabled}>Сохранить</button>"
-            "<p><b>Нет рута на станции?</b> Комплект для самостоятельной установки "
-            "с ноутбука (Linux): "
-            "<a href='https://raw.githubusercontent.com/knovash/lyrion-yandex-bridge/main/alice-root-wizard.zip'>"
-            "Скачать скрипты получения рут (zip)</a> — распакуйте и действуйте по "
-            "<a href='https://raw.githubusercontent.com/knovash/lyrion-yandex-bridge/main/alice-root-wizard/manual.txt'>"
-            "manual.txt</a>.</p>"
-            "</fieldset>"
-        )
+        """GET/POST /stations — «root Ястанции» (порт PageStations sa_client).
+
+        GET — страница (таблица станций, скан, пароль ssh). POST — операции
+        кнопок (обновить/перенастроить/сервисы/пульты/скан/добавить/пароль):
+        форма несёт op=…, ip=…, при ошибке ssh текст попадает в <pre> страницы.
+        """
+        mgr = self.stations_mgr
+        if mgr is None:  # phrase server остановлен (phrases_port=0)
+            return web.Response(status=503, text="phrase server остановлен")
+        out_text = ""
+        if request.method == "POST":
+            form = await request.post()
+            op = str(form.get("op") or "").strip()
+            ip = str(form.get("ip") or "").strip()
+            try:
+                out_text = await self._stations_op(mgr, op, ip, form)
+            except Exception as exc:  # noqa: BLE001 — ошибка операции видна на странице
+                LOGGER.exception("stations op %s failed", op)
+                out_text = f"ОШИБКА: {exc}"
+        root = stations_mod.parse_stations_root(self.ctx.provider.stations_raw())
         return web.Response(
-            text=_page_shell("/stations", "root Ястанции", inner),
+            text=_page_shell(
+                "/stations",
+                "root Ястанции",
+                stations_mod.render_page(mgr, root, out_text),
+            ),
             content_type="text/html",
         )
+
+    async def _stations_op(self, mgr, op: str, ip: str, form) -> str:
+        """Диспетчер POST-операций страницы /stations (по op= из формы)."""
+        if op == "pwd":
+            root = mgr._root()
+            root["sshPassword"] = str(form.get("pwd") or "")
+            await mgr._save(root)
+            return "ssh-пароль сохранён"
+        if op == "scan":
+            return await mgr.scan()
+        if op == "add":
+            return await mgr.add_station(ip)
+        if op == "rm":
+            return await mgr.remove_station(ip)
+        if op == "updall":
+            return await mgr.run_round("")
+        if op == "upd":
+            return await mgr.run_round(ip)
+        if op == "btconn":
+            return await mgr.bt_connect(ip)
+        if op.startswith("btrm:"):
+            return await mgr.bt_remove(ip, op.split(":", 1)[1])
+        if op.startswith("srv:"):
+            _, key, state = op.split(":", 2)
+            return await mgr.service(ip, key, state == "on")
+        if op.startswith("srvrm:"):
+            return await mgr.service_remove(ip, op.split(":", 1)[1])
+        return f"неизвестная операция: {op}"
 
     async def _handle_tasker(self, request: web.Request) -> web.Response:
         """GET /tasker — «Tasker», заглушка в оформлении SettingsTasker sa_client
@@ -682,33 +817,73 @@ class PhraseServer:
         LOGGER.info("ya_login: submit_code → %s", status)
         raise web.HTTPFound("/ya_cookies")
 
+    async def _handle_ya_cookies_save(self, request: web.Request) -> web.Response:
+        """POST /ya_cookies_save — ручная вставка кук (PageYaCookies.save sa_client).
+
+        Пустое поле — сброс. Из вставки любого вида (таблица devtools, заголовок
+        Cookie, пары имя=значение) извлекаются нужные куки и сохраняются
+        в нормализованном виде «name=value; …»; не распознано ни одной —
+        вставка сохраняется как есть (как sa_client).
+        """
+        form = await request.post()
+        raw = str(form.get("ya_cookies") or "").strip()
+        if not raw:
+            await self._save_ya_cookies("")
+            LOGGER.info("ya_cookies: ручной ввод — сброс")
+            raise web.HTTPFound("/ya_cookies")
+        parsed = _extract_cookies(raw)
+        if parsed:
+            LOGGER.info("ya_cookies: распознаны: %s", _cookie_names(parsed))
+            await self._save_ya_cookies(parsed)
+        else:
+            LOGGER.warning(
+                "ya_cookies: не распознано ни одной известной куки — "
+                "сохраняю вставку как есть"
+            )
+            await self._save_ya_cookies(raw)
+        raise web.HTTPFound("/ya_cookies")
+
     async def _handle_ya_cookies(self, request: web.Request) -> web.Response:
         """GET /ya_cookies — «cookies яндекс» (PageYaCookies sa_client): статус
-        кук + ЖИВОЙ «Войти по коду с телефона» (ya_login.YaPhoneLogin).
-        Ручная вставка кук — пока заглушка (textarea disabled)."""
+        кук + ручная вставка ключа (форма /ya_cookies_save) + «Войти по коду
+        с телефона» (ya_login.YaPhoneLogin, временно отложен)."""
         provider = getattr(self.ctx, "provider", None)
         getter = getattr(provider, "ya_cookies_raw", None)
         raw = str(getter() or "").strip() if callable(getter) else ""
         set_now = bool(raw) and raw != "---"
-        status = (
-            f"<b>Cookies заданы</b> ({html_mod.escape(_cookie_names(raw))}) — "
-            "озвучка будет голосом настоящей Алисы"
-            if set_now
-            else "<b>Cookies не заданы</b> — озвучка идёт локальным синтезатором Piper"
-        )
+        # достаточно ли кук для озвучки (минимум Session_id+sessionid2+yandexuid)
+        missing = _missing_required_cookies(raw) if set_now else list(ya_login.REQUIRED_COOKIES)
+        if not set_now:
+            status = "<b>Cookies не заданы</b> — озвучка идёт локальным синтезатором Piper"
+        elif missing:
+            status = (
+                "<b style='color:#b8860b'>Получены не все куки</b> — есть: "
+                f"({html_mod.escape(_cookie_names(raw))}), не хватает: "
+                f"({html_mod.escape(', '.join(missing))}). Для озвучки голосом "
+                "настоящей Алисы пока <b>недостаточно</b> — вставьте все куки "
+                "(инструкция ниже)"
+            )
+        else:
+            status = (
+                f"<b>Cookies заданы</b> ({html_mod.escape(_cookie_names(raw))}) — "
+                "озвучка будет голосом настоящей Алисы"
+            )
         prefill = html_mod.escape(_login_from_cookies(raw))
+        current = html_mod.escape(raw) if set_now else ""
         inner = (
             "<fieldset><legend><b>Ключ из cookie Яндекса</b></legend>"
             f"<p>{status}</p>"
-            "<textarea name=ya_cookies rows=8 cols=90 disabled "
+            "<form method=post action=/ya_cookies_save>"
+            f"<textarea name=ya_cookies rows=8 cols=90 "
             "placeholder='Вставьте как угодно: всю таблицу из F12 → Application → "
             "Cookies, заголовок Cookie из Network или просто пары имя=значение — "
-            "нужные куки извлекутся автоматически'></textarea><br>"
-            "<button type=button disabled>Сохранить</button> "
-            "<small>(вставка кук — заглушка; куки получаются «кодом с телефона» "
-            "ниже, поле показывает только статус)</small>"
+            f"нужные куки извлекутся автоматически'>{current}</textarea><br>"
+            "<button type=submit>Сохранить</button> "
+            "<small>(применяется сразу, рестарт не нужен; чтобы сбросить — "
+            "очистите поле)</small>"
+            "</form>"
             "</fieldset>"
-            "<fieldset><legend><b>Войти по коду с телефона (без копирования кук)</b></legend>"
+            "<fieldset><legend><b>Войти по коду с телефона (временно не работает)</b></legend>"
             f"<p>{html_mod.escape(self.ya_flow.status_for_page())}</p>"
             "<form method=post action=/ya_qr_start>"
             f"Логин Яндекса: <input name=ya_qr_login value='{prefill}' size=18> "
@@ -719,10 +894,10 @@ class PhraseServer:
             "placeholder='например 477515' autocomplete=off> "
             "<button type=submit>Войти</button>"
             "</form>"
-            "<p><small>На телефон придёт уведомление <b>Yandex ID</b> (приложение "
-            "Яндекса) с кодом подтверждения — введите его здесь. Код живёт "
-            "несколько минут: если истёк — запросите заново. Пароль не нужен. "
-            "Это альтернатива ручной вставке кук выше.</small></p>"
+            "<p><small><b>Метод отложен</b>: код с телефона проходит проверку, но "
+            "Яндекс отвечает «internal error» на финальном шаге (антифрод не "
+            "принимает запросы без браузера) — вход по коду в исследовании. "
+            "Пользуйтесь вставкой кук выше.</small></p>"
             "</fieldset>"
             "<fieldset><legend><b>Для чего это нужно</b></legend>"
             "<p>Cookies аккаунта Яндекса позволяют клиенту говорить <b>голосом настоящей "
@@ -730,14 +905,15 @@ class PhraseServer:
             "синтезирует его своим движком. Без cookies — автоматический фолбэк "
             "на локальный синтезатор Piper.</p></fieldset>"
             "<fieldset><legend><b>Как получить ключ</b></legend>"
-            "<p>Нажмите «Отправить запрос на телефон», введите логин Яндекса — на "
-            "телефон придёт код из приложения Yandex ID. Введите код здесь — куки "
+            "<p>На компьютере откройте <b>yandex.ru</b> в браузере, где залогинены в "
+            "аккаунт Яндекса. Нажмите F12 → Application → Cookies → yandex.ru, "
+            "выделите все строки (Ctrl+A) и вставьте их в поле выше — нужные куки "
             "(Session_id, sessionid2, yandex_login, yandexuid, i, yp, sessar, L, "
-            "yuidss, ymex) будут сохранены автоматически.</p>"
-            "<p><small>Запасной вариант — вставить куки вручную (позже): F12 → "
-            "Application → Cookies → yandex.ru → Ctrl+A → Ctrl+C. Только "
-            "Session_id+yandexuid недостаточно — Яндекс вернёт 403 на изменение "
-            "сценариев.</small></p></fieldset>"
+            "yuidss, ymex) извлекутся автоматически. Подойдёт и заголовок Cookie из "
+            "вкладки Network любого запроса к yandex.ru, и просто пары "
+            "«имя=значение».</p>"
+            "<p><small>Только Session_id+yandexuid недостаточно — Яндекс вернёт 403 "
+            "на изменение сценариев, нужны все куки из списка.</small></p></fieldset>"
             "<fieldset><legend><b>Безопасность</b></legend>"
             "<p>Строка cookies — это <b>полная сессия аккаунта</b> Яндекс. Храните её "
             "только на своём сервере. Отзыв доступа: сменить пароль или «Выйти на всех "
@@ -1143,15 +1319,17 @@ async def handle_phrase(ctx, params: dict) -> str:
         value = str(value).replace("+", " ").strip()
     volume = params.get("volume")  # пока не используется (зарезервировано как в java)
 
-    # поиск/избранное — MA-комната обязательна
-    if action.startswith("spotify_") or action == "favorite_name":
+    # поиск/избранное/радио — MA-комната обязательна
+    if action.startswith("spotify_") or action in ("favorite_name", "radio_station"):
         return await _search_play(ctx, action, room, value)
 
-    # базовые команды плеера комнаты (порт CommandsWithPlayer)
+    # базовые команды плеера комнаты (порт CommandsWithPlayer) + кнопки BT-пульта
     if action in (
         "toggle_music", "play", "pause", "next", "prev", "volume",
         "whats_playing", "whats_playing_text", "title",
         "switch_room", "switch_here",
+        "play_pause", "volume_up", "volume_dn",
+        "channel", "next_channel", "prev_channel",
     ):
         return await _room_command(ctx, action, room, value)
 
@@ -1172,12 +1350,27 @@ async def handle_phrase(ctx, params: dict) -> str:
     return f"ERROR unknown action: {action}"
 
 
+_VKL_RE = re.compile(r"^\s*(?:включи|включить)(?:\s+|$)", re.IGNORECASE)
+_RADIO_RE = re.compile(r"^\s*радио(?:\s+|$)", re.IGNORECASE)
+
+
+def _strip_optional_vkluchi(query: str, keyword_radio: bool = False) -> str:
+    """Необязательное «включи»/«включить» в начале value («(включи) спотифай X»,
+    «(включи) радио X»); для радио — ещё и ключевое «радио» («включи радио Дорожное»
+    → «Дорожное»). Колонка обычно срезает всё это сама, но /cmd — публичный
+    контракт, поэтому сервер терпим к лишним словам."""
+    query = _VKL_RE.sub("", query, count=1).strip()
+    if keyword_radio:
+        query = _RADIO_RE.sub("", query, count=1).strip()
+    return query
+
+
 async def _search_play(ctx, action: str, room: str | None, value: str | None) -> str:
-    """spotify_*/favorite_name: MA-комната → player_id → ma_api."""
+    """spotify_*/favorite_name/radio_station: MA-комната → player_id → ma_api."""
     pid = ctx.resolve_player_id(room) if room else None
     if not pid:
         return f"ERROR: комната не найдена или плеер недоступен (room={room})\n{_players_text(ctx)}"
-    query = (value or "").strip()
+    query = _strip_optional_vkluchi(value or "", keyword_radio=action == "radio_station")
     if not query:
         return "ERROR пустое value"
     mass = ctx.mass
@@ -1185,6 +1378,8 @@ async def _search_play(ctx, action: str, room: str | None, value: str | None) ->
         return await ma_api.artist_top_tracks_play(mass, pid, query)
     if action == "favorite_name":
         return await ma_api.favorite_name_play(mass, pid, query)
+    if action == "radio_station":
+        return await ma_api.radio_search_play(mass, pid, query)
     media_type = {
         "spotify_track": ("track", "трек"),
         "spotify_album": ("album", "альбом"),
@@ -1195,13 +1390,25 @@ async def _search_play(ctx, action: str, room: str | None, value: str | None) ->
     return await ma_api.search_first_play(mass, pid, query, media_type[0], media_type[1])
 
 
+def _remote_volume_step(ctx) -> int:
+    """Шаг громкости кнопок Vol+/Vol− BT-пульта: config провайдера
+    CONF_REMOTE_VOLUME_STEP (глобально для всех пультов, страница /btremote),
+    парсинг/кламп/дефолт — config.remote_volume_step."""
+    provider = getattr(ctx, "provider", None)
+    getter = getattr(provider, "get_config_value", None)
+    raw = getter(CONF_REMOTE_VOLUME_STEP) if callable(getter) else None
+    return remote_volume_step(raw)
+
+
 async def _room_command(ctx, action: str, room: str | None, value: str | None) -> str:
-    """Команды «в комнате»: toggle/play/pause/next/prev/volume/whats_playing/switch."""
+    """Команды «в комнате» (в т.ч. кнопки BT-пульта): toggle/play_pause/play/pause,
+    next/prev/volume/volume_up/dn/channel(±)/whats_playing/switch."""
     pid = ctx.resolve_player_id(room) if room else None
     if not pid:
         return f"ERROR: комната не найдена или плеер недоступен (room={room})\n{_players_text(ctx)}"
     mass = ctx.mass
-    if action == "toggle_music":
+    if action in ("toggle_music", "play_pause"):
+        # play_pause — кнопка пульта: тот же toggle по текущему состоянию
         st = ma_api.player_state(mass, pid)
         if st["playback"] == "playing":
             return "MA: пауза" if await ma_api.pause(mass, pid) else "ERROR ma pause"
@@ -1221,8 +1428,45 @@ async def _room_command(ctx, action: str, room: str | None, value: str | None) -
             return f"ERROR volume: value=0..100, пришло: {value}"
         if not 0 <= level <= 100:
             return f"ERROR volume: 0..100, пришло: {level}"
+        _REMOTE_LAST_VOL[pid] = (time.monotonic(), level)  # резерв до await (см. volume_up)
         ok = await ma_api.volume_set(mass, pid, level)
+        if not ok:
+            _REMOTE_LAST_VOL.pop(pid, None)
         return f"MA: громкость {level}" if ok else "ERROR ma volume_set"
+    if action in ("volume_up", "volume_dn"):
+        # кнопки пульта Vol+/Vol−: шаг громкости — глобальная настройка
+        # /btremote (CONF_REMOTE_VOLUME_STEP, дефолт 3) с клампом 0..100;
+        # база уровня — с optimistic-учётом последнего set (см. _REMOTE_LAST_VOL)
+        step = _remote_volume_step(ctx)
+        cur = ma_api.player_state(mass, pid)["volume"]
+        now = time.monotonic()
+        last_ts, last_val = _REMOTE_LAST_VOL.get(pid, (0.0, cur))
+        if 0 < now - last_ts < _REMOTE_LAST_VOL_TTL and last_val != cur:
+            cur = last_val  # состояние MA ещё не подтянулось — считаем от set
+        level = max(0, min(100, cur + (step if action == "volume_up" else -step)))
+        # резерв ДО await: перекрывающиеся запросы (hold-to-repeat пульта)
+        # не смогут прочитать старую базу в окне event loop; при сбое — откат
+        _REMOTE_LAST_VOL[pid] = (now, level)
+        ok = await ma_api.volume_set(mass, pid, level)
+        if not ok:
+            _REMOTE_LAST_VOL.pop(pid, None)
+        return f"MA: громкость {cur}→{level}" if ok else "ERROR ma volume_set"
+    if action == "channel":
+        # кнопки 1..9 пульта: абсолютный канал → N-я запись источника
+        # (тот же путь, что голосовое «канал N» УДЯ — ctx.do_command)
+        try:
+            ch = int((value or "").strip())
+        except ValueError:
+            return f"ERROR channel: value=1..9, пришло: {value}"
+        if not await ctx.do_command(room, "channel", ch, False):
+            return f"ERROR ma channel {ch}"
+        return f"MA: канал {ctx.current_channel(room)}"
+    if action in ("next_channel", "prev_channel"):
+        # ▲/▼ пульта: листание каналов ±1 по источнику (кламп 1..размер списка)
+        delta = 1 if action == "next_channel" else -1
+        if not await ctx.do_command(room, "channel", delta, True):
+            return "ERROR ma channel step"
+        return f"MA: канал {ctx.current_channel(room)}"
     if action in ("whats_playing", "whats_playing_text", "title"):
         return await ma_api.whats_playing_text(mass, pid)
     if action == "switch_here":

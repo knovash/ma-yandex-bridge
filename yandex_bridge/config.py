@@ -13,6 +13,11 @@ CONF_ROOMS = "rooms"
 # порт HTTP-приёмника фраз станций /cmd (phrases.py); 0 = выключено.
 # 8888 — порт java sa_client (совместимость bt.conf станций; MA в host-network).
 CONF_PHRASES_PORT = "phrases_port"
+# хранилище «root Ястанции» (stations.py): JSON в формате sa_client
+# data/stations.json — {"stations":[…], "sshPassword":…, "yandexOui":[…]}.
+# SECURE_STRING: внутри лежит пароль root станций; правится страницей
+# :8888/stations (и руками в настройках провайдера).
+CONF_STATIONS = "stations"
 # порядок цифровых каналов УДЯ 1..9 = порядок «Избранного радио» MA:
 # name — по алфавиту (sort_name; стабильно), added_desc — «недавно добавленные»
 # (timestamp_added_desc; порядок по умолчанию на странице Radio в UI MA).
@@ -105,6 +110,13 @@ CONF_YA_COOKIES = "ya_cookies"
 # sa_client: кнопки создаются в комнатах, где есть плеер с включённым флагом)
 CONF_BUTTONS_PLAYER_PREFIX = "buttons_"
 
+# шаг громкости (в %) кнопок Vol+/Vol− BT-пульта — глобально для всех пультов,
+# настройка на странице /btremote :8888 (phrases.py). Отличается от
+# BUTTONS_VOLUME_STEP: тот шаг у голосовых устройств «Тише»/«Громче» и фраз
+# ma_vol_up/ma_vol_dn, этот — у кнопок пульта.
+CONF_REMOTE_VOLUME_STEP = "remote_volume_step"
+REMOTE_VOLUME_STEP_DEFAULT = 3
+
 
 def player_buttons_key(player_id: str) -> str:
     """config-ключ флага «Действия» плеера: buttons_<player_id>."""
@@ -138,6 +150,18 @@ def raw_config_bool(value, default: bool = False) -> bool:
     if isinstance(value, bool):
         return value
     return str(value).strip().lower() in ("true", "1", "да", "on")
+
+
+def remote_volume_step(raw) -> int:
+    """Шаг громкости кнопок Vol+/Vol− пульта из config-значения: int 1..100.
+
+    «7»/7 → 7, мусор/пусто/None → REMOTE_VOLUME_STEP_DEFAULT, вне 1..100 → кламп.
+    """
+    try:
+        step = int(str(raw).strip())
+    except (TypeError, ValueError):
+        return REMOTE_VOLUME_STEP_DEFAULT
+    return max(1, min(100, step))
 
 # адрес облака-релея (sa_server на amvera). Не меняется — пользователю не показывается.
 # Хранится в конфиге провайдера (CONF_CLOUD_URL): если значение там есть — оно приоритетно
