@@ -98,7 +98,7 @@ BUTTONS_DEFAULT = (
 # требуют голосовой канал станции (voice_say — этап 2), «Подключи пульт» —
 # LMS-пульт. Устройства создаются при включении тумблера, УДЯ-команда отвечает
 # NOT_SUPPORTED_IN_CURRENT_MODE (как кнопки не-Дальше/Назад у MA в sa_client).
-BUTTONS_UNSUPPORTED = ("Что играет", "Где пульт", "Подключи пульт")
+BUTTONS_UNSUPPORTED = ("Где пульт", "Подключи пульт")
 
 # config-ключ со списком включённых кнопок (через запятую, имена = описания)
 CONF_BUTTONS = "buttons"
@@ -108,6 +108,11 @@ CONF_YA_COOKIES = "ya_cookies"
 
 # префикс per-player ключа «Действия вкл/выкл» (паритет createButtons у плеера
 # sa_client: кнопки создаются в комнатах, где есть плеер с включённым флагом)
+# RAW-ключ «Отдельно» per-плеер: JSON {player_id: true} — пользовательский
+# флаг «Отдельно» (SEPARATES для Tasker-refresh; паритет player.separate sa_client).
+# Дефолт false; меняется кнопками «Отдельно/Вместе» и /cmd separate_on/off.
+CONF_SEPARATES = "separates"
+
 CONF_BUTTONS_PLAYER_PREFIX = "buttons_"
 
 # шаг громкости (в %) кнопок Vol+/Vol− BT-пульта — глобально для всех пультов,

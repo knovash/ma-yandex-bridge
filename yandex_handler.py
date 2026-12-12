@@ -63,7 +63,84 @@ except ImportError:  # standalone-загрузка по файлу
             _cfg_spec.loader.exec_module(_cfg_mod)
         BUTTONS_UNSUPPORTED = _cfg_mod.BUTTONS_UNSUPPORTED  # type: ignore[attr-defined]
 
+def _load_bridge_module(short: str, mod_key: str):
+    """Соседний модуль bridge: пакет → plain import → пофайлово (без sys.path,
+    как грузится config выше — tests/test_yandex_handler.py грузит файл по пути)."""
+    import importlib.util
+    import sys as _sys
+    from pathlib import Path as _Path
+
+    mod = _sys.modules.get(mod_key)
+    if mod is not None:
+        return mod
+    spec = importlib.util.spec_from_file_location(
+        mod_key, _Path(__file__).with_name(f"{short}.py")
+    )
+    mod = importlib.util.module_from_spec(spec)
+    _sys.modules[mod_key] = mod
+    spec.loader.exec_module(mod)
+    return mod
+
+
+try:
+    from . import ma_api as ma_api  # type: ignore[no-redef]
+    from . import alice_say as alice_say  # type: ignore[no-redef]
+except ImportError:  # standalone-загрузка по файлу
+    try:
+        import ma_api as ma_api  # type: ignore[no-redef]
+        import alice_say as alice_say  # type: ignore[no-redef]
+    except ImportError:  # пофайловая загрузка без sys.path (tests)
+        ma_api = _load_bridge_module("ma_api", "bridge_ma_api_yh")
+        alice_say = _load_bridge_module("alice_say", "bridge_alice_say_yh")
+
 LOGGER = logging.getLogger(__name__)
+
+
+def _alice_id_for_room(ctx, room: str) -> str | None:
+    """alice-id станции, привязанной к комнате (RAW-ключ alice_rooms — карта
+    «это комната …» навыка «раз два»; формат/чтение как в alice_handler)."""
+    raw: Any = None
+    provider = getattr(ctx, "provider", None)
+    if provider is not None:
+        try:
+            raw = ctx.mass.config.get_raw_provider_config_value(
+                provider.instance_id, "alice_rooms"
+            )
+        except Exception:  # noqa: BLE001 — конфиг недоступен
+            raw = None
+    if raw is None:
+        raw = getattr(ctx, "_alice_rooms_raw", None)
+    try:
+        mapping = json.loads(raw) if isinstance(raw, str) else (raw or {})
+    except Exception:  # noqa: BLE001 — битый json
+        mapping = {}
+    return next((a for a, r in dict(mapping).items() if r == room), None)
+
+
+async def _button_whats_say(ctx, room: str) -> bool:
+    """Кнопка-действие «Что играет» (владелец 2026-12-13: voice_say работает,
+    кнопка больше не «пока без исполнения»): статус комнаты → озвучка голосом
+    Алисы станции, привязанной к комнате («это комната …» в навыке «раз два»).
+
+    False = нечего озвучить (плеер недоступен / нет привязанной станции) —
+    тогда УДЯ получит NOT_SUPPORTED_IN_CURRENT_MODE, как раньше.
+    """
+    pid = (getattr(ctx, "rooms", {}) or {}).get(room)
+    if not pid:
+        return False
+    text = str(await ma_api.whats_playing_text(ctx.mass, pid) or "").strip()
+    if text.startswith("MA: "):
+        text = text[len("MA: "):]
+    if not text or text.startswith(("ERROR", "плеер недоступен")):
+        return False
+    alice = _alice_id_for_room(ctx, room)
+    if not alice:
+        return False
+    try:
+        await alice_say.voice_say(ctx, alice, text)
+    except Exception as exc:  # noqa: BLE001 — кнопка всё равно DONE
+        LOGGER.warning("кнопка «Что играет»: озвучка не удалась: %s", exc)
+    return True
 
 DEVICE_TYPE = "devices.types.media_device.receiver"
 DEVICE_NAME = "музыка"
@@ -300,7 +377,13 @@ async def _action(request_id: str | None, body: dict[str, Any], ctx: BridgeConte
                 # кнопка-действие: паритет ProviderAction.RunOtherDevice sa_client
                 if cap_type == "devices.capabilities.on_off":
                     on = bool(value)
-                    if button in BUTTONS_UNSUPPORTED:
+                    if button == "Что играет" and on:
+                        # владелец 2026-12-13: voice_say работает — кнопка
+                        # «Что играет» озвучивает статус комнаты голосом Алисы;
+                        # False (нет станции/плеера) → NOT_SUPPORTED как раньше
+                        done = await _button_whats_say(ctx, room)
+                        unsupported = not done
+                    elif button in BUTTONS_UNSUPPORTED:
                         unsupported = True
                     elif on or button in STATEFUL_BUTTONS:
                         # одноразовые — на «вкл»; Повтор/Рандом — на любое состояние

@@ -390,6 +390,27 @@ def _item_text(item, fallback: str = "") -> str:
     return getattr(item, "name", None) or fallback
 
 
+def _artist_names(item) -> str:
+    """Имя(на) артиста медиа-объекта для короткой озвучки (владелец 2026-12-13:
+    «включи Kraftwerk» → отвечать только названием исполнителя). artist бывает
+    str / объект с .name / список — берём первое-второе имя."""
+    a = getattr(item, "artist", None)
+    if not a:
+        a = getattr(item, "artists", None)
+    if not a:
+        return ""
+    if isinstance(a, str):
+        return a.strip()
+    if isinstance(a, (list, tuple)):
+        names = []
+        for x in a:
+            nm = (x if isinstance(x, str) else getattr(x, "name", "") or "").strip()
+            if nm and nm not in names:
+                names.append(nm)
+        return " & ".join(names[:2])
+    return (getattr(a, "name", "") or "").strip()
+
+
 async def artist_top_tracks_play(mass: MusicAssistant, player_id: str, query: str) -> str:
     """«спотифай <артист>»: search(ARTIST) → top_tracks → play_media МАССИВОМ uri.
 
@@ -431,19 +452,18 @@ async def artist_top_tracks_play(mass: MusicAssistant, player_id: str, query: st
         LOGGER.info(
             "MA artist toptracks: «%s» пусто → играю артиста целиком (%s)", name, artist_uri
         )
-        label = "артиста"
         media = artist_uri
     else:
         LOGGER.info(
             "MA artist toptracks: %s → %d трек(ов), первый: %s", name, len(uris), first
         )
-        label = f"топ-треки ({len(uris)} шт., начну с «{first}»)"
         media = uris
     ok = await play_media(mass, player_id, media)
     LOGGER.info("MA play_media %s: %s «%s»", "SENT" if ok else "FAILED", player_id, name)
     if not ok:
         return "ERROR ma play_media (MA недоступен)"
-    return f"MA: играю {label} «{name}» на MA-плеере комнаты"
+    # короткий ответ (владелец 2026-12-13): только имя артиста
+    return name
 
 
 async def search_first_play(
@@ -470,12 +490,16 @@ async def search_first_play(
     uri = getattr(item, "uri", "") or ""
     if not uri:
         return "ERROR ma search: у результата нет uri"
-    label = type_label or media_type
     ok = await play_media(mass, player_id, uri)
     LOGGER.info("MA search play %s: %s «%s» (%s)", media_type, player_id, name, uri)
     if not ok:
         return "ERROR ma play_media (MA недоступен)"
-    return f"MA: играю {label} «{name}» на MA-плеере комнаты"
+    # короткие ответы (владелец 2026-12-13): альбом/трек — «исполнитель — название»,
+    # плейлист/радио — только название
+    artist = _artist_names(item)
+    if media_type in ("album", "track") and artist and artist != name:
+        return f"{artist} — {name}"
+    return name
 
 
 async def radio_search_play(mass: MusicAssistant, player_id: str, query: str) -> str:
@@ -536,7 +560,11 @@ async def favorite_name_play(mass: MusicAssistant, player_id: str, query: str) -
                 LOGGER.info("MA favorites: «%s» → %s (%s)", query, nm, uri)
                 if not ok:
                     return "ERROR ma play_media (MA недоступен)"
-                return f"MA: играю {label} «{nm}» на MA-плеере комнаты"
+                # короткий ответ (владелец 2026-12-13); альбом — «исполнитель — название»
+                artist = _artist_names(it)
+                if label == "альбом" and artist and artist != nm:
+                    return f"{artist} — {nm}"
+                return nm
     return f"ERROR ma favorites: «{query}» не найдено в Избранном"
 
 

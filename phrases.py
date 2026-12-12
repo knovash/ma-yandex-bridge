@@ -41,6 +41,7 @@ from __future__ import annotations
 
 import asyncio
 import html as html_mod
+import json
 import logging
 import re
 import socket
@@ -55,6 +56,10 @@ try:
     from . import stations as stations_mod
     from . import ya_login
     from . import alice_say
+    from . import requests_log
+    from . import device_ids as device_ids_mod
+    from .context import load_separates as _ctx_load_separates
+    from .context import set_separate as _ctx_set_separate
     from .config import (
         BUTTONS_ALL,
         BUTTONS_DEFAULT,
@@ -66,6 +71,7 @@ try:
         CONF_REMOTE_VOLUME_STEP,
         CONF_YANDEX_UID,
         DEFAULT_CHANNEL_SOURCE,
+        radio_order_key,
         DEFAULT_CLOUD_URL,
         KNOWN_ROOMS,
         REMOTE_VOLUME_STEP_DEFAULT,
@@ -85,6 +91,10 @@ except ImportError:  # standalone-загрузка модуля по файлу 
     import stations as stations_mod  # type: ignore[no-redef]
     import ya_login  # type: ignore[no-redef]
     import alice_say  # type: ignore[no-redef]
+    import requests_log  # type: ignore[no-redef]
+    import device_ids as device_ids_mod  # type: ignore[no-redef]
+    from context import load_separates as _ctx_load_separates  # type: ignore[no-redef]
+    from context import set_separate as _ctx_set_separate  # type: ignore[no-redef]
     from config import (  # type: ignore[no-redef]
         BUTTONS_ALL,
         BUTTONS_DEFAULT,
@@ -96,6 +106,7 @@ except ImportError:  # standalone-загрузка модуля по файлу 
         CONF_REMOTE_VOLUME_STEP,
         CONF_YANDEX_UID,
         DEFAULT_CHANNEL_SOURCE,
+        radio_order_key,
         DEFAULT_CLOUD_URL,
         KNOWN_ROOMS,
         REMOTE_VOLUME_STEP_DEFAULT,
@@ -133,18 +144,17 @@ AUTH_POLL_ATTEMPTS = 60
 YANDEX_IOT_INFO_URL = "https://api.iot.yandex.net/v1.0/user/info"
 
 PAGE_TITLE = "Music Assistant Yandex Bridge"
-# ряд закладок в шапке (как pageOuter java sa_client): General = статус-страница
+# ряд закладок в шапке (как pageOuter java sa_client): Настройки = статус/настройки моста
 PAGE_TABS = (
-    ("/", "General"),
+    ("/", "Настройки"),
+    ("/settings_buttons", "Кнопки действия"),
+    ("/tasker", "Tasker"),
+    ("/stations", "root Ястанции"),
     ("/commands", "Свои команды"),
     ("/btremote", "BT remote"),
-    ("/stations", "root Ястанции"),
-    ("/tasker", "Tasker"),
-    ("/settings_buttons", "Устройства-Действия"),
-    ("/settings_voice", "Голосовые уведомления"),
-    ("/ya_cookies", "cookies яндекс"),
-    ("/requests", "Голосовые запросы"),
-    ("/settings", "тесты"),
+    ("/ya_cookies", "Cookies"),
+    ("/razdva", "Раз Два"),
+    ("/requests", "История голосовых запросов"),
 )
 # раскладка кнопок BT-пультов рутованных станций (как renderBtSettings sa_client)
 BT_REMOTE_KEYS = (
@@ -214,51 +224,6 @@ def _cmd_row(phrase: str, action: str, what: str) -> str:
     )
 
 
-# плашка «заглушка» в начале страниц без логики
-STUB_NOTE = (
-    "<p><b>Страница-заглушка:</b> только оформление как в sa_client, "
-    "логика будет добавлена отдельно.</p>"
-)
-
-
-def _toggle_stub(name: str, desc: str, on: bool) -> str:
-    """Неактивный тумблер вкл/выкл как renderForm SettingsBase sa_client:
-    fieldset с описанием, select (default из java-enum) и серым именем ключа."""
-    sel_on = " selected" if on else ""
-    sel_off = "" if on else " selected"
-    return (
-        "<fieldset style='opacity:0.5'>"
-        f"<legend><b>{desc}</b></legend>"
-        f"<select name={name} disabled>"
-        f"<option value=\"true\"{sel_on}>вкл</option>"
-        f"<option value=\"false\"{sel_off}>выкл</option></select> "
-        f"<span style=\"font-size:0.8em;color:gray;\">{name}</span>"
-        "</fieldset><br>"
-    )
-
-
-def _number_stub(name: str, desc: str, val: int) -> str:
-    """Неактивное числовое поле как renderForm SettingsBase (ValueKey)."""
-    return (
-        "<fieldset style='opacity:0.5'>"
-        f"<legend><b>{desc}</b></legend>"
-        f"<input type=number value={val} disabled> "
-        f"<span style=\"font-size:0.8em;color:gray;\">{name}</span>"
-        "</fieldset><br>"
-    )
-
-
-def _string_stub(name: str, desc: str, val: str) -> str:
-    """Неактивное строковое поле как renderForm SettingsBase (StringKey)."""
-    return (
-        "<fieldset style='opacity:0.5'>"
-        f"<legend><b>{desc}</b></legend>"
-        f"<input type=text value=\"{html_mod.escape(val)}\" disabled> "
-        f"<span style=\"font-size:0.8em;color:gray;\">{name}</span>"
-        "</fieldset><br>"
-    )
-
-
 def _toggle_field(name: str, on: bool, note: str = "") -> str:
     """Активный тумблер кнопки-действия (renderForm SettingsBase sa_client:
     legend = имя кнопки, select name=<java-ключ ToggleButton>, серый ключ)."""
@@ -298,6 +263,8 @@ class PhraseServer:
         app.router.add_get("/auth", self._handle_auth)
         app.router.add_post("/rooms", self._handle_room_set)
         app.router.add_post("/channels", self._handle_channel_set)
+        app.router.add_post("/jsonrpc.js", self._handle_jsonrpc)
+        app.router.add_get("/jsonrpc.js", self._handle_jsonrpc)
         app.router.add_post("/buttons", self._handle_player_buttons)
         app.router.add_post("/settings_buttons_save", self._handle_buttons_save)
         app.router.add_post("/ya_qr_start", self._handle_ya_qr_start)
@@ -306,15 +273,16 @@ class PhraseServer:
         app.router.add_get("/", self._handle_root)
         app.router.add_get("/commands", self._handle_commands)
         app.router.add_get("/btremote", self._handle_btremote)
+        app.router.add_get("/btreceiver", self._handle_btreceiver)
         app.router.add_post("/btremote", self._handle_btremote)
         app.router.add_get("/stations", self._handle_stations)
         app.router.add_post("/stations", self._handle_stations)
         app.router.add_get("/tasker", self._handle_tasker)
+        app.router.add_post("/tasker_save", self._handle_tasker_save)
         app.router.add_get("/settings_buttons", self._handle_buttons)
-        app.router.add_get("/settings_voice", self._handle_voice)
         app.router.add_get("/ya_cookies", self._handle_ya_cookies)
         app.router.add_get("/requests", self._handle_requests)
-        app.router.add_get("/settings", self._handle_tests)
+        app.router.add_get("/razdva", self._handle_razdva)
         self._runner = web.AppRunner(app)
         # менеджер станций: таймер статуса/автопривязки (5 мин) — живёт с сервером
         self.stations_mgr = stations_mod.StationsManager(self.ctx)
@@ -353,6 +321,13 @@ class PhraseServer:
             LOGGER.exception("phrase /cmd failed")
             text = f"ERROR phrase handler: {exc}"
         LOGGER.info("/cmd %s → %s", request.query_string, text.splitlines()[0][:120])
+        if not text.startswith("ERROR"):
+            # колбэк Tasker на обновление виджетов (SettingsTasker: после
+            # каждого действия); ошибка/таймаут Tasker не влияет на ответ
+            try:
+                await _tasker_notify_for_params(self.ctx, params)
+            except Exception as exc:  # noqa: BLE001 — виджеты не критичны
+                LOGGER.warning("tasker notify failed: %s", exc)
         if redirect.startswith("/"):
             return web.Response(status=302, headers={"Location": redirect})
         return web.Response(text=text, content_type="text/plain")
@@ -379,10 +354,13 @@ class PhraseServer:
                     "<a class=btn href='/auth' target='_blank' rel='noopener'>Логин в яндекс</a>"
                 )
             # комнаты УДЯ для вариантов выпадающих списков (как sa_client /user/info)
-            yandex_rooms = await self._yandex_iot_info(token)
+            iot = await self._yandex_iot_raw(token)
+            yandex_rooms = _iot_room_names(iot)
+            iot_devices = _iot_device_map(iot)
         else:
             yandex_cell = "<a class=btn href='/auth' target='_blank' rel='noopener'>Логин в яндекс</a>"
             yandex_rooms = []
+            iot_devices = {}
 
         connected = bool(getattr(getattr(provider, "_connector", None), "connected", False))
         cloud_cell = (
@@ -427,13 +405,13 @@ class PhraseServer:
         )
         page = _page_shell(
             "/",
-            "General — статус моста",
+            "Настройки — статус моста",
             f"""<table>
 <tr><td><b>Yandex</b></td><td>{yandex_cell}</td></tr>
 <tr><td><b>Облако (WS sa_server)</b></td><td>{cloud_cell}</td></tr>
 <tr><td><b>Cookies</b></td><td>{cookies_cell}</td></tr>
 <tr><td><b>Комнаты УДЯ</b></td><td>{rooms_cell}</td></tr>
-<tr><td><b>Плееры MA</b></td><td>{self._players_html(yandex_rooms)}</td></tr>
+<tr><td><b>Плееры MA</b></td><td>{self._players_html(yandex_rooms, iot_devices)}</td></tr>
 </table>""",
         )
         return web.Response(text=page, content_type="text/html")
@@ -555,10 +533,23 @@ class PhraseServer:
             "<li><b>BPR2S</b></li></ul>"
             "<p><b>Подключение нового пульта:</b> переведите пульт в режим сопряжения "
             "(LED мигает) → колонка пикнет (один длинный бип) = подключено.</p>"
+            "<p style='margin-top:10px'><a href='/btreceiver' target='_blank' "
+            "rel='noopener'>📖 Как поднять bt приёмник на Linux</a> "
+            "<small>(откроется в новом окне — текстовая инструкция: любой Linux "
+            "с BT-донглом как приёмник пульта, аналог рутованной Лайт)</small></p>"
             "</fieldset>"
         )
         return web.Response(
             text=_page_shell("/btremote", "BT remote", inner),
+            content_type="text/html",
+        )
+
+    async def _handle_btreceiver(self, request: web.Request) -> web.Response:
+        """GET /btreceiver — текстовая инструкция «Как поднять bt приёмник на
+        Linux»: любой Linux с BT-донглом как приёмник пульта (рецепт = стек
+        bt_remote.sh рутованной Лайт: BlueZ + evdev-демон → HTTP /cmd моста)."""
+        return web.Response(
+            text=_page_shell("/btreceiver", "Как поднять BT-приёмник на Linux", _BTRECEIVER_PAGE),
             content_type="text/html",
         )
 
@@ -621,37 +612,34 @@ class PhraseServer:
         return f"неизвестная операция: {op}"
 
     async def _handle_tasker(self, request: web.Request) -> web.Response:
-        """GET /tasker — «Tasker», заглушка в оформлении SettingsTasker sa_client
-        (переключатели обновления виджетов, IP:Port Tasker). Логики пока нет."""
-        disabled = " disabled"
-        inner = (
-            "<p><b>Страница-заглушка:</b> только оформление как в sa_client, "
-            "логика будет добавлена отдельно.</p>"
-            "<fieldset style='opacity:0.5'><legend><b>Отправлять запрос в Tasker "
-            "для обновления виджетов после каждого действия</b></legend>"
-            f"<select name=TASKER_TOGGLE_REFRESH{disabled}>"
-            "<option value=\"true\" selected>вкл</option>"
-            "<option value=\"false\">выкл</option></select> "
-            "<span style=\"font-size:0.8em;color:gray;\">TASKER_TOGGLE_REFRESH</span>"
-            "</fieldset><br>"
-            "<fieldset style='opacity:0.5'><legend><b>Добавлять имя плеера к комнате "
-            "(Гостиная - HomePod)</b></legend>"
-            f"<select name=TASKER_ADD_PLAYER_NAME{disabled}>"
-            "<option value=\"true\">вкл</option>"
-            "<option value=\"false\" selected>выкл</option></select> "
-            "<span style=\"font-size:0.8em;color:gray;\">TASKER_ADD_PLAYER_NAME</span>"
-            "</fieldset><br>"
-            "<fieldset><legend><b>Tasker (IP:Port)</b></legend>"
-            "ещё не сообщал (ожидание первого обновления виджетов)"
-            "<br><span style=\"font-size:0.8em;color:gray;\">Tasker сам присылает адрес "
-            "через action=tasker_ip при каждом запросе рефреша виджетов</span>"
-            "</fieldset><br>"
-            f"<button type=button{disabled}>Сохранить все</button>"
-        )
+        """GET /tasker — «Tasker»: настройки виджетов (порт SettingsTasker
+        sa_client: 2 тумблера + IP:Port Tasker-устройства) + краткая инструкция."""
+        cfg = _tasker_settings(self.ctx)
+        inner = _tasker_page_inner(cfg)
         return web.Response(
-            text=_page_shell("/tasker", "Tasker", inner),
+            text=_page_shell("/tasker", "Tasker — управление с телефона", inner),
             content_type="text/html",
         )
+
+    async def _handle_tasker_save(self, request: web.Request) -> web.Response:
+        """POST /tasker_save — сохранить тумблеры и IP:Port (SettingsTasker
+        .handleSaveAll): RAW-ключи tasker_* конфига провайдера."""
+        form = await request.post()
+
+        def _flag(name: str) -> str:
+            return "true" if str(form.get(name) or "").strip().lower() == "true" else "false"
+
+        ip = str(form.get("tasker_ip") or "").strip() or TASKER_DEFAULTS["tasker_ip"]
+        port = str(form.get("tasker_port") or "").strip()
+        if not port.isdigit():
+            port = TASKER_DEFAULTS["tasker_port"]
+        _save_tasker_settings(self.ctx, {
+            "tasker_refresh": _flag("tasker_refresh"),
+            "tasker_add_player_name": _flag("tasker_add_player_name"),
+            "tasker_ip": ip,
+            "tasker_port": port,
+        })
+        return web.Response(status=302, headers={"Location": "/tasker"})
 
     def _buttons_enabled_state(self) -> list[str]:
         """Включённые кнопки (провайдер; sim/standalone — BUTTONS_DEFAULT)."""
@@ -683,7 +671,7 @@ class PhraseServer:
         inner = (
             "<fieldset><legend><b>Как это работает</b></legend>"
             "<p>Для каждой комнаты с включённой опцией <b>«Действия»</b> "
-            "(страница <a href='/'>General</a>, колонка «Действия» таблицы "
+            "(страница <a href='/'>Настройки</a>, колонка «Действия» таблицы "
             "плееров) создаются УДЯ-устройства с именами включённых тумблеров "
             "(«Переключи сюда», «Дальше», …). Устройство появляется в "
             "приложении Яндекса после <b>«Обновить список устройств»</b>; "
@@ -759,36 +747,6 @@ class PhraseServer:
                         content_type="text/plain",
                     )
         raise web.HTTPFound(back)
-
-    async def _handle_voice(self, request: web.Request) -> web.Response:
-        """GET /settings_voice — «Голосовые уведомления», заглушка в оформлении
-        SettingsVoice sa_client: 2 тумблера + 2 числовых поля, все disabled."""
-        inner = (
-            STUB_NOTE
-            + _toggle_stub(
-                "VOICE_TOGGLE_VOICE_TO_LMS", "уведомления через плеер в LMS", False
-            )
-            + _toggle_stub(
-                "VOICE_TOGGLE_LMS_SAY_CHANNEL_NAME",
-                "Говорить включаю канал &lt;название канала&gt;",
-                False,
-            )
-            + _number_stub(
-                "VOICE_VALUE_DELAY_AFTER_NOTIFICATION",
-                "Добавлять задержку после голосового уведомления, 2000 мс",
-                2000,
-            )
-            + _number_stub(
-                "VOICE_VALUE_WAIT_FOR_NOTIFICATION_COMPLITED",
-                "Ожидание завершения голосовых уведомлений, 15 c",
-                15,
-            )
-            + "<button type=button disabled>Сохранить все</button>"
-        )
-        return web.Response(
-            text=_page_shell("/settings_voice", "Голосовые уведомления", inner),
-            content_type="text/html",
-        )
 
     async def _save_ya_cookies(self, cookies: str) -> None:
         """Колбэк YaPhoneLogin: сохранить куки в конфиг провайдера (сразу)."""
@@ -929,65 +887,77 @@ class PhraseServer:
         )
 
     async def _handle_requests(self, request: web.Request) -> web.Response:
-        """GET /requests — «Голосовые запросы», заглушка в оформлении PageRequests
-        sa_client: журнал запросов «включи …» (пока пустой, mono-блок)."""
+        """GET /requests — «Голосовые запросы»: журнал поисковых фраз
+        «включи …» (порт PageRequests sa_client; data/search_requests.txt)."""
+        lines = requests_log.read_lines()
+        rows = "".join(
+            f"<p style=\"margin:0\">{html_mod.escape(ln)}</p>" for ln in lines
+        )
         inner = (
-            STUB_NOTE
-            + "<fieldset><legend><b>История запросов «включи …»</b></legend>"
-            "<div style=\"font-family:monospace\">— пока пусто —</div></fieldset>"
+            "<fieldset><legend><b>История запросов «включи …»</b></legend>"
+            "<div style=\"font-family:monospace\">"
+            + (rows or "— пока пусто —")
+            + "</div></fieldset>"
+            "<p><small>Журнал поисковых фраз со станций и из навыка «раз два»: "
+            "«спотифай …», «включи альбом/трек/плейлист/радио …», «избранное …». "
+            "Файл: data/search_requests.txt (последние 300 строк).</small></p>"
         )
         return web.Response(
             text=_page_shell("/requests", "Голосовые запросы", inner),
             content_type="text/html",
         )
 
-    async def _handle_tests(self, request: web.Request) -> web.Response:
-        """GET /settings — «тесты», заглушка в оформлении Settings sa_client:
-        тумблеры, числовое и строковые поля, все disabled (скрытые в java ключи
-        Yandex-push не показываем — как на вебе sa_client)."""
+    async def _handle_razdva(self, request: web.Request) -> web.Response:
+        """GET /razdva — описание навыка «раз два» + текущие привязки станций."""
+        provider = getattr(self.ctx, "provider", None)
+        raw = None
+        if provider is not None:
+            try:
+                raw = self.ctx.mass.config.get_raw_provider_config_value(
+                    provider.instance_id, "alice_rooms"
+                )
+            except Exception as exc:  # noqa: BLE001
+                LOGGER.warning("razdva: чтение alice_rooms: %s", exc)
+        if raw is None:
+            raw = getattr(self.ctx, "_alice_rooms_raw", None)
+        try:
+            data = json.loads(str(raw or "") or "{}")
+        except (TypeError, ValueError):
+            data = {}
+        binds = (
+            "".join(
+                f"<p style=\"margin:0\">{html_mod.escape(str(k))} → "
+                f"{html_mod.escape(str(v))}</p>"
+                for k, v in sorted(data.items())
+            )
+            or "<p>пока нет привязанных станций — скажите «это комната …»</p>"
+        )
         inner = (
-            STUB_NOTE
-            + _toggle_stub(
-                "TOGGLE_WAKE",
-                "Ожидание пробуждения колонки перед воспроизведением (вкл)",
-                True,
-            )
-            + _toggle_stub(
-                "TOGGLE_EXPIRED_ALWAYS",
-                "Всегда будить плеер, считать время просроченным (откл)",
-                False,
-            )
-            + _toggle_stub(
-                "TOGGLE_SCHEDULER_SPOTIFY_REFRESH_TOKEN",
-                "Периодически обновлять токен Spotify (вкл)",
-                True,
-            )
-            + _toggle_stub(
-                "TOGGLE_HLS_CHECK",
-                "Проверять при синхронизации если ссылка на Apple HLS не "
-                "синхронизировать (вкл если слушаете Apple радио) (не активно)",
-                False,
-            )
-            + _number_stub(
-                "VALUE_LOG_RESET_DAYS",
-                "Обнулять логи клиента (data/log.txt и client-stdout.log) "
-                "раз в N дней, 0 — не обнулять",
-                5,
-            )
-            + _string_stub(
-                "STRING_DEFAULT_CHANNEL",
-                "Избранное по умолчанию для Включи музыку, если плейлист пуст",
-                "1",
-            )
-            + _string_stub(
-                "STRING_DEFAULT_LINK",
-                "Ссылка по умолчанию для Включи музыку, если Избранного нет",
-                "http://opml.radiotime.com/Tune.ashx?id=s291934&formats=aac,ogg,mp3,hls",
-            )
-            + "<button type=button disabled>Сохранить все</button>"
+            "<fieldset><legend><b>Навык «раз два»</b></legend>"
+            "<p>Приватный навык Яндекса: фразы <b>«Алиса, скажи раз два, …»</b> "
+            "управляют плеером комнаты, к которой привязана колонка.</p>"
+            "<p><b>Примеры:</b><br>"
+            "«включи Kraftwerk» — топ-треки артиста<br>"
+            "«включи альбом Depeche Mode Violator»<br>"
+            "«включи трек Depeche Mode Personal Jesus»<br>"
+            "«включи плейлист …»<br>"
+            "«включи избранное джаз» — закладка Избранного MA по названию<br>"
+            "«что играет» — что играет и громкость<br>"
+            "«какая громкость»<br>"
+            "«лимит 60» — громкость 60</p>"
+            "<p><b>Настройка:</b><br>"
+            "«это комната Гостиная» — привязать ЭТУ колонку к комнате<br>"
+            "«это комната Душ с колонкой HomePod2» — комната + плеер<br>"
+            "«выбери колонку HomePod2» — сменить плеер комнаты<br>"
+            "«лимит 60» — громкость 60</p>"
+            "<p>Навык приватный — подключение: t.me/yandex_bridge</p>"
+            "</fieldset>"
+            "<fieldset><legend><b>Привязанные станции (aliceId → комната)</b></legend>"
+            + binds
+            + "</fieldset>"
         )
         return web.Response(
-            text=_page_shell("/settings", "тесты", inner),
+            text=_page_shell("/razdva", "Навык «раз два»", inner),
             content_type="text/html",
         )
 
@@ -1013,11 +983,13 @@ class PhraseServer:
                 LOGGER.warning("player_buttons_raw failed: %s", exc)
         return {}
 
-    def _players_html(self, yandex_rooms: list[str]) -> str:
+    def _players_html(self, yandex_rooms: list[str],
+                      iot_devices: dict | None = None) -> str:
         """Плееры MA таблицей: имя | состояние | vol | Комната УДЯ (select+ok, как
-        PageGeneral.playerRooms sa_client) | Действия (вкл/выкл — createButtons)
-        | player_id. Пустой список комнат УДЯ (API не ответил) — варианты из
-        KNOWN_ROOMS + уже привязанные."""
+        PageGeneral.playerRooms sa_client) | УДЯ id/external_id/room (связь с УДЯ
+        по /user/info) | Действия (вкл/выкл — createButtons) | player_id. Пустой
+        список комнат УДЯ (API не ответил) — варианты из KNOWN_ROOMS + уже
+        привязанные."""
         mass = getattr(self.ctx, "mass", None)
         if mass is None:
             return "-"
@@ -1029,6 +1001,7 @@ class PhraseServer:
             return "-"
         bindings = self._bindings_by_pid()
         buttons_by_pid = self._buttons_by_pid_state()
+        devices_map = iot_devices if isinstance(iot_devices, dict) else {}
         rooms_list = list(yandex_rooms) or sorted(
             set(KNOWN_ROOMS) | {r for r in bindings.values() if r}
         )
@@ -1037,6 +1010,24 @@ class PhraseServer:
             if getattr(p, "is_web_player", False):
                 continue  # браузерный web-плеер MA — не цель для фраз «комната …»
             cur = bindings.get(p.player_id, "")
+            # колонка связи с УДЯ: external_id считается детерминированно
+            # (device_ids.music_device_id), id/room берутся из /user/info
+            if cur:
+                ext_id = device_ids_mod.music_device_id(self.ctx.uid, cur)
+                dev = devices_map.get(ext_id) or {}
+                dev_id = dev.get("id") or "нет в УДЯ"
+                room_id = dev.get("room") or "—"
+                room_nm = dev.get("room_name") or ""
+                room_sfx = f" ({room_nm})" if room_nm else ""
+                yd_cell = (
+                    "<small style='font-family:monospace'>"
+                    f"id: {html_mod.escape(dev_id)}<br>"
+                    f"ext: {html_mod.escape(ext_id)}<br>"
+                    f"room: {html_mod.escape(room_id + room_sfx)}"
+                    "</small>"
+                )
+            else:
+                yd_cell = "<small style='color:#888'>— нет комнаты —</small>"
             opts = [f"<option value=''{'' if cur else ' selected'}>— нет —</option>"]
             for room in rooms_list:
                 selected = " selected" if room == cur else ""
@@ -1065,6 +1056,7 @@ class PhraseServer:
                 f"<input type='hidden' name='back' value='/'>"
                 f"<select name='room'>{''.join(opts)}</select> "
                 f"<button type='submit' class='btn-s'>ok</button></form></td>"
+                f"<td>{yd_cell}</td>"
                 f"<td><form method='POST' action='/buttons' style='display:inline'>"
                 f"<input type='hidden' name='player_id' value='{html_mod.escape(p.player_id)}'>"
                 f"<input type='hidden' name='back' value='/'>"
@@ -1074,7 +1066,8 @@ class PhraseServer:
             )
         return (
             "<table style='margin:0'><tr><th>плеер</th><th>состояние</th><th>vol</th>"
-            f"<th>Комната УДЯ</th><th>Действия</th><th>player_id</th></tr>{''.join(rows)}</table>"
+            f"<th>Комната УДЯ</th><th>УДЯ: id / ext / room</th><th>Действия</th>"
+            f"<th>player_id</th></tr>{''.join(rows)}</table>"
             "<p><small>Выбор комнаты = «музыка» в этой комнате отвечает на команды "
             "УДЯ. «Действия» вкл = в комнате создаются кнопки-действия УДЯ "
             "(<a href='/settings_buttons'>Устройства-Действия</a>). После сохранения "
@@ -1195,16 +1188,14 @@ class PhraseServer:
             LOGGER.debug("yandex token check failed: %s", exc)
             return None
 
-    async def _yandex_iot_info(self, token: str) -> list[str]:
-        """Комнаты УДЯ из /user/info (Authorization: OAuth, как Yandex.java sa_client).
-
-        Идут вариантами выпадающих списков «Комната УДЯ». Внимание: устройства
-        скилла в /user/info НЕ входят (только first-party платформы) — индикатор
-        «в УДЯ» по этому ответу построить нельзя. Любая ошибка/таймаут → []:
-        страница деградирует на KNOWN_ROOMS.
+    async def _yandex_iot_raw(self, token: str) -> dict:
+        """Полный /user/info (Authorization: OAuth, как Yandex.java sa_client):
+        комнаты (id/name/devices) + устройства (id/external_id/room) — по ним
+        строятся варианты комнат и колонка связи плеера с УДЯ. Любая
+        ошибка/таймаут → {}: страница деградирует на KNOWN_ROOMS и «—».
         """
         if not token:
-            return []
+            return {}
         try:
             timeout = aiohttp.ClientTimeout(total=5)
             async with aiohttp.ClientSession(timeout=timeout) as session:
@@ -1213,16 +1204,19 @@ class PhraseServer:
                     headers={"Authorization": f"OAuth {token}"},
                 ) as resp:
                     if resp.status != 200:
-                        LOGGER.warning("iot user/info: HTTP %s — список комнат недоступен", resp.status)
-                        return []
+                        LOGGER.warning("iot user/info: HTTP %s — данные УДЯ недоступны", resp.status)
+                        return {}
                     data = await resp.json()
-            rooms = [str(r.get("name") or "").strip() for r in (data.get("rooms") or [])]
-            rooms = [r for r in rooms if r]
-            LOGGER.info("iot user/info: комнат %d", len(rooms))
-            return rooms
+            if not isinstance(data, dict):
+                return {}
+            LOGGER.info(
+                "iot user/info: комнат %d, устройств %d",
+                len(data.get("rooms") or []), len(data.get("devices") or []),
+            )
+            return data
         except Exception as exc:  # noqa: BLE001 — страница статуса переживает всё
             LOGGER.warning("iot user/info failed: %s — варианты комнат: KNOWN_ROOMS", exc)
-            return []
+            return {}
 
     async def _handle_room_set(self, request: web.Request) -> web.Response:
         """POST /rooms — выбор комнаты в списке плеера (форма на строку, как sa_client).
@@ -1257,6 +1251,65 @@ class PhraseServer:
                     self.ctx.rooms[room] = player_id
                 LOGGER.info("rooms (sim): %s → «%s»; комнаты: %s", player_id, room, dict(self.ctx.rooms))
         raise web.HTTPFound(back)
+
+    async def _handle_jsonrpc(self, request: web.Request) -> web.Response:
+        """POST/GET /jsonrpc.js — СОВМЕСТИМОСТЬ с LMS slim.request для Tasker.
+
+        Tasker v50 тянет список избранного напрямую из LMS: POST /jsonrpc.js
+        {"id":…,"method":"slim.request","params":["<player>",
+        ["favorites","items","0","<count>","want_url:1"]]} и парсит
+        result.loop_loop[].name; выбор пункта играет штатный
+        /cmd?action=channel&player=…&value=<индекс>. Здесь отдаём тот же
+        формат: result.loop_loop ≤20 записей текущего «Источник каналов»
+        (Shortcuts | Favorite Radio). Прочие методы LMS не поддерживаются.
+        """
+        body: dict = {}
+        if request.can_read_body:
+            try:
+                loaded = await request.json()
+                if isinstance(loaded, dict):
+                    body = loaded
+            except Exception:  # noqa: BLE001 — мусорное тело не роняет эндпоинт
+                body = {}
+        rid = body.get("id") if isinstance(body, dict) else None
+        params = body.get("params") if isinstance(body, dict) else None
+        cmdlist = params[1] if isinstance(params, list) and len(params) > 1 else []
+        if not isinstance(cmdlist, list):
+            cmdlist = []
+        low = [str(x).lower() for x in cmdlist]
+        # slim.request favorites: ["favorites", "items", "<start>", "<count>", …]
+        nums = [int(x) for x in low if x.isdigit()]
+        start = nums[0] if nums else 0
+        count = nums[1] if len(nums) > 1 else 20
+        count = max(1, min(20, count))
+
+        loop: list[dict] = []
+        if "favorites" in low and "items" in low:
+            try:
+                items = await ma_api.channel_list(
+                    self.ctx.mass,
+                    source=self._current_channel_source(),
+                    order_by=radio_order_key(
+                        getattr(self.ctx.provider, "radio_order", None)
+                    ),
+                    limit=20,
+                )
+                loop = [
+                    {
+                        "name": str(getattr(it, "name", "") or ""),
+                        "url": str(getattr(it, "uri", "") or ""),
+                    }
+                    for it in items[start:start + count]
+                ]
+            except Exception as exc:  # noqa: BLE001 — отдаём пустой список
+                LOGGER.warning("jsonrpc favorites failed: %s", exc)
+        return web.json_response(
+            {
+                "id": rid,
+                "result": {"loop_loop": loop, "count": len(loop)},
+                "params": params if isinstance(params, list) else [],
+            }
+        )
 
     async def _handle_channel_set(self, request: web.Request) -> web.Response:
         """POST /channels — источник каналов УДЯ 1–9 (форма на странице статуса).
@@ -1317,6 +1370,20 @@ async def handle_phrase(ctx, params: dict) -> str:
     action = (params.get("action") or "").strip()
     if not action:
         return "BAD REQUEST NO ACTION IN QUERY"
+
+    # --- Tasker-эндпоинты (без привязки к комнате) ---
+    if action == "stop_all":
+        return await _stop_all_text(ctx)
+    if action == "spotify_link":
+        return await _spotify_link_text(ctx, params)
+    if action in ("separate_on", "separate_off"):
+        return await _separate_text(ctx, params, want=(action == "separate_on"))
+    if action == "get_playlist":
+        return _tasker_playlist_text(ctx, params)
+    if action == "get_refresh_json":
+        return json.dumps(
+            await _tasker_refresh_data(ctx, params), ensure_ascii=False
+        )
     room = (params.get("room") or "").strip() or None
     value = params.get("value")
     if value is not None:
@@ -1372,7 +1439,16 @@ def _strip_optional_vkluchi(query: str, keyword_radio: bool = False) -> str:
 
 
 async def _search_play(ctx, action: str, room: str | None, value: str | None) -> str:
-    """spotify_*/favorite_name/radio_station: MA-комната → player_id → ma_api."""
+    """spotify_*/favorite_name/radio_station + запись в журнал запросов."""
+    query = _strip_optional_vkluchi(value or "", keyword_radio=action == "radio_station")
+    requests_log.log_request(f"[{room or chr(0x2014)}] {query or action}")
+    answer = await _search_play_do(ctx, action, room, value)
+    requests_log.log_result(answer.splitlines()[0] if answer else "")
+    return answer
+
+
+async def _search_play_do(ctx, action: str, room: str | None, value: str | None) -> str:
+    """MA-комната → player_id → ma_api."""
     pid = ctx.resolve_player_id(room) if room else None
     if not pid:
         return f"ERROR: комната не найдена или плеер недоступен (room={room})\n{_players_text(ctx)}"
@@ -1474,7 +1550,9 @@ async def _room_command(ctx, action: str, room: str | None, value: str | None) -
             return "ERROR ma channel step"
         return f"MA: канал {ctx.current_channel(room)}"
     if action in ("whats_playing", "whats_playing_text", "title"):
-        return await ma_api.whats_playing_text(mass, pid)
+        # «MA:» — служебный префикс ma_api, голосом станции не произносится
+        text = await ma_api.whats_playing_text(mass, pid)
+        return re.sub(r"^MA:\s*", "", text, count=1)
     if action == "switch_here":
         return await _switch_transfer(ctx, room)
     if action == "switch_room":
@@ -1613,3 +1691,573 @@ async def _volume_step_text(ctx, ref: str | None, action: str) -> str:
         return "ERROR ma volume_set"
     p = ctx.mass.players.get_player(pid)
     return f"ma volume {cur}→{level} OK ({p.name if p else pid})"
+
+
+# --- Tasker-эндпоинты (порт sa_client Tasker.java / CommandsWith*) ----------
+
+# ссылка из «Поделиться» Spotify: open.spotify.com/<тип>/<id> или spotify:<тип>:<id>
+_SPOTIFY_LINK_RE = re.compile(
+    r"(?:open\.spotify\.com/(?:intl-[a-z]{2}/)?(track|album|playlist|artist)/([A-Za-z0-9]+)"
+    r"|spotify:(track|album|playlist|artist):([A-Za-z0-9]+))",
+    re.IGNORECASE,
+)
+_SPOTIFY_LABELS = {
+    "track": "трек",
+    "album": "альбом",
+    "playlist": "плейлист",
+    "artist": "артиста",
+}
+
+
+async def _stop_all_text(ctx) -> str:
+    """stop_all: пауза всех привязанных комнат (java CommandsWithoutPlayer)."""
+    rooms = dict(ctx.rooms)
+    if not rooms:
+        return "MA: комнат не найдено"
+    done = 0
+    for room in rooms:
+        try:
+            # on=False = пауза ( Ungroup при группе), как «выключи музыку»
+            if await ctx.do_command(room, "on", False, False):
+                done += 1
+        except Exception as exc:  # noqa: BLE001 — идём дальше по комнатам
+            LOGGER.warning("stop_all %s failed: %s", room, exc)
+    if not done:
+        return "MA: никого не удалось остановить"
+    return f"MA: пауза на {done}/{len(rooms)}"
+
+
+async def _spotify_link_text(ctx, params: dict) -> str:
+    """spotify_link: ссылка из «Поделиться» Spotify → play_media по uri.
+    Плеер: player= (id/имя) или room= (комната УДЯ)."""
+    ref = str(params.get("player") or params.get("room") or "").strip()
+    pid = _player_ref(ctx, ref) if ref else None
+    if not pid and ref:
+        pid = ctx.resolve_player_id(ref) if ref in ctx.rooms else None
+    if not pid:
+        return f"ERROR: плеер не найден ({ref or 'player не задан'})"
+    m = _SPOTIFY_LINK_RE.search(str(params.get("value") or ""))
+    if not m:
+        return "ERROR: в value нет ссылки Spotify"
+    kind = (m.group(1) or m.group(3)).lower()
+    item_id = m.group(2) or m.group(4)
+    uri = f"spotify:{kind}:{item_id}"
+    label = _SPOTIFY_LABELS.get(kind, kind)
+    ok = await ma_api.play_media(ctx.mass, pid, uri)
+    if not ok:
+        return "ERROR ma play_media"
+    return f"MA: играю {label} по ссылке"
+
+
+# --- Tasker: настройки виджетов и колбэк обновления (порт SettingsTasker +
+# Tasker.sendRequestToTaskerRunRefreshAsync sa_client) ------------------------
+
+TASKER_DEFAULTS = {
+    "tasker_refresh": "true",           # TASKER_TOGGLE_REFRESH (в java по умолчанию вкл)
+    "tasker_add_player_name": "false",  # TASKER_ADD_PLAYER_NAME
+    "tasker_ip": "192.168.1.126",       # TASKER_STRING_IP
+    "tasker_port": "1821",              # TASKER_STRING_PORT
+}
+
+# Действия, после которых мост пингует Tasker (обновление виджетов).
+# Read-only действия (get_refresh_json/get_playlist/whats_playing*/title/
+# favorites из /jsonrpc.js) в список НЕ входят: их дёргает сам таск Refresh
+# Tasker — уведомление по ним дало бы бесконечный цикл.
+TASKER_NOTIFY_ACTIONS = frozenset({
+    "next", "prev", "play", "play_pause", "toggle_music", "turn_on_music", "stop",
+    "volume", "volume_up", "volume_dn", "channel", "next_channel", "prev_channel",
+    "switch_here", "switch_room", "separate_on", "separate_off",
+    "repeat_on", "repeat_off", "shuffle_on", "shuffle_off",
+    "spotify_artist", "spotify_album", "spotify_track", "spotify_playlist",
+    "favorite_name", "radio_station", "spotify_link", "stop_all",
+})
+
+_ROOT_BADGE = (
+    "<span style='background:#e8590c;color:#fff;border-radius:4px;"
+    "padding:0 5px;font-size:0.75em;font-weight:bold'>root</span>"
+)
+
+# «Как поднять BT-приёмник на Linux» (/btreceiver) — текстовый перенос стека
+# alice-root-wizard/bt_remote.sh (рут Лайт) на любой Linux с BT-донглом.
+_BTRECEIVER_PAGE = (
+    "<fieldset><legend><b>Что это</b></legend>"
+    "<p>BT-приёмник пульта — это машина (ПК, Raspberry Pi, любой Linux с "
+    "BT-донглом/встроенным BT), на которой работает связка: <b>BlueZ</b> "
+    "(сопряжение пульта) + <b>evdev-демон</b> (читает кнопки из /dev/input и "
+    "стреляет HTTP в мост). Итог — тот же, что на рутованной Станции Лайт: "
+    "кнопки пульта управляют плеером <b>комнаты</b> через "
+    "<code>/cmd</code> моста. Архитектура ROOM-ONLY: на приёмнике хранится "
+    "только <b>комната</b>, плеер комнаты резолвит мост (привязки на "
+    "<a href='/'>Настройках</a>).</p>"
+    "<p>Готовый автомат для Лайт: <code>alice-root-wizard/bt_remote.sh</code> "
+    "(репозиторий lyrion-yandex-bridge) — здесь те же шаги, но руками.</p>"
+    "</fieldset>"
+    "<fieldset><legend><b>1. Стек BlueZ</b></legend>"
+    "<pre>Debian/Ubuntu/RPi:  sudo apt install bluez\n"
+    "# демон под супервизором (упал — поднимется), как на Лайт:\n"
+    "bluetoothd -n -E -p input,hog &\n"
+    "rfkill unblock bluetooth; hciconfig hci0 up   # или: bluetoothctl power on</pre>"
+    "<p>На встроенных системах (Entware на Стрите): "
+    "<code>opkg install bluez-daemon bluez-libs bluez-utils wget</code>; "
+    "D-Bus поднимайте на <b>отдельном сокете</b> (например /opt/var/run/dbus), "
+    "вендорский не трогайте.</p>"
+    "</fieldset>"
+    "<fieldset><legend><b>2. Тюнинг BlueZ (эталон, без него BLE HID-пары падают)</b></legend>"
+    "<pre># /etc/bluetooth/input.conf\n"
+    "[General]\n"
+    "UserspaceHID = true\n"
+    "LEAutoSecurity = true\n"
+    "ClassicBondedOnly = false\n"
+    "IdleTimeout = 0\n\n"
+    "# /etc/bluetooth/main.conf\n"
+    "[General]\n"
+    "ControllerMode = dual\n"
+    "TemporaryTimeout = 0\n"
+    "Experimental = true\n"
+    "KernelExperimental = true\n"
+    "Privacy = device\n\n"
+    "[GATT]\n"
+    "Cache = off</pre>"
+    "</fieldset>"
+    "<fieldset><legend><b>3. Сопряжение пульта</b></legend>"
+    "<pre>bluetoothctl\n"
+    "  power on; agent on; default-agent; discoverable on; pairable on; scan on\n"
+    "# зажмите комбо паринга на пульте (LED мигает), затем:\n"
+    "  pair &lt;MAC&gt;; trust &lt;MAC&gt;; connect &lt;MAC&gt;</pre>"
+    "<p>Комбо: <b>G20S PRO</b> OK+Return · <b>ATV3</b> Back+Home · "
+    "<b>Xiaomi RC</b> Home+Menu · <b>BPR2S</b> OK+Vol− (3-5 сек).</p>"
+    "<p>Устройство ввода: <code>ls /dev/input/by-id</code>; проверить кнопки: "
+    "<code>evtest</code>.</p>"
+    "</fieldset>"
+    "<fieldset><legend><b>4. Демон кнопок → HTTP /cmd моста</b></legend>"
+    "<p>Открывайте input-устройство с <code>EVIOCGRAB</code> (<b>только один</b> "
+    "grab-процесс — иначе драка), поток строк <code>code value</code> "
+    "(value=1 — нажатие) и маппинг, как btkeys-grab v5.2 на Лайт:</p>"
+    "<pre>105|165 → prev          106|163 → next\n"
+    "353|164|272 → play_pause          115 → volume_up      114 → volume_dn\n"
+    "113 → stop_all (все комнаты)      172 → switch_here (Home)\n"
+    "103|280 → prev_channel            108|281 → next_channel\n"
+    "408|418|217|582 → «что играет» (whats_playing_text + voice_say)\n"
+    "2..11 → channel &amp;value=1..9 (избранное)</pre>"
+    "<p>Запрос: <code>wget -qO- \"http://МOСТ:8888/cmd?action=next&amp;room=Гостиная\"</code>. "
+    "Конфиг приёмника (аналог /data/opt/bt.conf): "
+    "<code>server ip:8888</code>, <code>default Комната</code>, "
+    "<code>&lt;MAC пульта&gt; Комната</code> — по слушателю на пульт.</p>"
+    "</fieldset>"
+    "<fieldset><legend><b>5. «Что играет» с озвучкой (кнопка Search)</b></legend>"
+    "<p><code>/cmd?action=whats_playing_text&amp;room=X</code> → текст ответа → "
+    "<code>/cmd?action=voice_say&amp;alice=&lt;quasar-id станции комнаты&gt;&amp;value=…</code> "
+    "(голос настоящей Алисы через облако; id — из привязок «это комната» навыка, "
+    "ключ <code>alice_rooms</code>).</p>"
+    "</fieldset>"
+    "<fieldset><legend><b>6. Автозапуск</b></legend>"
+    "<pre># /etc/systemd/system/btrcv.service (для каждого пульта свой инстанс)\n"
+    "[Service]\n"
+    "ExecStart=/usr/local/bin/btkeys-grab.sh 00:11:22:33:44:55 Гостиная\n"
+    "Restart=always\n"
+    "RestartSec=5\n"
+    "[Install]\n"
+    "WantedBy=multi-user.target</pre>"
+    "</fieldset>"
+    "<fieldset><legend><b>7. Грабли (опыт Лайт)</b></legend>"
+    "<ul>"
+    "<li>EVIOCGRAB берёт <b>один</b> процесс — два демона дерутся за поток;</li>"
+    "<li>перезапись работающего демона = «Text file busy» — гасите перед апдейтом;</li>"
+    "<li>на busybox-системах wget глючит на ответах моста — полноценный wget;</li>"
+    "<li>персист бондов: /var/lib/bluetooth должен переживать ребут (на read-only "
+    "root — symlink на data-раздел, как /data/opt/bluetooth на Лайт);</li>"
+    "<li>аэромышь (BPR2S) шлёт REL-поток от гироскопа — фильтруйте «M code value» "
+    "и предупреждайте бипами.</li>"
+    "</ul>"
+    "<p>Вопросы: <a href='https://t.me/yandex_bridge' target='_blank' "
+    "rel='noopener'>t.me/yandex_bridge</a></p>"
+    "</fieldset>"
+)
+
+
+def _iot_room_names(iot: dict) -> list[str]:
+    """Имена комнат УДЯ из /user/info (варианты выпадающих списков)."""
+    rooms = [str(r.get("name") or "").strip() for r in (iot.get("rooms") or [])]
+    return [r for r in rooms if r]
+
+
+def _iot_device_map(iot: dict) -> dict[str, dict]:
+    """Карта устройств УДЯ по external_id: {ext: {"id", "room", "room_name"}}.
+
+    Устройства «музыка» нашего скилла тоже приходят в /user/info (см. живой
+    ответ владельца 2026-12-13: skill_id брокера, external_id = uuid3 от
+    «музыка|uid|комната») — по ней строится колонка связи плеера с УДЯ.
+    """
+    room_names = {
+        str(r.get("id") or ""): str(r.get("name") or "").strip()
+        for r in (iot.get("rooms") or [])
+    }
+    out: dict[str, dict] = {}
+    for dev in (iot.get("devices") or []):
+        ext = str(dev.get("external_id") or "").strip()
+        if not ext:
+            continue
+        rid = str(dev.get("room") or "")
+        out[ext] = {
+            "id": str(dev.get("id") or ""),
+            "room": rid,
+            "room_name": room_names.get(rid, ""),
+        }
+    return out
+
+
+def _tasker_settings(ctx) -> dict[str, str]:
+    """Настройки Tasker: RAW-ключи конфига провайдера (tasker_*), дефолты как
+    в SettingsTasker; RAW-чтение переживает рестарт без ConfigEntry (правило
+    CLINE.md 2026-12-11, паттерн alice_rooms); sim/standalone — ctx._tasker_raw."""
+    values = dict(TASKER_DEFAULTS)
+    provider = getattr(ctx, "provider", None)
+    if provider is not None:
+        try:
+            for key in TASKER_DEFAULTS:
+                raw = ctx.mass.config.get_raw_provider_config_value(
+                    provider.instance_id, key)
+                if raw is not None and str(raw).strip():
+                    values[key] = str(raw)
+        except Exception as exc:  # noqa: BLE001 — конфиг недоступен
+            LOGGER.warning("tasker: чтение настроек не удалось: %s", exc)
+    sim = getattr(ctx, "_tasker_raw", None)
+    if isinstance(sim, dict):
+        for key in TASKER_DEFAULTS:
+            if sim.get(key) is not None and str(sim[key]).strip():
+                values[key] = str(sim[key])
+    return values
+
+
+def _save_tasker_settings(ctx, values: dict[str, str]) -> None:
+    """Персист tasker_*: provider._update_config_value(immediate=True);
+    в sim/standalone (провайдера нет) — атрибут ctx._tasker_raw."""
+    provider = getattr(ctx, "provider", None)
+    setter = getattr(provider, "_update_config_value", None)
+    if callable(setter):
+        try:
+            for key, val in values.items():
+                setter(key, val, immediate=True)
+            LOGGER.info("tasker: настройки сохранены в конфиг MA: %s", values)
+            return
+        except Exception as exc:  # noqa: BLE001 — падаем в sim-режим
+            LOGGER.warning("tasker: сохранение в конфиг не удалось: %s", exc)
+    sim = getattr(ctx, "_tasker_raw", None)
+    if not isinstance(sim, dict):
+        sim = {}
+        try:
+            ctx._tasker_raw = sim
+        except Exception:  # noqa: BLE001 — совсем фейковый ctx
+            return
+    sim.update(values)
+
+
+async def _http_post_json(url: str, payload: str, timeout: float = 5.0) -> None:
+    """POST {"pleer":…, "room":…} на Tasker-устройство (HTTP Request таск)."""
+    async with aiohttp.ClientSession() as session:
+        async with session.post(
+            url, data=payload.encode("utf-8"),
+            headers={"Content-Type": "application/json"},
+            timeout=aiohttp.ClientTimeout(total=timeout),
+        ) as resp:
+            await resp.read()
+
+
+async def _tasker_notify(ctx, player_name: str, room_name: str) -> None:
+    """Пинг Tasker на обновление виджетов после действия (как в java:
+    {"pleer": имя плеера, "room": комната}); выключен/недоступен — молча."""
+    cfg = _tasker_settings(ctx)
+    if str(cfg["tasker_refresh"]).strip().lower() != "true":
+        return
+    ip = str(cfg["tasker_ip"]).strip()
+    port = str(cfg["tasker_port"]).strip()
+    if not ip or not port.isdigit():
+        return
+    url = f"http://{ip}:{port}/"
+    payload = json.dumps(
+        {"pleer": player_name or "", "room": room_name or ""},
+        ensure_ascii=False)
+    try:
+        await _http_post_json(url, payload)
+        LOGGER.info("tasker: refresh ping → %s %s", url, payload)
+    except Exception as exc:  # noqa: BLE001 — Tasker может быть выключен
+        LOGGER.warning("tasker: refresh ping не удался (%s): %s", url, exc)
+
+
+async def _tasker_notify_for_params(ctx, params: dict) -> None:
+    """Колбэк после действия из /cmd: резолв плеера/комнаты по player=/room=;
+    stop_all уведомляет с пустыми именами (как ActionsAsync в java)."""
+    action = str(params.get("action") or "").strip().lower()
+    if action not in TASKER_NOTIFY_ACTIONS:
+        return
+    if action == "stop_all":
+        await _tasker_notify(ctx, "", "")
+        return
+    ref = str(params.get("player") or params.get("room") or "").strip()
+    pid = _player_ref(ctx, ref) if ref else None
+    if not pid:
+        rooms = dict(ctx.rooms)
+        pid = rooms.get(ref) if ref in rooms else None
+    player_name, room_name = "", ""
+    if pid:
+        try:
+            p = next((x for x in ctx.mass.players.all_players()
+                      if x.player_id == pid), None)
+            if p is not None:
+                player_name = p.name
+        except Exception:  # noqa: BLE001 — список плееров недоступен
+            player_name = ""
+        for room, room_pid in dict(ctx.rooms).items():
+            if room_pid == pid:
+                room_name = room
+                break
+    else:  # плеер не резолвится (бут MA и т.п.) — уходим именами из запроса
+        player_name = str(params.get("player") or "")
+        room_name = "" if params.get("player") else str(params.get("room") or "")
+    await _tasker_notify(ctx, player_name, room_name)
+
+
+def _tasker_page_inner(cfg: dict[str, str]) -> str:
+    """Контент /tasker: форма настроек (SettingsTasker) + краткая инструкция."""
+    refresh = str(cfg.get("tasker_refresh", "true")).strip().lower() == "true"
+    add_name = str(cfg.get("tasker_add_player_name", "false")).strip().lower() == "true"
+    ip = html_mod.escape(str(cfg.get("tasker_ip") or ""))
+    port = html_mod.escape(str(cfg.get("tasker_port") or ""))
+
+    def _sel(on: bool) -> str:
+        return (
+            "<option value=\"true\"%s>вкл</option>"
+            "<option value=\"false\"%s>выкл</option></select>"
+            % (" selected" if on else "", "" if on else " selected")
+        )
+
+    form = (
+        "<form method='POST' action='/tasker_save'>"
+        "<fieldset><legend><b>Отправлять запрос в Tasker для обновления "
+        "виджетов после каждого действия</b></legend>"
+        f"<select name='tasker_refresh'>{_sel(refresh)}</select> "
+        "<span style='font-size:0.8em;color:gray'>tasker_refresh</span>"
+        "</fieldset><br>"
+        "<fieldset><legend><b>Добавлять имя плеера к комнате "
+        "(Гостиная - HomePod)</b></legend>"
+        f"<select name='tasker_add_player_name'>{_sel(add_name)}</select> "
+        "<span style='font-size:0.8em;color:gray'>tasker_add_player_name</span>"
+        "</fieldset><br>"
+        "<fieldset><legend><b>Tasker (IP:Port)</b></legend>"
+        "IP устройства где установлен Tasker: "
+        f"<input name='tasker_ip' value='{ip}' size='16'> "
+        "Port в настройках Tasker: "
+        f"<input name='tasker_port' value='{port}' size='6'>"
+        "</fieldset><br>"
+        "<button type='submit' class='btn'>Сохранить все</button>"
+        "</form>"
+    )
+    help_block = (
+        "<fieldset><legend><b>Настройка Tasker</b></legend>"
+        "<p>1. Импортируй проект виджетов <code>tasker/</code> (репозиторий "
+        "LMS-моста / taskernet) в Tasker на телефоне.</p>"
+        "<p>2. Глобальная переменная <code>%SERVER</code> = "
+        "<code>http://&lt;ip этого сервера&gt;:8888</code>: избранное виджета "
+        "читает <code>%SERVER/jsonrpc.js</code> (совместимый с LMS ответ "
+        "<code>result.loop_loop[].name</code>), кнопки шлют "
+        "<code>%SERVER/cmd?action=…</code> (toggle_music, volume_up, next, "
+        "get_playlist…), выбор пункта избранного — "
+        "<code>channel&amp;value=&lt;индекс&gt;</code>.</p>"
+        "<p>3. Обновление виджетов: таск Refresh шлёт "
+        "<code>/cmd?action=get_refresh_json&amp;player=%WIDGET&amp;value=N</code> "
+        "и парсит <code>%http_data</code> (PLAYERS_PLAY/STOP, MODES, SEPARATES, "
+        "PLAYLIST, NOWPLAYING…). Мост также сам пингует Tasker (POST "
+        "<code>{\"pleer\":…, \"room\":…}</code>) после каждого действия — "
+        "тумблер выше; на <code>IP:Port</code> прилетает HTTP Request → "
+        "запусти таск Refresh.</p>"
+        f"<p>4. {_ROOT_BADGE} Функции рут-колонок: локальные фразы станций "
+        "(«дальше/назад», «спотифай…», «избранное…», «переключи сюда»), "
+        "BT-пульты — работают только на рутированных Станциях с "
+        "commandslistener.</p>"
+        "<p>5. Голосовой поиск — через навык Алисы «раз два» "
+        "(<a href='/razdva'>страница навыка</a>, рут не нужен); ответ "
+        "«Что играет» озвучивается голосом настоящей Алисы.</p>"
+        "<p>6. В УДЯ добавь устройство из навыка <b>Lyrion Music Server</b> "
+        "(«+» → Устройство → навыки) — появятся устройства «музыка» и "
+        "кнопки-действия.</p>"
+        "</fieldset>"
+    )
+    return form + "<br>" + help_block
+
+
+def _tasker_playlist_text(ctx, params: dict) -> str:
+    """get_playlist: текст плейлиста для виджета Tasker (порт forTaskerPlaylist):
+    «N. Исполнитель — Трек», «>» у текущей позиции, запятые из названий
+    убраны (в Tasker запятая = разделитель строк), окно value строк вокруг
+    текущей (по умолчанию 10), «empty»/«no player» если ничего."""
+    ref = str(params.get("player") or params.get("room") or "").strip()
+    pid = _player_ref(ctx, ref) if ref else None
+    if not pid and ref:
+        pid = ctx.resolve_player_id(ref) if ref in ctx.rooms else None
+    if not pid:
+        return "no player"
+    try:
+        lines = max(1, int(str(params.get("value") or "10")))
+    except ValueError:
+        lines = 10
+    try:
+        queue = ctx.mass.player_queues.get_active_queue(pid)  # СИНХРОННЫЙ (MA)
+    except Exception:  # noqa: BLE001
+        queue = None
+    if queue is None:
+        return "no player"
+    # wire-модель PlayerQueue несёт только items-счётчик; список треков —
+    # в серверном состоянии контроллера (_queue_data[queue_id].items)
+    items: list = []
+    qid = getattr(queue, "queue_id", None)
+    qdata = getattr(ctx.mass.player_queues, "_queue_data", None)
+    if qid is not None and qdata is not None and hasattr(qdata, "get"):
+        q = qdata.get(qid)
+        items = list(getattr(q, "items", None) or [])
+    if not items:
+        # sim/фейк: items лежат прямо на queue-объекте
+        fake_items = getattr(queue, "items", None)
+        if fake_items and not isinstance(fake_items, int):
+            items = list(fake_items)
+    if not items:
+        return "empty"
+    cur = getattr(queue, "current_item", None)
+    cur_uri = getattr(cur, "uri", None)
+    rows = []
+    cur_i = -1
+    for i, it in enumerate(items):
+        title = str(getattr(it, "name", "") or "").replace(",", " ")
+        rows.append(f"{i + 1}. {title}")
+        if (cur is not None and it is cur) or (
+            cur_uri and getattr(it, "uri", None) == cur_uri
+        ):
+            cur_i = i
+    if 0 <= cur_i < len(rows):
+        rows[cur_i] = ">" + rows[cur_i]
+    if lines < len(rows):
+        start = max(0, min(cur_i, len(rows) - lines))
+        rows = rows[start:start + lines]
+    return ", ".join(rows)  # ", " — заменяется в Tasker на %BREAK (перевод строки)
+
+
+def _mode_str(player) -> str:
+    st = getattr(getattr(player, "playback_state", None), "value",
+                 getattr(player, "playback_state", None))
+    return {"playing": "play", "paused": "pause"}.get(str(st), "stop")
+
+
+def _current_track_title(ctx, pid: str) -> str:
+    """«Исполнитель — Трек» текущего элемента очереди (для NOWPLAYING)."""
+    try:
+        queue = ctx.mass.player_queues.get_active_queue(pid)  # СИНХРОННЫЙ (MA)
+    except Exception:  # noqa: BLE001
+        return ""
+    it = getattr(queue, "current_item", None) if queue else None
+    if it is None:
+        return ""
+    name = str(getattr(it, "name", "") or "")
+    artist = str(getattr(it, "artist", "") or "")
+    return f"{name} — {artist}" if artist else name
+
+
+async def _tasker_refresh_data(ctx, params: dict) -> dict:
+    """get_refresh_json — JSON-состояние для виджетов Tasker
+    (порт forTaskerWidgetsRefreshJson/forTaskerWidgetsIcons)."""
+    ref = str(params.get("player") or params.get("room") or "").strip()
+    try:
+        lines = max(1, int(str(params.get("value") or "10")))
+    except ValueError:
+        lines = 10
+    rooms = dict(ctx.rooms)
+    players = _all_players(ctx)
+    by_id = {p.player_id: p for p in players}
+    add_pname = (_tasker_settings(ctx).get("tasker_add_player_name", "false")
+                 .strip().lower() == "true")
+
+    covered = set(rooms.values())
+    icons = list(rooms.keys())
+    icons += [p.name for p in players
+              if p.player_id not in covered and p.name not in set(icons)]
+    names_l: list[str] = []
+    modes_l: list[str] = []
+    syncs_l: list[str] = []
+    seps_l: list[str] = []
+    for icon in icons:
+        room_pid = rooms.get(icon)
+        p = by_id.get(room_pid) if room_pid else None
+        if p is None:
+            p = next((x for x in players if x.name == icon), None)
+        if p is None:
+            names_l.append(icon)
+            modes_l.append("null")
+            syncs_l.append("false")
+            seps_l.append("false")
+            continue
+        sync = bool(getattr(p, "synced_to", None))
+        sep = _ctx_load_separates(ctx).get(str(p.player_id), False)
+        if add_pname and icon in rooms and p is not None:
+            names_l.append(f"{icon} - {p.name}")  # «Гостиная - HomePod»
+        else:
+            names_l.append(icon)  # ROOMSPLAYERS — имена иконок (комнаты + плееры)
+        modes_l.append(_mode_str(p))
+        syncs_l.append("true" if sync else "false")
+        seps_l.append("true" if sep else "false")  # пользовательский флаг, дефолт false
+
+    playing = [p.name for p in players if _mode_str(p) == "play"]
+    stopped = [p.name for p in players if _mode_str(p) != "play"]
+
+    # выбранный плеер: player=/room= → иначе первая играющая → иначе первая комната
+    pid = _player_ref(ctx, ref) if ref else None
+    if not pid and ref:
+        pid = ctx.resolve_player_id(ref) if ref in rooms else None
+    if not pid:
+        playing_pids = [p.player_id for p in players if _mode_str(p) == "play"]
+        pid = (playing_pids or [None])[0] or (next(iter(rooms.values()), None) if rooms else None)
+    player = by_id.get(pid) if pid else None
+    p_name = str(getattr(player, "name", "") or "") if player else (ref or "unknown")
+    p_volume = str(int(getattr(player, "volume_level", 0) or 0)) if player else "0"
+    p_mode = _mode_str(player) if player else "stop"
+    p_room = next((r for r, p2 in rooms.items() if p2 == pid), ref or "")
+    title = _current_track_title(ctx, pid) if pid else ""
+
+    return {
+        "PLAYLIST": _tasker_playlist_text(ctx, {"player": p_name or ref, "value": str(lines)}),
+        "PLAYERS_PLAY": ",".join(playing) or "all players stop",
+        "PLAYERS_STOP": ",".join(stopped) or "all players play",
+        "ROOMSPLAYERS": ",".join(names_l),
+        "MODES": ",".join(modes_l),
+        "SYNCS": ",".join(syncs_l),
+        "SEPARATES": ",".join(seps_l),
+        "NOWPLAYING": title,
+        "NOWPLAYINGTV": f"{p_name} - {p_volume} - {p_mode} - {title}",
+        "CURRENTVOLUME": p_volume,
+        "CURRENTPLAYER": p_name,
+        "CURRENTROOM": p_room,
+    }
+
+
+
+async def _separate_text(ctx, params: dict, want: bool) -> str:
+    """separate_on/separate_off («отдельно»/«вместе» со станций и Tasker):
+    пользовательский флаг «Отдельно» плеера (persist в RAW-ключ separates)
+    + применение сейчас: on → разгруппировать; off → присоединить к играющей."""
+    ref = str(params.get("player") or params.get("room") or "").strip()
+    pid = _player_ref(ctx, ref) if ref else None
+    if not pid and ref:
+        pid = ctx.resolve_player_id(ref) if ref in ctx.rooms else None
+    if not pid:
+        return f"ERROR: плеер не найден ({ref or 'player не задан'})"
+    _ctx_set_separate(ctx, pid, want)
+    try:
+        if want:
+            is_grouped = getattr(ctx, "_is_grouped", None)
+            if callable(is_grouped) and is_grouped(pid):
+                await ma_api.ungroup(ctx.mass, pid)
+        else:
+            finder = getattr(ctx, "_find_playing_other", None)
+            other = finder(pid) if callable(finder) else None
+            if other:
+                await ma_api.group(ctx.mass, pid, other)
+    except Exception as exc:  # noqa: BLE001 — флаг уже сохранён
+        LOGGER.warning("separate apply pid=%s want=%s failed: %s", pid, want, exc)
+    return "MA: отдельно" if want else "MA: вместе"
