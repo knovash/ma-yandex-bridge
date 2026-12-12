@@ -1018,9 +1018,9 @@ class PhraseServer:
                       iot_devices: dict | None = None) -> str:
         """Плееры MA таблицей: имя | состояние | vol | Комната УДЯ (select+ok, как
         PageGeneral.playerRooms sa_client) | УДЯ id/external_id/room (связь с УДЯ
-        по /user/info) | Действия (вкл/выкл — createButtons) | player_id. Пустой
-        список комнат УДЯ (API не ответил) — варианты из KNOWN_ROOMS + уже
-        привязанные."""
+        по /user/info) | Действия (кнопка-тоггл Включено/Выключено — createButtons) |
+        Tasker (Скрыть/Показать). Пустой список комнат УДЯ (API не ответил) —
+        варианты из KNOWN_ROOMS + уже привязанные."""
         mass = getattr(self.ctx, "mass", None)
         if mass is None:
             return "-"
@@ -1073,11 +1073,14 @@ class PhraseServer:
                     f"{html_mod.escape(cur)}</option>"
                 )
             btn_on = buttons_by_pid.get(p.player_id, False)
-            btn_sel_on = " selected" if btn_on else ""
-            btn_sel_off = "" if btn_on else " selected"
-            btn_opts = (
-                f"<option value='true'{btn_sel_on}>вкл</option>"
-                f"<option value='false'{btn_sel_off}>выкл</option>"
+            # «Действия» — одна кнопка-тоггл (пункт 6 бэклога): label = текущее
+            # состояние, hidden enabled = противоположное значение (POST /buttons
+            # читает строку "true"/"false" — контракт прежний)
+            btn_label = "Включено" if btn_on else "Выключено"
+            btn_next = "false" if btn_on else "true"
+            btn_title = (
+                "выключить кнопки-действия УДЯ" if btn_on
+                else "включить кнопки-действия УДЯ"
             )
             # колонка Tasker: Скрыть/Показать (скрытый плеер не попадает в
             # get_refresh_json — виджет его не видит)
@@ -1095,11 +1098,12 @@ class PhraseServer:
                 f"<select name='room'>{''.join(opts)}</select> "
                 f"<button type='submit' class='btn-s'>ok</button></form></td>"
                 f"<td>{yd_cell}</td>"
-                f"<td><form method='POST' action='/buttons' style='display:inline'>"
+                f"<td><form method='POST' action='/buttons' style='display:inline' "
+                f"title='{btn_title}'>"
                 f"<input type='hidden' name='player_id' value='{html_mod.escape(p.player_id)}'>"
                 f"<input type='hidden' name='back' value='/'>"
-                f"<select name='enabled'>{btn_opts}</select> "
-                f"<button type='submit' class='btn-s'>ok</button></form></td>"
+                f"<input type='hidden' name='enabled' value='{btn_next}'>"
+                f"<button type='submit' class='btn-s'>{btn_label}</button></form></td>"
                 f"<td><form method='POST' action='/tasker_hide' style='display:inline' "
                 f"title='{task_title}'>"
                 f"<input type='hidden' name='player_id' value='{html_mod.escape(p.player_id)}'>"

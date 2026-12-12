@@ -296,6 +296,26 @@ def test_root_renders_selects_with_rooms() -> None:
     assert "обнови устройства" in page, "подсказка про обновление списка в УДЯ"
 
 
+def test_root_buttons_column_toggle_button() -> None:
+    """«Действия» (пункт 6 бэклога): одна кнопка-тоггл Включено/Выключено
+    вместо select+ok; hidden enabled несёт ПРОТИВОПОЛОЖНОЕ значение."""
+    provider = _FakeProvider(
+        by_pid={"ap_on": "Душ", "ap_off": "Гараж"},
+        buttons_by_pid={"ap_on": True},
+    )
+    ctx = _FakeCtx(provider, [
+        _FakePlayer("ap_on", "HomePod2"),
+        _FakePlayer("ap_off", "JBL white"),
+    ])
+    page = asyncio.run(_server(ctx)._handle_root(_FakeRequest())).text
+    assert "<select name='enabled'>" not in page, "select убран — одна кнопка-тоггл"
+    assert page.count("action='/buttons'") == 2, "форма на каждой строке плеера"
+    assert ">Включено</button>" in page, "включённый: кнопка «Включено»"
+    assert ">Выключено</button>" in page, "выключенный: кнопка «Выключено»"
+    assert "name='enabled' value='false'" in page, "у включённого следующий шаг false"
+    assert "name='enabled' value='true'" in page, "у выключенного следующий шаг true"
+
+
 def test_root_falls_back_to_known_rooms_when_api_dead() -> None:
     provider = _FakeProvider(by_pid={"ap_dush": "Душ"})
     ctx = _FakeCtx(provider, [_FakePlayer("ap_dush", "HomePod2")])
