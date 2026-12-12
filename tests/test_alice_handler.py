@@ -78,11 +78,23 @@ class _FakePlayers:
 
 class _FakeArtist:
     def __init__(self, name: str, uri: str, item_id: str = "a1",
-                 provider: str = "spotify") -> None:
+                 provider: str = "spotify", mappings=None) -> None:
         self.name = name
         self.uri = uri
         self.item_id = item_id
         self.provider = provider
+        self.provider_mappings = list(mappings or [])
+
+
+class _FakeMapping:
+    def __init__(self, provider_instance: str, available: bool = True) -> None:
+        self.provider_instance = provider_instance
+        self.available = available
+
+
+class _FakeProvInst:
+    def __init__(self, available: bool = True) -> None:
+        self.available = available
 
 
 class _FakeTrack:
@@ -164,13 +176,21 @@ class _FakeConfig:
 
 class _FakeMass:
     def __init__(self, players: list[_FakePlayer], search_results=None,
-                 top_by_id=None, favorites=None) -> None:
+                 top_by_id=None, favorites=None, providers=None) -> None:
         self.players = _FakePlayers(players)
         self.music = _FakeMusic(
             search_results or _FakeResults(), top_by_id or {}, favorites or {}
         )
         self.player_queues = _FakeQueues()
         self.config = _FakeConfig()
+        self.providers_by_id = dict(providers or {})
+
+    def get_provider(self, instance_id: str):
+        """Как mass.get_provider (без return_unavailable): нет/недоступен → None."""
+        prov = self.providers_by_id.get(instance_id)
+        if prov is not None and getattr(prov, "available", True) is False:
+            return None
+        return prov
 
 
 class _FakeProvider:
@@ -356,6 +376,46 @@ def test_play_artist_top_tracks() -> None:
     resp = asyncio.run(handle_alice(_envelope("включи Depeche Mode"), ctx))
     assert resp["response"]["text"] == "Depeche Mode", "навык: короткий ответ — артист"
     assert mass.player_queues.played == [("p1", ["spotify://t1", "spotify://t2"])]
+
+
+def test_play_artist_skips_dead_provider() -> None:
+    """«включи X» (фолбэк пункта 1): первый кандидат с мёртвым маппингом
+    (Spotify выкл, available=False) пропускается — играет второй, живой."""
+    mass = _FakeMass(
+        [_FakePlayer("p1", "Душ-спикер"), _FakePlayer("p2", "Гараж-спикер")],
+        search_results=_FakeResults(artists=[
+            _FakeArtist("Old Lib", "library://artist/x", item_id="a0",
+                        mappings=[_FakeMapping("spotify--4wy8ABSF", available=False)]),
+            _FakeArtist("Depeche Mode", "yandex://artist/dm", item_id="a1",
+                        provider="yandex--y",
+                        mappings=[_FakeMapping("yandex--y", available=True)]),
+        ]),
+        top_by_id={("a1", "yandex--y"): [_FakeTrack("T1", "yandex://t1")]},
+    )
+    mass.providers_by_id = {"yandex--y": _FakeProvInst(True)}
+    ctx = _ctx(mass)
+    asyncio.run(handle_alice(_envelope("это комната Душ"), ctx))
+    resp = asyncio.run(handle_alice(_envelope("включи Depeche Mode"), ctx))
+    assert resp["response"]["text"] == "Depeche Mode"
+    assert mass.player_queues.played == [("p1", ["yandex://t1"])]
+
+
+def test_play_artist_all_dead_not_found() -> None:
+    """«включи X»: все кандидаты мёртвы → «не нашла артиста», без play_media."""
+    mass = _FakeMass(
+        [_FakePlayer("p1", "Душ-спикер"), _FakePlayer("p2", "Гараж-спикер")],
+        search_results=_FakeResults(artists=[
+            _FakeArtist("Old Lib", "library://artist/x", item_id="a0",
+                        mappings=[_FakeMapping("spotify--4wy8ABSF", available=False)]),
+        ]),
+        top_by_id={},
+    )
+    ctx = _ctx(mass)
+    asyncio.run(handle_alice(_envelope("это комната Душ"), ctx))
+    resp = asyncio.run(handle_alice(_envelope("включи Depeche Mode"), ctx))
+    # канал навыка шлёт команду в нижнем регистре (alice_handler:206 cmd.lower())
+    assert resp["response"]["text"] == "не нашла артиста «depeche mode»"
+    assert mass.player_queues.played == []
 
 
 def test_play_album() -> None:
