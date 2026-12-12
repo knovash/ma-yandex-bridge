@@ -33,6 +33,7 @@ correlationId сверху нужен облаку для матчинга, Ян
 
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 import re
@@ -117,30 +118,25 @@ def _alice_id_for_room(ctx, room: str) -> str | None:
     return next((a for a, r in dict(mapping).items() if r == room), None)
 
 
-async def _button_whats_say(ctx, room: str) -> bool:
-    """Кнопка-действие «Что играет» (владелец 2026-12-13: voice_say работает,
-    кнопка больше не «пока без исполнения»): статус комнаты → озвучка голосом
-    Алисы станции, привязанной к комнате («это комната …» в навыке «раз два»).
+async def _whats_say_prepare(ctx, room: str) -> tuple[str, str] | None:
+    """Локальная (быстрая) подготовка кнопки «Что играет»: плеер комнаты →
+    текст статуса → станция с aliceId. None = нечего озвучить (нет плеера,
+    пусто/ошибка статуса, нет привязанной станции) → NOT_SUPPORTED сразу.
 
-    False = нечего озвучить (плеер недоступен / нет привязанной станции) —
-    тогда УДЯ получит NOT_SUPPORTED_IN_CURRENT_MODE, как раньше.
-    """
+    Сеть (сам voice_say) сюда не входит — она уходит в фон (пункт 1 анализа
+    2026-12-12: ответ УДЯ не ждёт озвучку)."""
     pid = (getattr(ctx, "rooms", {}) or {}).get(room)
     if not pid:
-        return False
+        return None
     text = str(await ma_api.whats_playing_text(ctx.mass, pid) or "").strip()
     if text.startswith("MA: "):
         text = text[len("MA: "):]
     if not text or text.startswith(("ERROR", "плеер недоступен")):
-        return False
+        return None
     alice = _alice_id_for_room(ctx, room)
     if not alice:
-        return False
-    try:
-        await alice_say.voice_say(ctx, alice, text)
-    except Exception as exc:  # noqa: BLE001 — кнопка всё равно DONE
-        LOGGER.warning("кнопка «Что играет»: озвучка не удалась: %s", exc)
-    return True
+        return None
+    return alice, text
 
 DEVICE_TYPE = "devices.types.media_device.receiver"
 DEVICE_NAME = "музыка"
@@ -148,6 +144,27 @@ ACTION_DEVICE_TYPE = "devices.types.other"
 # кнопки, чей on_off отражает реальное состояние (sa_client setResultDoneAndState
 # device, stateForRun); остальные одноразовые — всегда возвращают false
 STATEFUL_BUTTONS = ("Повтор", "Рандом")
+
+# Фон /action (паттерн ProviderAction sa_client: «асинхронное выполнение
+# действий с устройствами. ответ в Алису уже отправлен» — CompletableFuture.
+# runAsync). Ссылки на задачи держим, чтобы GC не прибил до выполнения.
+_DEFERRED_TASKS: set = set()
+
+
+def drain_deferred() -> list:
+    """Забрать фоновые задачи /action (тесты: дождаться их в том же loop)."""
+    tasks = list(_DEFERRED_TASKS)
+    _DEFERRED_TASKS.clear()
+    return tasks
+
+
+async def _run_deferred(ctx, cmds: list) -> None:
+    """Фоновое ПОСЛЕДОВАТЕЛЬНОЕ выполнение команд /action (порядок сохранён)."""
+    for cmd in cmds:
+        try:
+            await cmd
+        except Exception as exc:  # noqa: BLE001 — фон переживает всё
+            LOGGER.warning("УДЯ action (фон): команда не выполнена: %s", exc)
 
 
 async def handle_envelope(envelope: dict[str, Any], ctx: BridgeContext) -> dict[str, Any] | None:
@@ -348,8 +365,17 @@ async def _query(request_id: str | None, body: dict[str, Any], ctx: BridgeContex
 
 
 async def _action(request_id: str | None, body: dict[str, Any], ctx: BridgeContext) -> dict[str, Any]:
-    """Команды УДЯ → ctx.do_command / ctx.do_action (в ma_client: ma_api → mass API)."""
+    """Команды УДЯ → мгновенный ответ УДЯ, команды — в фоновой задаче.
+
+    Паттерн ProviderAction sa_client (строки 129-139: «асинхронное выполнение
+    действий с устройствами. ответ в Алису уже отправлен», CompletableFuture.
+    runAsync): DONE/NOT_SUPPORTED решается по локальным данным, сами команды
+    выполняются фоновой задачей последовательно (порядок сохранён).
+    Неизвестный id / неподдерживаемая кнопка / «Что играет» без станции —
+    ERROR/NOT_SUPPORTED сразу, как раньше.
+    """
     out: list[dict[str, Any]] = []
+    cmds: list = []
     action_map = ctx.action_devices()
     for dev in (body.get("payload") or {}).get("devices") or []:
         dev_id = dev.get("id")
@@ -367,67 +393,63 @@ async def _action(request_id: str | None, body: dict[str, Any], ctx: BridgeConte
             value = state.get("value")
             relative = bool(state.get("relative", False))
 
-            done = False
             unsupported = False
-            fail_message = None
             if room is None:
                 LOGGER.warning("УДЯ action: неизвестный id %s", dev_id)
-                fail_message = "комната не принадлежит ma_client"
             elif button is not None:
                 # кнопка-действие: паритет ProviderAction.RunOtherDevice sa_client
                 if cap_type == "devices.capabilities.on_off":
                     on = bool(value)
                     if button == "Что играет" and on:
-                        # владелец 2026-12-13: voice_say работает — кнопка
-                        # «Что играет» озвучивает статус комнаты голосом Алисы;
-                        # False (нет станции/плеера) → NOT_SUPPORTED как раньше
-                        done = await _button_whats_say(ctx, room)
-                        unsupported = not done
+                        # локальная подготовка сразу (нет станции/плеера →
+                        # NOT_SUPPORTED как раньше), озвучка — в фоне
+                        prep = await _whats_say_prepare(ctx, room)
+                        if prep is None:
+                            unsupported = True
+                        else:
+                            cmds.append(alice_say.voice_say(ctx, prep[0], prep[1]))
                     elif button in BUTTONS_UNSUPPORTED:
                         unsupported = True
                     elif on or button in STATEFUL_BUTTONS:
-                        # одноразовые — на «вкл»; Повтор/Рандом — на любое состояние
-                        done = await ctx.do_action(room, button, on)
-                        fail_message = "команда не выполнена (плеер недоступен?)"
-                    else:
-                        done = True  # off одноразовой кнопки — no-op
+                        cmds.append(ctx.do_action(room, button, on))
+                    # else: off одноразовой кнопки — no-op
                 else:
                     unsupported = True
             elif cap_type == "devices.capabilities.range" and instance == "volume":
-                done = await ctx.do_command(room, "volume", value, relative)
-                fail_message = "комната не принадлежит ma_client"
+                cmds.append(ctx.do_command(room, "volume", value, relative))
             elif cap_type == "devices.capabilities.range" and instance == "channel":
-                done = await ctx.do_command(room, "channel", value, relative)
-                fail_message = "комната не принадлежит ma_client"
+                cmds.append(ctx.do_command(room, "channel", value, relative))
             elif cap_type == "devices.capabilities.on_off":
-                done = await ctx.do_command(room, "on", value, relative)
-                fail_message = "комната не принадлежит ma_client"
+                cmds.append(ctx.do_command(room, "on", value, relative))
             elif cap_type == "devices.capabilities.toggle":
-                done = await ctx.do_command(room, "pause", value, relative)
-                fail_message = "комната не принадлежит ma_client"
+                cmds.append(ctx.do_command(room, "pause", value, relative))
+            else:
+                unsupported = True
 
             if unsupported:
-                # как sa_client для MA-плеера: NOT_SUPPORTED_IN_CURRENT_MODE
+                # как sa_client для неподдерживаемого: NOT_SUPPORTED_IN_CURRENT_MODE
                 state_value = None
                 result = {
                     "status": "ERROR",
                     "error_code": "NOT_SUPPORTED_IN_CURRENT_MODE",
                     "error_message": "Действие пока не поддерживается ma_client",
                 }
-            else:
-                # кнопки Повтор/Рандом отражают состояние (stateForRun),
-                # остальные после исполнения всегда «выкл» (паритет
-                # setResultDoneAndState(device, false))
+            elif room is None:
                 state_value = None
-                if button is not None and done:
-                    state_value = bool(value) if button in STATEFUL_BUTTONS else False
-                elif done:
-                    state_value = value
                 result = {
-                    "status": "DONE" if done else "ERROR",
-                    "error_code": None if done else "DEVICE_UNREACHABLE",
-                    "error_message": None if done else (fail_message or "команда не выполнена"),
+                    "status": "ERROR",
+                    "error_code": "DEVICE_UNREACHABLE",
+                    "error_message": "комната не принадлежит ma_client",
                 }
+            else:
+                # кнопки Повтор/Рандом отражают запрошенное состояние,
+                # одноразовые кнопки всегда «выкл» (паритет
+                # setResultDoneAndState(device, false)), остальное — echo value
+                if button is not None:
+                    state_value = bool(value) if button in STATEFUL_BUTTONS else False
+                else:
+                    state_value = value
+                result = {"status": "DONE", "error_code": None, "error_message": None}
             caps_out.append(
                 {
                     "type": cap_type,
@@ -439,6 +461,11 @@ async def _action(request_id: str | None, body: dict[str, Any], ctx: BridgeConte
                 }
             )
         out.append({"id": dev_id, "capabilities": caps_out})
+    if cmds:
+        # ответ УДЯ уже построен — команды выполняем после отправки (фон)
+        task = asyncio.create_task(_run_deferred(ctx, cmds))
+        _DEFERRED_TASKS.add(task)
+        task.add_done_callback(_DEFERRED_TASKS.discard)
     return {"request_id": request_id, "payload": {"devices": out}}
 
 
