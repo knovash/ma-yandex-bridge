@@ -56,6 +56,7 @@ try:
     from . import stations as stations_mod
     from . import ya_login
     from . import alice_say
+    from . import requests_log
     from .context import load_separates as _ctx_load_separates
     from .context import set_separate as _ctx_set_separate
     from .config import (
@@ -89,6 +90,7 @@ except ImportError:  # standalone-загрузка модуля по файлу 
     import stations as stations_mod  # type: ignore[no-redef]
     import ya_login  # type: ignore[no-redef]
     import alice_say  # type: ignore[no-redef]
+    import requests_log  # type: ignore[no-redef]
     from context import load_separates as _ctx_load_separates  # type: ignore[no-redef]
     from context import set_separate as _ctx_set_separate  # type: ignore[no-redef]
     from config import (  # type: ignore[no-redef]
@@ -938,12 +940,20 @@ class PhraseServer:
         )
 
     async def _handle_requests(self, request: web.Request) -> web.Response:
-        """GET /requests — «Голосовые запросы», заглушка в оформлении PageRequests
-        sa_client: журнал запросов «включи …» (пока пустой, mono-блок)."""
+        """GET /requests — «Голосовые запросы»: журнал поисковых фраз
+        «включи …» (порт PageRequests sa_client; data/search_requests.txt)."""
+        lines = requests_log.read_lines()
+        rows = "".join(
+            f"<p style=\"margin:0\">{html_mod.escape(ln)}</p>" for ln in lines
+        )
         inner = (
-            STUB_NOTE
-            + "<fieldset><legend><b>История запросов «включи …»</b></legend>"
-            "<div style=\"font-family:monospace\">— пока пусто —</div></fieldset>"
+            "<fieldset><legend><b>История запросов «включи …»</b></legend>"
+            "<div style=\"font-family:monospace\">"
+            + (rows or "— пока пусто —")
+            + "</div></fieldset>"
+            "<p><small>Журнал поисковых фраз со станций и из навыка «раз два»: "
+            "«спотифай …», «включи альбом/трек/плейлист/радио …», «избранное …». "
+            "Файл: data/search_requests.txt (последние 300 строк).</small></p>"
         )
         return web.Response(
             text=_page_shell("/requests", "Голосовые запросы", inner),
@@ -1454,7 +1464,16 @@ def _strip_optional_vkluchi(query: str, keyword_radio: bool = False) -> str:
 
 
 async def _search_play(ctx, action: str, room: str | None, value: str | None) -> str:
-    """spotify_*/favorite_name/radio_station: MA-комната → player_id → ma_api."""
+    """spotify_*/favorite_name/radio_station + запись в журнал запросов."""
+    query = _strip_optional_vkluchi(value or "", keyword_radio=action == "radio_station")
+    requests_log.log_request(f"[{room or chr(0x2014)}] {query or action}")
+    answer = await _search_play_do(ctx, action, room, value)
+    requests_log.log_result(answer.splitlines()[0] if answer else "")
+    return answer
+
+
+async def _search_play_do(ctx, action: str, room: str | None, value: str | None) -> str:
+    """MA-комната → player_id → ma_api."""
     pid = ctx.resolve_player_id(room) if room else None
     if not pid:
         return f"ERROR: комната не найдена или плеер недоступен (room={room})\n{_players_text(ctx)}"

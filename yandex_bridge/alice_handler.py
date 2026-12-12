@@ -42,9 +42,11 @@ from typing import Any
 
 try:
     from . import ma_api
+    from . import requests_log
     from .config import KNOWN_ROOMS
 except ImportError:  # standalone-загрузка модуля по файлу (tests, local_run)
     import ma_api  # type: ignore[no-redef]
+    import requests_log  # type: ignore[no-redef]
     try:
         from config import KNOWN_ROOMS  # type: ignore[no-redef]
     except ImportError:
@@ -333,6 +335,12 @@ async def handle_alice(envelope: dict[str, Any], ctx) -> dict[str, Any]:
         body = {}
     command = _find_value(body, "command")
     alice_id = _find_value(body, "application_id")
+    cmd_l = str(command or "").strip().lower()
+    # журнал истории запросов — только поисковые фразы навыка («включи …»)
+    want_log = bool(re.search(r"(?:включи|включить|избранное|радио|потифай|спотифай)", cmd_l))
+    if want_log:
+        room = _load_alice_rooms(ctx).get(str(alice_id or ""), "—")
+        requests_log.log_request(f"[{room}] {cmd_l}")
     try:
         text = await process_command(ctx, alice_id, command)
     except Exception:  # noqa: BLE001 — релей должен переживать всё
@@ -340,6 +348,8 @@ async def handle_alice(envelope: dict[str, Any], ctx) -> dict[str, Any]:
         text = FALLBACK_TEXT
     if not text:
         text = FALLBACK_TEXT
+    if want_log:
+        requests_log.log_result(text)
     LOGGER.info("alice ANSWER: %s", text)
     return {
         "correlationId": correlation_id,

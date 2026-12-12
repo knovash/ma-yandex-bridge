@@ -833,11 +833,13 @@ def test_post_ya_qr_code_sim_provider_none() -> None:
 
 
 def test_requests_page_stub() -> None:
-    """«Голосовые запросы» — заглушка: журнал «включи …» пуст."""
+    """«Голосовые запросы» — ЖИВАЯ страница журнала (requests_log): легенда,
+    моноширинный блок, подсказка про источники фраз, без форм и кнопок."""
     srv = _server(_FakeCtx(provider=None, players=[]))
     page = asyncio.run(srv._handle_requests(_FakeRequest())).text
     assert "История запросов «включи …»" in page
-    assert "monospace" in page and "пока пусто" in page
+    assert "monospace" in page
+    assert "поисковых фраз со станций и из навыка «раз два»" in page
     assert "<form" not in page
 
 
