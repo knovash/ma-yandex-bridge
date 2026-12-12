@@ -171,12 +171,20 @@ class _FakeQueues:
         self.played: list[tuple[str, object]] = []
         self.transfers: list[tuple[str, str, bool]] = []
         self.queue: _FakeQueue | None = None
+        self.repeats: dict[str, str] = {}
+        self.shuffles: dict[str, bool] = {}
 
     async def play_media(self, queue_id: str, media, option=None) -> None:
         self.played.append((queue_id, media))
 
     async def transfer_queue(self, source: str, target: str, auto_play=None) -> None:
         self.transfers.append((source, target, bool(auto_play)))
+
+    async def set_repeat(self, player_id: str, mode) -> None:
+        self.repeats[player_id] = str(mode)
+
+    async def set_shuffle(self, player_id: str, enabled: bool) -> None:
+        self.shuffles[player_id] = enabled
 
     def get_active_queue(self, player_id: str):  # СИНХРОННЫЙ, как в MA
         return self.queue
@@ -381,6 +389,31 @@ def test_find_file_not_found() -> None:
     }))
     assert text == "не нашла файл «demo.mp3»"
     assert mass.player_queues.played == []
+
+
+def test_find_file_not_found() -> None:
+    """«найди файл»: файловых треков нет (диски не подключены) → «не нашла файл»."""
+    mass = _FakeMass(
+        [_FakePlayer("p1", "Душ-спикер"), _FakePlayer("p2", "Гараж-спикер")],
+        search_results=_FakeResults(tracks=[]),
+    )
+    text = asyncio.run(handle_phrase(_ctx(mass), {
+        "action": "find_file", "room": "Душ", "value": "demo.mp3",
+    }))
+    assert text == "не нашла файл «demo.mp3»"
+    assert mass.player_queues.played == []
+
+
+def test_cmd_repeat_shuffle_toggle() -> None:
+    """Тумблеры для станционного скрипта v6: repeat_toggle/shuffle_toggle —
+    состояние очереди читает мост (queue_flags), LMS-jstat станции не нужен."""
+    mass = _FakeMass([_FakePlayer("p1", "Душ-спикер")])
+    text = asyncio.run(handle_phrase(_ctx(mass), {"action": "repeat_toggle", "room": "Душ"}))
+    assert text == "повтор включён"
+    assert mass.player_queues.repeats == {"p1": "all"}
+    text = asyncio.run(handle_phrase(_ctx(mass), {"action": "shuffle_toggle", "room": "Душ"}))
+    assert text == "рандом включён"
+    assert mass.player_queues.shuffles == {"p1": True}
 
 
 def test_unknown_room_includes_players_list() -> None:
