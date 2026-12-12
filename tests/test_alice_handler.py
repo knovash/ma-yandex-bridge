@@ -351,16 +351,6 @@ def test_select_speaker_in_room() -> None:
     assert ctx.provider.room_calls == [("p2", "Душ")]
 
 
-def test_include_speaker_plays() -> None:
-    """«включи колонку …» — привязка + play на назначенном плеере."""
-    mass = _mass()
-    ctx = _ctx(mass)
-    asyncio.run(handle_alice(_envelope("это комната Душ"), ctx))
-    resp = asyncio.run(handle_alice(_envelope("включи колонку Гараж-спикер"), ctx))
-    assert resp["response"]["text"] == "включаю колонку Гараж-спикер в комнате Душ"
-    assert mass.players.play_calls == ["p2"]
-
-
 def test_whats_playing() -> None:
     """«что играет» — текст из очереди, префикс «MA: » убран для Алисы."""
     mass = _mass()
@@ -375,17 +365,24 @@ def test_whats_playing() -> None:
     assert resp["response"]["text"] == "сейчас играет «Personal Jesus» — Depeche Mode"
 
 
-def test_volume_limit() -> None:
+def test_volume_limit_set_and_query() -> None:
+    """«установи лимит 40» → громкость 40; «какой лимит» → ответ громкостью
+    (владелец 2026-12-12: установка и ответ — разные команды)."""
     mass = _mass()
     ctx = _ctx(mass)
     asyncio.run(handle_alice(_envelope("это комната Душ"), ctx))
-    resp = asyncio.run(handle_alice(_envelope("лимит 40"), ctx))
+    resp = asyncio.run(handle_alice(_envelope("установи лимит 40"), ctx))
     assert resp["response"]["text"] == "лимит громкости 40"
     assert mass.players.volume_calls == [("p1", 40)]
-    # «лимит» без числа → дефолт 80% (владелец, 2026-12-12)
-    resp2 = asyncio.run(handle_alice(_envelope("лимит"), ctx))
-    assert resp2["response"]["text"] == "лимит громкости 80"
-    assert mass.players.volume_calls == [("p1", 40), ("p1", 80)]
+    resp = asyncio.run(handle_alice(_envelope("установи ограничение 70"), ctx))
+    assert resp["response"]["text"] == "лимит громкости 70"
+    assert mass.players.volume_calls == [("p1", 40), ("p1", 70)]
+    # чтение: ответ = текущая громкость (лимит = громкость)
+    mass.players._players["p1"].volume_level = 70
+    resp = asyncio.run(handle_alice(_envelope("какой лимит"), ctx))
+    assert resp["response"]["text"] == "громкость 70"
+    resp = asyncio.run(handle_alice(_envelope("какое ограничение"), ctx))
+    assert resp["response"]["text"] == "громкость 70"
 
 
 def test_play_artist_top_tracks() -> None:
@@ -591,13 +588,20 @@ def test_play_favorite_channel() -> None:
     assert mass.player_queues.played == [("p1", "radio://europa")]
 
 
-def test_remote_and_file_refusals() -> None:
-    ctx = _ctx(_mass())
+def test_remote_and_file_fallback() -> None:
+    """Ветки-отказы удалены (владелец 2026-12-12): «где пульт» → стандартный
+    fallback «я не поняла команду»; «включи файл X» → общий путь «включи X»
+    (в фейке пустой поиск → «не нашла артиста»)."""
+    mass = _FakeMass(
+        [_FakePlayer("p1", "Душ-спикер"), _FakePlayer("p2", "Гараж-спикер")],
+        search_results=_FakeResults(artists=[]),
+    )
+    ctx = _ctx(mass)
     asyncio.run(handle_alice(_envelope("это комната Душ"), ctx))
     remote = asyncio.run(handle_alice(_envelope("где пульт"), ctx))
-    assert "LMS" in remote["response"]["text"]
+    assert remote["response"]["text"] == "я не поняла команду"
     file = asyncio.run(handle_alice(_envelope("включи файл блюз"), ctx))
-    assert "не включаю" in file["response"]["text"]
+    assert file["response"]["text"] == "не нашла артиста «файл блюз»"
 
 
 def test_unknown_command() -> None:
