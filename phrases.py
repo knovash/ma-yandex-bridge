@@ -197,7 +197,7 @@ fieldset{{border:1px solid #ccc;margin-bottom:20px;padding:15px}}
 legend{{font-weight:bold;color:#333;padding:0 5px;font-size:14px}}
 table{{border-collapse:collapse;background:#fff}}
 td{{border:1px solid #ddd;padding:8px 10px;vertical-align:top}}
-td:first-child{{font-weight:bold;color:#444;width:250px}}
+td:first-child{{font-weight:bold;color:#444}}
 th{{border:1px solid #ddd;padding:6px 10px;background:#eee;text-align:left}}
 a{{color:#005a9e;text-decoration:none}} a:hover{{text-decoration:underline}}
 p{{margin:8px 0}}
