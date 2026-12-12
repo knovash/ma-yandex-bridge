@@ -210,14 +210,17 @@ def test_user_devices_without_actions_no_buttons() -> None:
 
 
 async def _run_action(ctx: LocalSimContext, dev_id: str, value) -> dict:
-    """УДЯ /action для кнопки-действия (on_off, instance=on)."""
+    """УДЯ /action для кнопки-действия (on_off, instance=on); после ответа —
+    добор фоновой задачи (отложенное выполнение, паттерн sa_client)."""
     body = {"payload": {"devices": [
         {"id": dev_id, "capabilities": [
             {"type": "devices.capabilities.on_off",
              "state": {"instance": "on", "value": value}}
         ]},
     ]}}
-    return await _action(XID, body, ctx)
+    resp = await _action(XID, body, ctx)
+    await asyncio.gather(*yandex_handler.drain_deferred(), return_exceptions=True)
+    return resp
 
 
 def test_action_button_one_shot_executes_and_stays_off() -> None:
@@ -228,6 +231,41 @@ def test_action_button_one_shot_executes_and_stays_off() -> None:
     assert cap["state"]["action_result"]["status"] == "DONE"
     assert cap["state"]["value"] is False, "одноразовая кнопка всегда «выкл»"
     assert ctx.actions == [("Душ", "Переключи сюда", True)]
+
+
+def test_action_response_immediate_execution_deferred() -> None:
+    """Паттерн sa_client (анализ 2026-12-12): ответ DONE уходит ДО выполнения
+    команды; сама команда — в фоновой задаче (после drain — исполнена)."""
+    ctx = _ctx_actions()
+    dev_id = ctx.action_device_id("Душ", "Переключи сюда")
+    ran: list[tuple] = []
+
+    async def fake_do_action(room, name, on):
+        ran.append((room, name, on))
+        return True
+
+    saved = ctx.do_action
+    ctx.do_action = fake_do_action
+
+    body = {"payload": {"devices": [
+        {"id": dev_id, "capabilities": [
+            {"type": "devices.capabilities.on_off",
+             "state": {"instance": "on", "value": True}}
+        ]},
+    ]}}
+
+    async def _flow():
+        resp = await _action(XID, body, ctx)
+        ran_before_response = bool(ran)  # сразу после ответа, до drain
+        await asyncio.gather(*yandex_handler.drain_deferred(), return_exceptions=True)
+        return resp, ran_before_response
+
+    resp, ran_before_response = asyncio.run(_flow())
+    ctx.do_action = saved
+    assert ran_before_response is False, "ответ УДЯ не ждёт выполнения команды"
+    cap = resp["payload"]["devices"][0]["capabilities"][0]
+    assert cap["state"]["action_result"]["status"] == "DONE", "сразу DONE"
+    assert ran == [("Душ", "Переключи сюда", True)], "после drain команда исполнена"
 
 
 def test_action_button_off_is_noop() -> None:
