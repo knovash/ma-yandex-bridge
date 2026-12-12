@@ -449,6 +449,11 @@ class PhraseServer:
                     "включить исполнителя X (поиск по всей библиотеке MA), «найди» можно опустить",
                 ),
                 (
+                    "«найди файл (на диске) X»",
+                    "find_file",
+                    "поиск ТОЛЬКО по файлам на подключённых локальных дисках",
+                ),
+                (
                     "«(включи) спотифай X альбом/трек/плейлист Y»",
                     "spotify_album / spotify_track / spotify_playlist",
                     "поиск и включение альбома/трека/плейлиста",
@@ -1013,9 +1018,9 @@ class PhraseServer:
                       iot_devices: dict | None = None) -> str:
         """Плееры MA таблицей: имя | состояние | vol | Комната УДЯ (select+ok, как
         PageGeneral.playerRooms sa_client) | УДЯ id/external_id/room (связь с УДЯ
-        по /user/info) | Действия (вкл/выкл — createButtons) | player_id. Пустой
-        список комнат УДЯ (API не ответил) — варианты из KNOWN_ROOMS + уже
-        привязанные."""
+        по /user/info) | Действия (кнопка-тоггл Включено/Выключено — createButtons) |
+        Tasker (Скрыть/Показать). Пустой список комнат УДЯ (API не ответил) —
+        варианты из KNOWN_ROOMS + уже привязанные."""
         mass = getattr(self.ctx, "mass", None)
         if mass is None:
             return "-"
@@ -1068,11 +1073,14 @@ class PhraseServer:
                     f"{html_mod.escape(cur)}</option>"
                 )
             btn_on = buttons_by_pid.get(p.player_id, False)
-            btn_sel_on = " selected" if btn_on else ""
-            btn_sel_off = "" if btn_on else " selected"
-            btn_opts = (
-                f"<option value='true'{btn_sel_on}>вкл</option>"
-                f"<option value='false'{btn_sel_off}>выкл</option>"
+            # «Действия» — одна кнопка-тоггл (пункт 6 бэклога): label = текущее
+            # состояние, hidden enabled = противоположное значение (POST /buttons
+            # читает строку "true"/"false" — контракт прежний)
+            btn_label = "Включено" if btn_on else "Выключено"
+            btn_next = "false" if btn_on else "true"
+            btn_title = (
+                "выключить кнопки-действия УДЯ" if btn_on
+                else "включить кнопки-действия УДЯ"
             )
             # колонка Tasker: Скрыть/Показать (скрытый плеер не попадает в
             # get_refresh_json — виджет его не видит)
@@ -1090,11 +1098,12 @@ class PhraseServer:
                 f"<select name='room'>{''.join(opts)}</select> "
                 f"<button type='submit' class='btn-s'>ok</button></form></td>"
                 f"<td>{yd_cell}</td>"
-                f"<td><form method='POST' action='/buttons' style='display:inline'>"
+                f"<td><form method='POST' action='/buttons' style='display:inline' "
+                f"title='{btn_title}'>"
                 f"<input type='hidden' name='player_id' value='{html_mod.escape(p.player_id)}'>"
                 f"<input type='hidden' name='back' value='/'>"
-                f"<select name='enabled'>{btn_opts}</select> "
-                f"<button type='submit' class='btn-s'>ok</button></form></td>"
+                f"<input type='hidden' name='enabled' value='{btn_next}'>"
+                f"<button type='submit' class='btn-s'>{btn_label}</button></form></td>"
                 f"<td><form method='POST' action='/tasker_hide' style='display:inline' "
                 f"title='{task_title}'>"
                 f"<input type='hidden' name='player_id' value='{html_mod.escape(p.player_id)}'>"
@@ -1432,7 +1441,7 @@ async def handle_phrase(ctx, params: dict) -> str:
 
     # поиск/избранное/радио — MA-комната обязательна
     if action.startswith("spotify_") or action in (
-        "favorite_name", "radio_station", "find_artist",
+        "favorite_name", "radio_station", "find_artist", "find_file",
     ):
         return await _search_play(ctx, action, room, value)
 
@@ -1468,30 +1477,41 @@ async def handle_phrase(ctx, params: dict) -> str:
 _VKL_RE = re.compile(r"^\s*(?:включи|включить)(?:\s+|$)", re.IGNORECASE)
 _RADIO_RE = re.compile(r"^\s*радио(?:\s+|$)", re.IGNORECASE)
 _NAIDI_RE = re.compile(r"^\s*(?:найди|найти)(?:\s+|$)", re.IGNORECASE)
+_FILE_RE = re.compile(
+    r"^\s*(?:файл|файлы)(?:\s+(?:на\s+)?диск\w*)?(?:\s+|$)", re.IGNORECASE
+)
 
 
 def _strip_optional_vkluchi(
-    query: str, keyword_radio: bool = False, keyword_find: bool = False
+    query: str,
+    keyword_radio: bool = False,
+    keyword_find: bool = False,
+    keyword_file: bool = False,
 ) -> str:
     """Необязательное «включи»/«включить» в начале value («(включи) спотифай X»,
     «(включи) радио X»); для радио — ещё и ключевое «радио» («включи радио Дорожное»
     → «Дорожное»); для find_artist — ключевое «найди/найти» («найди Depeche Mode»
-    → «Depeche Mode»). Колонка обычно срезает всё это сама, но /cmd — публичный
-    контракт, поэтому сервер терпим к лишним словам."""
+    → «Depeche Mode»); для find_file — ещё и «файл/файлы (на диске)»
+    («найди файл на диске demo.mp3» → «demo.mp3»). Колонка обычно срезает всё
+    это сама, но /cmd — публичный контракт, поэтому сервер терпим к лишним
+    словам."""
     query = _VKL_RE.sub("", query, count=1).strip()
     if keyword_radio:
         query = _RADIO_RE.sub("", query, count=1).strip()
     if keyword_find:
         query = _NAIDI_RE.sub("", query, count=1).strip()
+    if keyword_file:
+        query = _FILE_RE.sub("", query, count=1).strip()
     return query
 
 
 async def _search_play(ctx, action: str, room: str | None, value: str | None) -> str:
-    """spotify_*/find_artist/favorite_name/radio_station + запись в журнал запросов."""
+    """spotify_*/find_artist/find_file/favorite_name/radio_station + журнал запросов."""
     query = _strip_optional_vkluchi(
         value or "",
         keyword_radio=action == "radio_station",
-        keyword_find=action == "find_artist",
+        keyword_find=action in ("find_artist", "find_file"),
+        keyword_file=action == "find_file",
     )
     requests_log.log_request(f"[{room or chr(0x2014)}] {query or action}")
     answer = await _search_play_do(ctx, action, room, value)
@@ -1507,13 +1527,16 @@ async def _search_play_do(ctx, action: str, room: str | None, value: str | None)
     query = _strip_optional_vkluchi(
         value or "",
         keyword_radio=action == "radio_station",
-        keyword_find=action == "find_artist",
+        keyword_find=action in ("find_artist", "find_file"),
+        keyword_file=action == "find_file",
     )
     if not query:
         return "ERROR пустое value"
     mass = ctx.mass
     if action in ("spotify_artist", "find_artist"):
         return await ma_api.artist_top_tracks_play(mass, pid, query)
+    if action == "find_file":
+        return await ma_api.find_file_play(mass, pid, query)
     if action == "favorite_name":
         return await ma_api.favorite_name_play(mass, pid, query)
     if action == "radio_station":

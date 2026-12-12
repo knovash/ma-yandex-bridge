@@ -24,7 +24,9 @@
   «включи файл X» — отказы/состояния;
 - «включи избранное/канал X» → ma_api.favorite_name_play; «включи альбом/
   трек/плейлист X» → ma_api.search_first_play; «включи X» и «найди X» →
-  ma_api.artist_top_tracks_play (топ-треки артиста, как «спотифай X»).
+  ma_api.artist_top_tracks_play (топ-треки артиста, как «спотифай X»);
+  «найди файл(ы) (на диске) X» → ma_api.find_file_play (только локальные
+  диски).
 - без привязки комнаты: «скажите навыку: это комната и название комнаты».
 
 Имена комнат/колонок — фаззи (difflib.get_close_matches; в sa_client был
@@ -311,10 +313,21 @@ async def process_command(ctx, alice_id: str | None, command: str | None) -> str
                 await ma_api.search_first_play(mass, pid, query, media_type, kind)
             )
 
+    if cmd.startswith(("найди файл", "найти файл")):
+        # «найди файл(ы) (на диске) X» (пункт 3 бэклога) — РАНЬШЕ generic «найди»
+        query = re.sub(
+            r"^\s*(?:найди|найти)\s+(?:файл\w*)(?:\s+(?:на\s+)?диск\w*)?(?:\s+|$)",
+            "",
+            cmd,
+            count=1,
+        ).strip()
+        if not query:
+            return "скажите, какой файл найти"
+        return _voice(await ma_api.find_file_play(mass, pid, query))
+
     if cmd.startswith(("найди", "найти")):
         # «найди X» / «найти X» — тот же артист-флоу, что «включи X»
-        # (поиск по всей библиотеке MA; когда появится «найди файл» — её
-        # ветку проверять РАНЬШЕ этой)
+        # (поиск по всей библиотеке MA; «найди файл» разобран веткой выше)
         query = re.sub(r"^\s*(?:найди|найти)(?:\s+|$)", "", cmd, count=1).strip()
         if not query:
             return "скажите, кого найти"

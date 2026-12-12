@@ -268,7 +268,10 @@ class YandexBridgeProvider(PluginProvider):
             ),
         ])
 
-        # подключённые плееры: read-only список «плеер — комната УДЯ»
+        # подключённые плееры: read-only список «плеер — комната УДЯ» +
+        # тумблеры «MA: скрыть плеер» (пункт 5 бэклога): скрытый из списка
+        # исчезает (тумблер остаётся — можно вернуть); ТОЛЬКО эта страница:
+        # ctx.rooms/УДЯ/страницы моста :8888 не затронуты
         try:
             players = sorted(self.mass.players.all_players(), key=lambda p: p.name)
         except Exception as exc:  # noqa: BLE001
@@ -279,10 +282,21 @@ class YandexBridgeProvider(PluginProvider):
         except Exception as exc:  # noqa: BLE001
             LOGGER.warning("players list: rooms raw failed: %s", exc)
             rooms_by_pid = {}
+        iron_players = [
+            p for p in players if not getattr(p, "is_web_player", False)
+        ]
+        hidden_flags: dict[str, bool] = {}
+        for p in iron_players:
+            try:
+                hidden_flags[p.player_id] = bool(
+                    self.get_config_value(f"ma_hidden_{p.player_id}", False)
+                )
+            except Exception:  # noqa: BLE001 — конфиг ещё не загружен
+                hidden_flags[p.player_id] = False
         rows = [
             f"- **{p.name}** — {(rooms_by_pid.get(p.player_id) or '').strip() or '—'}"
-            for p in players
-            if not getattr(p, "is_web_player", False)
+            for p in iron_players
+            if not hidden_flags.get(p.player_id)
         ]
         entries.append(
             ConfigEntry(
@@ -295,6 +309,25 @@ class YandexBridgeProvider(PluginProvider):
                 default_value="",
             )
         )
+        # «колонка MA»: тумблер Скрыть/Показать на каждого плеера
+        for p in iron_players:
+            is_hidden = hidden_flags.get(p.player_id)
+            entries.append(
+                ConfigEntry(
+                    key=f"ma_hidden_{p.player_id}",
+                    type=ConfigEntryType.BOOLEAN,
+                    label=(
+                        f"MA: плеер «{p.name}» скрыт (галка = скрыт; снять — показать)"
+                        if is_hidden
+                        else f"MA: скрыть плеер «{p.name}»"
+                    ),
+                    description=(
+                        "Скрывает плеер из списка выше (только на этой странице). "
+                        "На УДЯ и страницы моста :8888 не влияет."
+                    ),
+                    default_value=False,
+                )
+            )
         return tuple(entries)
 
     def _collect_rooms(self) -> dict[str, str]:
