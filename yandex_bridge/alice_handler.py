@@ -380,6 +380,26 @@ async def process_command(ctx, alice_id: str | None, command: str | None) -> str
             return "скажите название радиостанции"
         return _voice(await ma_api.radio_search_play(mass, pid, query))
 
+    if cmd.startswith(("спотифай", "спотифай альбом", "спотифай трек", "спотифай плейлист")):
+        # «спотифай X» / «спотифай альбом|трек|плейлист X» — единый набор
+        # со «Своими командами» (владелец 2026-12-12)
+        tail = re.sub(r"^(?:спотифай)\s*", "", cmd, count=1).strip()
+        if not tail:
+            return "скажите название для поиска"
+        for kind, media_type in (("альбом", "album"), ("трек", "track"),
+                                 ("плейлист", "playlist")):
+            if tail.startswith(kind + " "):
+                tail = tail[len(kind) + 1:].strip()
+                return _voice(await ma_api.search_first_play(mass, pid, tail, media_type, kind))
+        return _voice(await ma_api.artist_top_tracks_play(mass, pid, tail))
+
+    if cmd.startswith(("включи радио", "включить радио")):
+        # единый набор со «Своими командами» (/cmd radio_station)
+        query = re.sub(r"^(?:включи|включить)\s+радио\s*", "", cmd, count=1).strip()
+        if not query:
+            return "скажите название радиостанции"
+        return _voice(await ma_api.radio_search_play(mass, pid, query))
+
     for kind, media_type in (("альбом", "album"), ("трек", "track"),
                              ("плейлист", "playlist")):
         if re.match(rf"^\s*(?:включи|включить)\s+{kind}\S*\s+", cmd):
