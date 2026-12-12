@@ -457,6 +457,16 @@ class PhraseServer:
                     "поиск ТОЛЬКО по файлам на подключённых локальных дисках",
                 ),
                 (
+                    "«какая громкость»",
+                    "volume_get",
+                    "текущая громкость плеера комнаты",
+                ),
+                (
+                    "«колонка Y в комнате X»",
+                    "bind_player",
+                    "привязать плеер/колонку Y к комнате станции",
+                ),
+                (
                     "«(включи) спотифай X альбом/трек/плейлист Y»",
                     "spotify_album / spotify_track / spotify_playlist",
                     "поиск и включение альбома/трека/плейлиста",
@@ -1494,6 +1504,7 @@ async def handle_phrase(ctx, params: dict) -> str:
         "switch_room", "switch_here",
         "play_pause", "volume_up", "volume_dn",
         "channel", "next_channel", "prev_channel",
+        "volume_get", "bind_player", "repeat_toggle", "shuffle_toggle",
     ):
         return await _room_command(ctx, action, room, value)
 
@@ -1680,6 +1691,34 @@ async def _room_command(ctx, action: str, room: str | None, value: str | None) -
         # value — целевая комната (если известна), иначе текущая комната станции
         target = value if value in ctx.rooms else room
         return await _switch_transfer(ctx, target)
+    if action in ("repeat_toggle", "shuffle_toggle"):
+        # тумблеры для станционного скрипта v6 (целые слова «повтор»/«рандом»):
+        # состояние очереди читает мост — LMS-jstat станции больше не нужен
+        key = "repeat" if action == "repeat_toggle" else "shuffle"
+        on = not ma_api.queue_flags(mass, pid)[key]
+        setter = ma_api.repeat_set if action == "repeat_toggle" else ma_api.shuffle_set
+        if await setter(mass, pid, on):
+            if action == "repeat_toggle":
+                return "повтор включён" if on else "повтор выключен"
+            return "рандом включён" if on else "рандом выключен"
+        return "ERROR ma toggle"
+    if action == "volume_get":
+        # чтение громкости (паритет «какая громкость» навыка «Раз Два»)
+        return f"громкость {ma_api.player_state(mass, pid)['volume']}"
+    if action == "bind_player":
+        # привязка плеера (колонки) к комнате: value — имя/id плеера
+        # (паритет «выбери/включи колонку Y» навыка «Раз Два»)
+        provider = getattr(ctx, "provider", None)
+        setter = getattr(provider, "set_player_room", None)
+        if not callable(setter):
+            return "ERROR: провайдера нет (sim)"
+        if not (value or "").strip():
+            return "ERROR bind_player: укажите имя плеера (value)"
+        target = _player_ref(ctx, value.strip())
+        if not target:
+            return f"ERROR: плеер «{value}» не найден"
+        await setter(target, room)
+        return f"MA: колонка {value.strip()} → {room}"
     return f"ERROR unknown action: {action}"
 
 
@@ -1701,11 +1740,24 @@ async def _switch_transfer(ctx, target_room: str | None) -> str:
             continue
         try:
             await ctx.mass.player_queues.transfer_queue(src_pid, target_pid, True)
+            # остановить другие играющие плееры (правила Excel)
+            await _stop_other_playing(ctx, target_pid)
             return f"MA: перенёс воспроизведение из «{src_room}» в «{target_room}»"
         except Exception as exc:  # noqa: BLE001
             LOGGER.warning("transfer_queue(%s → %s) failed: %s", src_pid, target_pid, exc)
             return f"ERROR ma transfer: {exc}"
     return "ERROR ma transfer: нет играющей комнаты для переноса"
+
+
+async def _stop_other_playing(ctx, exclude_pid: str) -> None:
+    """Остановить все играющие плееры кроме exclude_pid (правила Excel)."""
+    for p in ctx.mass.players.all_players():
+        if p.player_id == exclude_pid:
+            continue
+        try:
+            await ctx.mass.players.cmd_stop(p.player_id)
+        except Exception:  # noqa: BLE001
+            pass
 
 
 # --- ma_* хелперы (порт MaCommands.java: резолв плеера по имени/id) ------------

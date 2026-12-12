@@ -18,10 +18,10 @@
   get_raw_provider_config_value переживает рестарт без ConfigEntry
   (правило CLINE.md 2026-12-11; паттерн ya_cookies/stations), запись
   provider._update_config_value(..., immediate=True);
-- «выбери/включи колонку Y» — привязка плеера к комнате
+- «выбери колонку Y» — привязка плеера к комнате
   (provider.set_player_room, как POST /rooms :8888);
-- «что играет», «какая громкость», «лимит N» (= громкость N), «где пульт»,
-  «включи файл X» — отказы/состояния;
+- «что играет», «какая громкость», «установи лимит/ограничение N»
+  (= громкость N), «какой лимит» — ответ;
 - «включи избранное/канал X» → ma_api.favorite_name_play; «включи альбом/
   трек/плейлист X» → ma_api.search_first_play; «включи X» и «найди X» →
   ma_api.artist_top_tracks_play (топ-треки артиста, как «спотифай X»);
@@ -64,7 +64,7 @@ ALICE_ROOMS_KEY = "alice_rooms"
 FALLBACK_TEXT = "произошла ошибка, попробуйте позже"
 
 _ROOM_RE = re.compile(r"^.*комната\S*\s*", re.IGNORECASE)
-_COLONKA_RE = re.compile(r"^\s*(?:выбери|включи)\s+колонку\S*\s*", re.IGNORECASE)
+_COLONKA_RE = re.compile(r"^\s*выбери\s+колонку\S*\s*", re.IGNORECASE)
 _VKL_RE = re.compile(r"^\s*(?:включи|включить)\s+", re.IGNORECASE)
 
 
@@ -258,9 +258,6 @@ async def process_command(ctx, alice_id: str | None, command: str | None) -> str
         speaker = await _bind_player(ctx, _COLONKA_RE.sub("", cmd, count=1), room)
         if speaker is None:
             return "нет такой колонки"
-        if cmd.startswith("включи"):
-            await ma_api.play(ctx.mass, speaker)
-            return f"включаю колонку {_player_name(ctx, speaker)} в комнате {room}"
         return f"в комнате {room} выбрана колонка {_player_name(ctx, speaker)}"
 
     pid = ctx.resolve_player_id(room)
@@ -273,21 +270,111 @@ async def process_command(ctx, alice_id: str | None, command: str | None) -> str
     mass = ctx.mass
     if "что играет" in cmd:
         return _voice(await ma_api.whats_playing_text(mass, pid))
-    if "лимит" in cmd:
-        # «лимит N» → громкость N; «лимит» без числа → дефолт 80% (владелец)
-        digits = re.findall(r"\d+", cmd)
-        level = max(1, min(100, int(digits[0]) if digits else 80))
+    if cmd.startswith(("установи лимит", "установи ограничение")):
+        # «установи лимит/ограничение N» → громкость N (владелец 2026-12-12;
+        # семантика sa_client volumeLimitSet — лимит = громкость)
+        digits = re.findall(r"\d{1,3}", cmd)
+        if not digits:
+            return "скажите: установи лимит — и число"
+        level = max(1, min(100, int(digits[0])))
         return (
             f"лимит громкости {level}"
             if await ma_api.volume_set(mass, pid, level)
             else "не получилось установить громкость"
         )
-    if "какая громкость" in cmd:
+    if "лимит" in cmd or "ограничение" in cmd or "какая громкость" in cmd:
+        # «какой лимит/ограничение» и «какая громкость» → текущая громкость
         return f"громкость {ma_api.player_state(mass, pid).get('volume', 0)}"
-    if "пульт" in cmd:
-        return "пульты работают только в LMS-режиме, здесь их нет"
-    if cmd.startswith(("включи файл", "включить файл")):
-        return "файлы по имени я не включаю — это режим Music Assistant"
+
+    # --- транспорт/группа/тумблеры: единый набор со «Своими командами» станции ---
+    if cmd in ("дальше", "следующий"):
+        return (
+            "следующий трек"
+            if await ma_api.next_track(mass, pid)
+            else "не получилось"
+        )
+    if cmd in ("назад", "предыдущий"):
+        return (
+            "предыдущий трек"
+            if await ma_api.previous_track(mass, pid)
+            else "не получилось"
+        )
+    if cmd == "отдельно":
+        return (
+            "отдельно"
+            if await ma_api.ungroup(mass, pid)
+            else "не получилось вывести из группы"
+        )
+    if cmd == "вместе":
+        target = None
+        for p in mass.players.all_players():
+            if p.player_id != pid and ma_api.player_state(mass, p.player_id)["playback"] == "playing":
+                target = p.player_id
+                break
+        if not target:
+            return "сейчас ничего не играет — вместе не получится"
+        return (
+            "вместе"
+            if await ma_api.group(mass, pid, target)
+            else "не получилось собрать группу"
+        )
+    if cmd == "повтор":
+        on = not ma_api.queue_flags(mass, pid)["repeat"]
+        await ma_api.repeat_set(mass, pid, on)
+        return "повтор включён" if on else "повтор выключен"
+    if cmd == "рандом":
+        on = not ma_api.queue_flags(mass, pid)["shuffle"]
+        await ma_api.shuffle_set(mass, pid, on)
+        return "рандом включён" if on else "рандом выключен"
+    if cmd in ("переключи сюда", "переключи музыку сюда"):
+        source = None
+        for p in mass.players.all_players():
+            if p.player_id != pid and ma_api.player_state(mass, p.player_id)["playback"] == "playing":
+                source = p.player_id
+                break
+        if not source:
+            return "сейчас ничего не играет — переключать нечего"
+        await mass.player_queues.transfer_queue(source, pid, True)
+        # остановить другие играющие плееры (правила Excel)
+        for p in mass.players.all_players():
+            if p.player_id == pid:
+                continue
+            try:
+                await mass.players.cmd_stop(p.player_id)
+            except Exception:  # noqa: BLE001
+                pass
+        return "переключаю сюда"
+    if cmd.startswith(("переключи музыку в", "переключи музыку на")):
+        tail = re.sub(r"^переключи музыку\s+(?:в|на)?\s*", "", cmd, count=1).strip()
+        if not tail:
+            return "скажите: переключи музыку в — и название комнаты"
+        target = None
+        room2 = _nearest(tail, list(ctx.rooms.keys()))
+        if room2:
+            target = ctx.resolve_player_id(room2)
+        if not target:
+            for p in mass.players.all_players():
+                if tail in (p.name or "").lower():
+                    target = p.player_id
+                    break
+        if not target:
+            return f"нет такой комнаты или колонки ({tail})"
+        source = None
+        for p in mass.players.all_players():
+            if p.player_id != target and ma_api.player_state(mass, p.player_id)["playback"] == "playing":
+                source = p.player_id
+                break
+        if not source:
+            return "сейчас ничего не играет — переносить нечего"
+        await mass.player_queues.transfer_queue(source, target, True)
+        # остановить другие играющие плееры (правила Excel)
+        for p in mass.players.all_players():
+            if p.player_id != target:
+                try:
+                    await mass.players.cmd_stop(p.player_id)
+                except Exception:  # noqa: BLE001
+                    pass
+        return f"переключаю музыку в {tail}"
 
     if cmd.startswith(("включи избранное", "включить избранное",
                        "включи канал", "включить канал")):
@@ -300,6 +387,33 @@ async def process_command(ctx, alice_id: str | None, command: str | None) -> str
         if not query:
             return "скажите название канала"
         return _voice(await ma_api.favorite_name_play(mass, pid, query))
+
+    if cmd.startswith(("включи радио", "включить радио")):
+        # единый набор со «Своими командами» (/cmd radio_station)
+        query = re.sub(r"^(?:включи|включить)\s+радио\s*", "", cmd, count=1).strip()
+        if not query:
+            return "скажите название радиостанции"
+        return _voice(await ma_api.radio_search_play(mass, pid, query))
+
+    if cmd.startswith(("спотифай", "спотифай альбом", "спотифай трек", "спотифай плейлист")):
+        # «спотифай X» / «спотифай альбом|трек|плейлист X» — единый набор
+        # со «Своими командами» (владелец 2026-12-12)
+        tail = re.sub(r"^(?:спотифай)\s*", "", cmd, count=1).strip()
+        if not tail:
+            return "скажите название для поиска"
+        for kind, media_type in (("альбом", "album"), ("трек", "track"),
+                                 ("плейлист", "playlist")):
+            if tail.startswith(kind + " "):
+                tail = tail[len(kind) + 1:].strip()
+                return _voice(await ma_api.search_first_play(mass, pid, tail, media_type, kind))
+        return _voice(await ma_api.artist_top_tracks_play(mass, pid, tail))
+
+    if cmd.startswith(("включи радио", "включить радио")):
+        # единый набор со «Своими командами» (/cmd radio_station)
+        query = re.sub(r"^(?:включи|включить)\s+радио\s*", "", cmd, count=1).strip()
+        if not query:
+            return "скажите название радиостанции"
+        return _voice(await ma_api.radio_search_play(mass, pid, query))
 
     for kind, media_type in (("альбом", "album"), ("трек", "track"),
                              ("плейлист", "playlist")):
