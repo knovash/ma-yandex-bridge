@@ -23,7 +23,7 @@
 - «что играет», «какая громкость», «лимит N» (= громкость N), «где пульт»,
   «включи файл X» — отказы/состояния;
 - «включи избранное/канал X» → ma_api.favorite_name_play; «включи альбом/
-  трек/плейлист X» → ma_api.search_first_play; «включи X» →
+  трек/плейлист X» → ma_api.search_first_play; «включи X» и «найди X» →
   ma_api.artist_top_tracks_play (топ-треки артиста, как «спотифай X»).
 - без привязки комнаты: «скажите навыку: это комната и название комнаты».
 
@@ -310,6 +310,15 @@ async def process_command(ctx, alice_id: str | None, command: str | None) -> str
             return _voice(
                 await ma_api.search_first_play(mass, pid, query, media_type, kind)
             )
+
+    if cmd.startswith(("найди", "найти")):
+        # «найди X» / «найти X» — тот же артист-флоу, что «включи X»
+        # (поиск по всей библиотеке MA; когда появится «найди файл» — её
+        # ветку проверять РАНЬШЕ этой)
+        query = re.sub(r"^\s*(?:найди|найти)(?:\s+|$)", "", cmd, count=1).strip()
+        if not query:
+            return "скажите, кого найти"
+        return _voice(await ma_api.artist_top_tracks_play(mass, pid, query))
 
     if cmd.startswith(("включи", "включить")):
         query = _VKL_RE.sub("", cmd, count=1).strip()
