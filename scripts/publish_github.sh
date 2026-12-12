@@ -6,7 +6,7 @@
 # публичной истории (github/main), рабочее дерево ma_client НЕ трогается.
 #
 # Публичными являются ТОЛЬКО:
-#   yandex_bridge/*.py + yandex_bridge/manifest.json → корень публичного репо
+#   yandex_bridge/*.py + yandex_bridge/manifest.json + yandex_bridge/icon.png → корень публичного репо
 #   publish/README.md   → README.md   (публичный README с картинками)
 #   publish/install.sh  → install.sh
 #   publish/img/        → img/
@@ -30,7 +30,7 @@ git worktree add --detach "$WORKTREE" "$REMOTE/main" >/dev/null
 # свежие публичные файлы (старые .py/manifest/img сносим — состав может меняться)
 rm -f "$WORKTREE"/*.py "$WORKTREE"/manifest.json
 rm -rf "$WORKTREE"/img
-cp yandex_bridge/*.py yandex_bridge/manifest.json "$WORKTREE"/
+cp yandex_bridge/*.py yandex_bridge/manifest.json yandex_bridge/icon.png "$WORKTREE"/
 cp publish/README.md "$WORKTREE"/README.md
 cp publish/install.sh "$WORKTREE"/install.sh
 mkdir -p "$WORKTREE"/img && cp publish/img/* "$WORKTREE"/img/
