@@ -62,6 +62,10 @@ class _FakePlayers:
         self._players = {p.player_id: p for p in players}
         self.volume_calls: list[tuple[str, int]] = []
         self.play_calls: list[str] = []
+        self.next_calls: list[str] = []
+        self.prev_calls: list[str] = []
+        self.group_calls: list[tuple[str, str]] = []
+        self.ungroup_calls: list[str] = []
 
     def all_players(self) -> list[_FakePlayer]:
         return list(self._players.values())
@@ -74,6 +78,18 @@ class _FakePlayers:
 
     async def cmd_play(self, pid: str) -> None:
         self.play_calls.append(pid)
+
+    async def cmd_next_track(self, pid: str) -> None:
+        self.next_calls.append(pid)
+
+    async def cmd_previous_track(self, pid: str) -> None:
+        self.prev_calls.append(pid)
+
+    async def cmd_group(self, pid: str, target: str) -> None:
+        self.group_calls.append((pid, target))
+
+    async def cmd_ungroup(self, pid: str) -> None:
+        self.ungroup_calls.append(pid)
 
 
 class _FakeArtist:
@@ -155,10 +171,22 @@ class _FakeQueueItem:
 class _FakeQueues:
     def __init__(self) -> None:
         self.played: list[tuple[str, object]] = []
+        self.transfers: list[tuple[str, str, bool]] = []
         self.queue: _FakeQueue | None = None
+        self.repeats: dict[str, str] = {}
+        self.shuffles: dict[str, bool] = {}
 
     async def play_media(self, queue_id: str, media, option=None) -> None:
         self.played.append((queue_id, media))
+
+    async def transfer_queue(self, source: str, target: str, auto_play=None) -> None:
+        self.transfers.append((source, target, bool(auto_play)))
+
+    async def set_repeat(self, player_id: str, mode) -> None:
+        self.repeats[player_id] = str(mode)
+
+    async def set_shuffle(self, player_id: str, enabled: bool) -> None:
+        self.shuffles[player_id] = enabled
 
     def get_active_queue(self, player_id: str):  # СИНХРОННЫЙ, как в MA
         return self.queue
@@ -407,6 +435,63 @@ def test_play_artist_find_empty_query() -> None:
     resp = asyncio.run(handle_alice(_envelope("найди"), ctx))
     assert resp["response"]["text"] == "скажите, кого найти"
     assert mass.player_queues.played == []
+
+
+def test_skill_transport_matches_local() -> None:
+    """Единый набор со «Своими командами» (владелец 2026-12-12): дальше/назад/
+    отдельно/вместе/повтор/рандом/переключи — те же ma_api-вызовы."""
+    mass = _FakeMass([
+        _FakePlayer("ap1", "HomePod2", playback="playing"),
+        _FakePlayer("ap2", "JBL white", playback="playing"),
+    ])
+    ctx = _ctx(mass)
+    ctx.provider._collect_rooms = lambda: {"Душ": "ap1", "Гараж": "ap2"}
+    asyncio.run(handle_alice(_envelope("это комната Душ"), ctx))
+    checks = (
+        ("дальше", "следующий трек"),
+        ("назад", "предыдущий трек"),
+        ("отдельно", "отдельно"),
+        ("вместе", "вместе"),
+        ("повтор", "повтор включён"),
+        ("рандом", "рандом включён"),
+        ("переключи сюда", "переключаю сюда"),
+        ("переключи музыку в гараж", "переключаю музыку в гараж"),
+    )
+    for phrase, expected in checks:
+        resp = asyncio.run(handle_alice(_envelope(phrase), ctx))
+        assert resp["response"]["text"] == expected, phrase
+    assert mass.players.next_calls == ["ap1"]
+    assert mass.players.prev_calls == ["ap1"]
+    assert mass.players.ungroup_calls == ["ap1"]
+    assert mass.players.group_calls == [("ap1", "ap2")]
+    assert mass.player_queues.repeats == {"ap1": "all"}
+    assert mass.player_queues.shuffles == {"ap1": True}
+    assert mass.player_queues.transfers == [
+        ("ap2", "ap1", True),   # переключи сюда
+        ("ap1", "ap2", True),   # переключи музыку в гараж
+    ]
+
+
+def test_skill_radio_phrase() -> None:
+    """«включи радио X» — radio_search_play (единый набор с /cmd radio_station)."""
+    mass = _FakeMass([_FakePlayer("ap1", "HomePod2")])
+    ctx = _ctx(mass)
+    asyncio.run(handle_alice(_envelope("это комната Душ"), ctx))
+    calls: list[str] = []
+    saved = alice_handler.ma_api.radio_search_play
+
+    async def fake_radio(_mass, _pid, query):
+        calls.append(query)
+        return "Включаю радио «Дорожное»"
+
+    alice_handler.ma_api.radio_search_play = fake_radio
+    try:
+        resp = asyncio.run(handle_alice(_envelope("включи радио Дорожное"), ctx))
+    finally:
+        alice_handler.ma_api.radio_search_play = saved
+    # канал навыка шлёт команду в нижнем регистре (alice_handler:206 cmd.lower())
+    assert resp["response"]["text"] == "Включаю радио «Дорожное»"
+    assert calls == ["дорожное"]
 
 
 def test_play_find_file_on_disk() -> None:

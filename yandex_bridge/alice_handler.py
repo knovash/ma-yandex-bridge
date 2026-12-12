@@ -286,6 +286,82 @@ async def process_command(ctx, alice_id: str | None, command: str | None) -> str
         return f"громкость {ma_api.player_state(mass, pid).get('volume', 0)}"
     if "пульт" in cmd:
         return "пульты работают только в LMS-режиме, здесь их нет"
+
+    # --- транспорт/группа/тумблеры: единый набор со «Своими командами» станции ---
+    if cmd in ("дальше", "следующий"):
+        return (
+            "следующий трек"
+            if await ma_api.next_track(mass, pid)
+            else "не получилось"
+        )
+    if cmd in ("назад", "предыдущий"):
+        return (
+            "предыдущий трек"
+            if await ma_api.previous_track(mass, pid)
+            else "не получилось"
+        )
+    if cmd == "отдельно":
+        return (
+            "отдельно"
+            if await ma_api.ungroup(mass, pid)
+            else "не получилось вывести из группы"
+        )
+    if cmd == "вместе":
+        target = None
+        for p in mass.players.all_players():
+            if p.player_id != pid and ma_api.player_state(mass, p.player_id)["playback"] == "playing":
+                target = p.player_id
+                break
+        if not target:
+            return "сейчас ничего не играет — вместе не получится"
+        return (
+            "вместе"
+            if await ma_api.group(mass, pid, target)
+            else "не получилось собрать группу"
+        )
+    if cmd == "повтор":
+        on = not ma_api.queue_flags(mass, pid)["repeat"]
+        await ma_api.repeat_set(mass, pid, on)
+        return "повтор включён" if on else "повтор выключен"
+    if cmd == "рандом":
+        on = not ma_api.queue_flags(mass, pid)["shuffle"]
+        await ma_api.shuffle_set(mass, pid, on)
+        return "рандом включён" if on else "рандом выключен"
+    if cmd in ("переключи сюда", "переключи музыку сюда"):
+        source = None
+        for p in mass.players.all_players():
+            if p.player_id != pid and ma_api.player_state(mass, p.player_id)["playback"] == "playing":
+                source = p.player_id
+                break
+        if not source:
+            return "сейчас ничего не играет — переключать нечего"
+        await mass.player_queues.transfer_queue(source, pid, True)
+        return "переключаю сюда"
+    if cmd.startswith(("переключи музыку в", "переключи музыку на")):
+        tail = re.sub(r"^переключи музыку\s+(?:в|на)?\s*", "", cmd, count=1).strip()
+        if not tail:
+            return "скажите: переключи музыку в — и название комнаты"
+        target = None
+        room2 = _nearest(tail, list(ctx.rooms.keys()))
+        if room2:
+            target = ctx.resolve_player_id(room2)
+        if not target:
+            for p in mass.players.all_players():
+                if tail in (p.name or "").lower():
+                    target = p.player_id
+                    break
+        if not target:
+            return f"нет такой комнаты или колонки ({tail})"
+        source = None
+        for p in mass.players.all_players():
+            if p.player_id != target and ma_api.player_state(mass, p.player_id)["playback"] == "playing":
+                source = p.player_id
+                break
+        if not source:
+            return "сейчас ничего не играет — переносить нечего"
+        await mass.player_queues.transfer_queue(source, target, True)
+        return f"переключаю музыку в {tail}"
+
     if cmd.startswith(("включи файл", "включить файл")):
         return "файлы по имени я не включаю — это режим Music Assistant"
 
@@ -300,6 +376,13 @@ async def process_command(ctx, alice_id: str | None, command: str | None) -> str
         if not query:
             return "скажите название канала"
         return _voice(await ma_api.favorite_name_play(mass, pid, query))
+
+    if cmd.startswith(("включи радио", "включить радио")):
+        # единый набор со «Своими командами» (/cmd radio_station)
+        query = re.sub(r"^(?:включи|включить)\s+радио\s*", "", cmd, count=1).strip()
+        if not query:
+            return "скажите название радиостанции"
+        return _voice(await ma_api.radio_search_play(mass, pid, query))
 
     for kind, media_type in (("альбом", "album"), ("трек", "track"),
                              ("плейлист", "playlist")):

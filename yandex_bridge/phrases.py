@@ -457,6 +457,16 @@ class PhraseServer:
                     "поиск ТОЛЬКО по файлам на подключённых локальных дисках",
                 ),
                 (
+                    "«какая громкость»",
+                    "volume_get",
+                    "текущая громкость плеера комнаты",
+                ),
+                (
+                    "«колонка Y в комнате X»",
+                    "bind_player",
+                    "привязать плеер/колонку Y к комнате станции",
+                ),
+                (
                     "«(включи) спотифай X альбом/трек/плейлист Y»",
                     "spotify_album / spotify_track / spotify_playlist",
                     "поиск и включение альбома/трека/плейлиста",
@@ -1494,6 +1504,7 @@ async def handle_phrase(ctx, params: dict) -> str:
         "switch_room", "switch_here",
         "play_pause", "volume_up", "volume_dn",
         "channel", "next_channel", "prev_channel",
+        "volume_get", "bind_player",
     ):
         return await _room_command(ctx, action, room, value)
 
@@ -1680,6 +1691,23 @@ async def _room_command(ctx, action: str, room: str | None, value: str | None) -
         # value — целевая комната (если известна), иначе текущая комната станции
         target = value if value in ctx.rooms else room
         return await _switch_transfer(ctx, target)
+    if action == "volume_get":
+        # чтение громкости (паритет «какая громкость» навыка «Раз Два»)
+        return f"громкость {ma_api.player_state(mass, pid)['volume']}"
+    if action == "bind_player":
+        # привязка плеера (колонки) к комнате: value — имя/id плеера
+        # (паритет «выбери/включи колонку Y» навыка «Раз Два»)
+        provider = getattr(ctx, "provider", None)
+        setter = getattr(provider, "set_player_room", None)
+        if not callable(setter):
+            return "ERROR: провайдера нет (sim)"
+        if not (value or "").strip():
+            return "ERROR bind_player: укажите имя плеера (value)"
+        target = _player_ref(ctx, value.strip())
+        if not target:
+            return f"ERROR: плеер «{value}» не найден"
+        await setter(target, room)
+        return f"MA: колонка {value.strip()} → {room}"
     return f"ERROR unknown action: {action}"
 
 
