@@ -267,9 +267,41 @@ def test_action_button_stateful_repeat_reflects_state() -> None:
     assert ctx.flags["Душ"]["repeat"] is False
 
 
-def test_action_button_unsupported_returns_not_supported() -> None:
-    """Что играет (нет голосового канала) → ERROR NOT_SUPPORTED_IN_CURRENT_MODE,
-    как кнопки не-Дальше/Назад у MA-плеера в sa_client."""
+def test_action_whats_playing_voices_alice() -> None:
+    """Что играет + станция привязана к комнате → DONE, voice_say вызван
+    с alice-id станции и текстом статуса (владелец 2026-12-13)."""
+    import json as _json
+    ctx = _ctx_actions()
+    ctx._alice_rooms_raw = {"alice-1": "Душ"}
+    calls: list[tuple] = []
+    saved_say = yandex_handler.alice_say.voice_say
+    saved_wpt = yandex_handler.ma_api.whats_playing_text
+
+    async def fake_say(_ctx, alice, value):
+        calls.append((alice, value))
+        return "ALICE ok"
+
+    async def fake_wpt(_mass, pid):
+        return "сейчас играет «Kraftwerk - The Model»"
+
+    yandex_handler.alice_say.voice_say = fake_say
+    yandex_handler.ma_api.whats_playing_text = fake_wpt
+    try:
+        dev_id = ctx.action_device_id("Душ", "Что играет")
+        cap = asyncio.run(_run_action(ctx, dev_id, True))["payload"]["devices"][0]["capabilities"][0]
+    finally:
+        yandex_handler.alice_say.voice_say = saved_say
+        yandex_handler.ma_api.whats_playing_text = saved_wpt
+    result = cap["state"]["action_result"]
+    assert result["status"] == "DONE"
+    assert cap["state"]["value"] is False, "одноразовая кнопка — всегда выкл"
+    assert calls == [("alice-1", "сейчас играет «Kraftwerk - The Model»")]
+    assert ctx.actions == [], "do_action для этой кнопки не вызывается"
+
+
+def test_action_whats_playing_no_station_not_supported() -> None:
+    """Что играет, но к комнате не привязана станция → NOT_SUPPORTED (некому
+    озвучивать), как «Где пульт»/«Подключи пульт»."""
     ctx = _ctx_actions()
     dev_id = ctx.action_device_id("Душ", "Что играет")
     cap = asyncio.run(_run_action(ctx, dev_id, True))["payload"]["devices"][0]["capabilities"][0]
@@ -328,7 +360,8 @@ if __name__ == "__main__":
     test_action_button_one_shot_executes_and_stays_off()
     test_action_button_off_is_noop()
     test_action_button_stateful_repeat_reflects_state()
-    test_action_button_unsupported_returns_not_supported()
+    test_action_whats_playing_voices_alice()
+    test_action_whats_playing_no_station_not_supported()
     test_action_unknown_button_id_error()
     test_query_button_state()
     test_action_device_json_structure()

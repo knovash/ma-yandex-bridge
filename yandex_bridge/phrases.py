@@ -273,6 +273,7 @@ class PhraseServer:
         app.router.add_get("/", self._handle_root)
         app.router.add_get("/commands", self._handle_commands)
         app.router.add_get("/btremote", self._handle_btremote)
+        app.router.add_get("/btreceiver", self._handle_btreceiver)
         app.router.add_post("/btremote", self._handle_btremote)
         app.router.add_get("/stations", self._handle_stations)
         app.router.add_post("/stations", self._handle_stations)
@@ -532,10 +533,23 @@ class PhraseServer:
             "<li><b>BPR2S</b></li></ul>"
             "<p><b>Подключение нового пульта:</b> переведите пульт в режим сопряжения "
             "(LED мигает) → колонка пикнет (один длинный бип) = подключено.</p>"
+            "<p style='margin-top:10px'><a href='/btreceiver' target='_blank' "
+            "rel='noopener'>📖 Как поднять bt приёмник на Linux</a> "
+            "<small>(откроется в новом окне — текстовая инструкция: любой Linux "
+            "с BT-донглом как приёмник пульта, аналог рутованной Лайт)</small></p>"
             "</fieldset>"
         )
         return web.Response(
             text=_page_shell("/btremote", "BT remote", inner),
+            content_type="text/html",
+        )
+
+    async def _handle_btreceiver(self, request: web.Request) -> web.Response:
+        """GET /btreceiver — текстовая инструкция «Как поднять bt приёмник на
+        Linux»: любой Linux с BT-донглом как приёмник пульта (рецепт = стек
+        bt_remote.sh рутованной Лайт: BlueZ + evdev-демон → HTTP /cmd моста)."""
+        return web.Response(
+            text=_page_shell("/btreceiver", "Как поднять BT-приёмник на Linux", _BTRECEIVER_PAGE),
             content_type="text/html",
         )
 
@@ -1761,6 +1775,103 @@ TASKER_NOTIFY_ACTIONS = frozenset({
 _ROOT_BADGE = (
     "<span style='background:#e8590c;color:#fff;border-radius:4px;"
     "padding:0 5px;font-size:0.75em;font-weight:bold'>root</span>"
+)
+
+# «Как поднять BT-приёмник на Linux» (/btreceiver) — текстовый перенос стека
+# alice-root-wizard/bt_remote.sh (рут Лайт) на любой Linux с BT-донглом.
+_BTRECEIVER_PAGE = (
+    "<fieldset><legend><b>Что это</b></legend>"
+    "<p>BT-приёмник пульта — это машина (ПК, Raspberry Pi, любой Linux с "
+    "BT-донглом/встроенным BT), на которой работает связка: <b>BlueZ</b> "
+    "(сопряжение пульта) + <b>evdev-демон</b> (читает кнопки из /dev/input и "
+    "стреляет HTTP в мост). Итог — тот же, что на рутованной Станции Лайт: "
+    "кнопки пульта управляют плеером <b>комнаты</b> через "
+    "<code>/cmd</code> моста. Архитектура ROOM-ONLY: на приёмнике хранится "
+    "только <b>комната</b>, плеер комнаты резолвит мост (привязки на "
+    "<a href='/'>Настройках</a>).</p>"
+    "<p>Готовый автомат для Лайт: <code>alice-root-wizard/bt_remote.sh</code> "
+    "(репозиторий lyrion-yandex-bridge) — здесь те же шаги, но руками.</p>"
+    "</fieldset>"
+    "<fieldset><legend><b>1. Стек BlueZ</b></legend>"
+    "<pre>Debian/Ubuntu/RPi:  sudo apt install bluez\n"
+    "# демон под супервизором (упал — поднимется), как на Лайт:\n"
+    "bluetoothd -n -E -p input,hog &\n"
+    "rfkill unblock bluetooth; hciconfig hci0 up   # или: bluetoothctl power on</pre>"
+    "<p>На встроенных системах (Entware на Стрите): "
+    "<code>opkg install bluez-daemon bluez-libs bluez-utils wget</code>; "
+    "D-Bus поднимайте на <b>отдельном сокете</b> (например /opt/var/run/dbus), "
+    "вендорский не трогайте.</p>"
+    "</fieldset>"
+    "<fieldset><legend><b>2. Тюнинг BlueZ (эталон, без него BLE HID-пары падают)</b></legend>"
+    "<pre># /etc/bluetooth/input.conf\n"
+    "[General]\n"
+    "UserspaceHID = true\n"
+    "LEAutoSecurity = true\n"
+    "ClassicBondedOnly = false\n"
+    "IdleTimeout = 0\n\n"
+    "# /etc/bluetooth/main.conf\n"
+    "[General]\n"
+    "ControllerMode = dual\n"
+    "TemporaryTimeout = 0\n"
+    "Experimental = true\n"
+    "KernelExperimental = true\n"
+    "Privacy = device\n\n"
+    "[GATT]\n"
+    "Cache = off</pre>"
+    "</fieldset>"
+    "<fieldset><legend><b>3. Сопряжение пульта</b></legend>"
+    "<pre>bluetoothctl\n"
+    "  power on; agent on; default-agent; discoverable on; pairable on; scan on\n"
+    "# зажмите комбо паринга на пульте (LED мигает), затем:\n"
+    "  pair &lt;MAC&gt;; trust &lt;MAC&gt;; connect &lt;MAC&gt;</pre>"
+    "<p>Комбо: <b>G20S PRO</b> OK+Return · <b>ATV3</b> Back+Home · "
+    "<b>Xiaomi RC</b> Home+Menu · <b>BPR2S</b> OK+Vol− (3-5 сек).</p>"
+    "<p>Устройство ввода: <code>ls /dev/input/by-id</code>; проверить кнопки: "
+    "<code>evtest</code>.</p>"
+    "</fieldset>"
+    "<fieldset><legend><b>4. Демон кнопок → HTTP /cmd моста</b></legend>"
+    "<p>Открывайте input-устройство с <code>EVIOCGRAB</code> (<b>только один</b> "
+    "grab-процесс — иначе драка), поток строк <code>code value</code> "
+    "(value=1 — нажатие) и маппинг, как btkeys-grab v5.2 на Лайт:</p>"
+    "<pre>105|165 → prev          106|163 → next\n"
+    "353|164|272 → play_pause          115 → volume_up      114 → volume_dn\n"
+    "113 → stop_all (все комнаты)      172 → switch_here (Home)\n"
+    "103|280 → prev_channel            108|281 → next_channel\n"
+    "408|418|217|582 → «что играет» (whats_playing_text + voice_say)\n"
+    "2..11 → channel &amp;value=1..9 (избранное)</pre>"
+    "<p>Запрос: <code>wget -qO- \"http://МOСТ:8888/cmd?action=next&amp;room=Гостиная\"</code>. "
+    "Конфиг приёмника (аналог /data/opt/bt.conf): "
+    "<code>server ip:8888</code>, <code>default Комната</code>, "
+    "<code>&lt;MAC пульта&gt; Комната</code> — по слушателю на пульт.</p>"
+    "</fieldset>"
+    "<fieldset><legend><b>5. «Что играет» с озвучкой (кнопка Search)</b></legend>"
+    "<p><code>/cmd?action=whats_playing_text&amp;room=X</code> → текст ответа → "
+    "<code>/cmd?action=voice_say&amp;alice=&lt;quasar-id станции комнаты&gt;&amp;value=…</code> "
+    "(голос настоящей Алисы через облако; id — из привязок «это комната» навыка, "
+    "ключ <code>alice_rooms</code>).</p>"
+    "</fieldset>"
+    "<fieldset><legend><b>6. Автозапуск</b></legend>"
+    "<pre># /etc/systemd/system/btrcv.service (для каждого пульта свой инстанс)\n"
+    "[Service]\n"
+    "ExecStart=/usr/local/bin/btkeys-grab.sh 00:11:22:33:44:55 Гостиная\n"
+    "Restart=always\n"
+    "RestartSec=5\n"
+    "[Install]\n"
+    "WantedBy=multi-user.target</pre>"
+    "</fieldset>"
+    "<fieldset><legend><b>7. Грабли (опыт Лайт)</b></legend>"
+    "<ul>"
+    "<li>EVIOCGRAB берёт <b>один</b> процесс — два демона дерутся за поток;</li>"
+    "<li>перезапись работающего демона = «Text file busy» — гасите перед апдейтом;</li>"
+    "<li>на busybox-системах wget глючит на ответах моста — полноценный wget;</li>"
+    "<li>персист бондов: /var/lib/bluetooth должен переживать ребут (на read-only "
+    "root — symlink на data-раздел, как /data/opt/bluetooth на Лайт);</li>"
+    "<li>аэромышь (BPR2S) шлёт REL-поток от гироскопа — фильтруйте «M code value» "
+    "и предупреждайте бипами.</li>"
+    "</ul>"
+    "<p>Вопросы: <a href='https://t.me/yandex_bridge' target='_blank' "
+    "rel='noopener'>t.me/yandex_bridge</a></p>"
+    "</fieldset>"
 )
 
 

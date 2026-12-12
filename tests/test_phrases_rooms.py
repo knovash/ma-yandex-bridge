@@ -892,6 +892,21 @@ def test_players_html_udya_ids_column() -> None:
     assert "нет в УДЯ" in page2 and f"ext: {ext}" in page2
 
 
+def test_btremote_link_and_btreceiver_page() -> None:
+    """На /btremote внизу ссылка на /btreceiver (новое окно); страница-гайд
+    содержит стек BlueZ, маппинг кнопок и грабли."""
+    srv = _server(_FakeCtx(provider=None, players=[]))
+    page = asyncio.run(srv._handle_btremote(_FakeRequest(method="GET"))).text
+    assert "/btreceiver" in page and "target='_blank'" in page
+    guide = asyncio.run(srv._handle_btreceiver(_FakeRequest(method="GET"))).text
+    assert "Как поднять BT-приёмник на Linux" in guide
+    assert "bluetoothd -n -E -p input,hog" in guide, "демон с input,hog"
+    assert "UserspaceHID = true" in guide, "тюнинг input.conf"
+    assert "EVIOCGRAB" in guide and "353|164|272" in guide, "маппинг кнопок"
+    assert "btrcv.service" in guide, "systemd автозапуск"
+    assert "bt_remote.sh" in guide, "ссылка на готовый автомат для Лайт"
+
+
 def main() -> None:
     tests = [v for k, v in sorted(globals().items()) if k.startswith("test_")]
     for t in tests:

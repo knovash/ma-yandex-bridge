@@ -358,3 +358,7 @@ async def handle_alice(envelope: dict[str, Any], ctx) -> dict[str, Any]:
     }
 
 
+# публичное имя для yandex_handler (кнопка «Что играет» → voice_say станции)
+load_alice_rooms = _load_alice_rooms
+
+
