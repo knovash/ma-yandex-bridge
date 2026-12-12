@@ -602,13 +602,16 @@ def test_tasker_hide_toggle_and_page_button() -> None:
     assert resp.status == 302 and resp.headers["Location"] == "/"
     assert ctx._tasker_hidden_raw == ["p1"]
     page = srv._players_html(["Душ"], {})
-    assert ">Скрыть<" not in page and ">Показать<" in page, "скрыт → кнопка Показать"
+    # скоуп на ячейку Tasker: в колонке «MA» легитимно есть своя кнопка Скрыть
+    task_cell = page.split("action='/tasker_hide'", 1)[1].split("</td>", 1)[0]
+    assert ">Скрыть<" not in task_cell and ">Показать<" in task_cell, "скрыт → кнопка Показать"
     # повторное нажатие — вернуть
     asyncio.run(srv._handle_tasker_hide(_FakeFormRequest(
         {"player_id": "p1", "back": "/"})))
     assert ctx._tasker_hidden_raw == []
     page = srv._players_html(["Душ"], {})
-    assert ">Скрыть<" in page and ">Показать<" not in page
+    task_cell = page.split("action='/tasker_hide'", 1)[1].split("</td>", 1)[0]
+    assert ">Скрыть<" in task_cell and ">Показать<" not in task_cell
 
 
 def test_players_table_pid_under_name_and_tasker_header() -> None:

@@ -316,6 +316,30 @@ def test_root_buttons_column_toggle_button() -> None:
     assert "name='enabled' value='true'" in page, "у выключенного следующий шаг true"
 
 
+def test_root_ma_column_hide_toggle() -> None:
+    """Колонка «MA» (доработка пункта 5): кнопки Скрыть/Показать на General,
+    POST /ma_hide — toggle RAW ma_hidden; кнопка меняет надпись."""
+    provider = _FakeProvider(by_pid={"ap1": "Душ"})
+    ctx = _FakeCtx(provider, [_FakePlayer("ap1", "HomePod2")])
+    srv = _server(ctx)
+    page = asyncio.run(srv._handle_root(_FakeRequest())).text
+    assert "<th>MA</th>" in page and "action='/ma_hide'" in page
+    ma_cell = page.split("action='/ma_hide'", 1)[1].split("</td>", 1)[0]
+    assert ">Скрыть<" in ma_cell and ">Показать<" not in ma_cell
+    resp = asyncio.run(srv._handle_ma_hide(_FakeRequest({"player_id": "ap1", "back": "/"})))
+    assert resp.status == 302 and resp.headers["Location"] == "/"
+    assert ctx._ma_hidden_raw == ["ap1"]
+    page = asyncio.run(srv._handle_root(_FakeRequest())).text
+    ma_cell = page.split("action='/ma_hide'", 1)[1].split("</td>", 1)[0]
+    assert ">Показать<" in ma_cell and ">Скрыть<" not in ma_cell
+    # повторное нажатие — вернуть
+    asyncio.run(srv._handle_ma_hide(_FakeRequest({"player_id": "ap1", "back": "/"})))
+    assert ctx._ma_hidden_raw == []
+    page = asyncio.run(srv._handle_root(_FakeRequest())).text
+    ma_cell = page.split("action='/ma_hide'", 1)[1].split("</td>", 1)[0]
+    assert ">Скрыть<" in ma_cell
+
+
 def test_root_falls_back_to_known_rooms_when_api_dead() -> None:
     provider = _FakeProvider(by_pid={"ap_dush": "Душ"})
     ctx = _FakeCtx(provider, [_FakePlayer("ap_dush", "HomePod2")])
@@ -516,12 +540,12 @@ def test_provider_buttons_enabled_default_and_set() -> None:
 
 
 def test_config_entries_match_bridge_layout() -> None:
-    """Layout entries bridge-версии: 10 записей — 4 видимых (Settings-ссылка на
+    """Layout entries bridge-версии: 9 записей — 4 видимых (Settings-ссылка на
     мост, Каналы, Шаг громкости bt пультов, список плееров) + 5 hidden
-    (cloud_token/yandex_uid/phrases_port/radio_order/rooms) + 1 тумблер
-    «MA: скрыть плеер» (пункт 5 бэклога, ma_hidden_<pid>).
-    buttons/buttons_<pid>/room_<pid> — RAW-ключи БЕЗ entry (правило CLINE.md
-    2026-12-11: RAW читаются get_raw_provider_config_value и без entry)."""
+    (cloud_token/yandex_uid/phrases_port/radio_order/rooms).
+    buttons/buttons_<pid>/room_<pid>/ma_hidden — RAW-ключи БЕЗ entry (правило
+    CLINE.md 2026-12-11: RAW читаются get_raw_provider_config_value и без
+    entry; скрытие из списка на editprovider — колонка «MA» на :8888)."""
     prov = _provider([_FakePlayer("ap1", "HomePod2")])
     entries = asyncio.run(prov.get_config_entries())
     by_key = {e.key: e for e in entries}
@@ -529,51 +553,40 @@ def test_config_entries_match_bridge_layout() -> None:
         "bridge_settings_link", "channel_source", "remote_volume_step",
         "bridge_players_list",
         "cloud_token", "yandex_uid", "phrases_port", "radio_order", "rooms",
-        "ma_hidden_ap1",
-    }, "итоговый layout 10 entries (4 видимых + 5 hidden + 1 тумблер MA)"
+    }, "итоговый layout 9 entries (4 видимых + 5 hidden)"
     assert "buttons" not in by_key and "buttons_ap1" not in by_key, (
         "кнопки — RAW-ключи, ConfigEntry им не нужен"
+    )
+    assert "ma_hidden_ap1" not in by_key, (
+        "тумблеров скрытия в UI MA нет (владелец 2026-12-12: кнопки на :8888)"
     )
     for key in ("cloud_token", "yandex_uid", "phrases_port", "radio_order", "rooms"):
         assert by_key[key].hidden is True, f"{key} обязан быть hidden=True"
     for key in ("bridge_settings_link", "channel_source", "remote_volume_step",
                 "bridge_players_list"):
         assert not getattr(by_key[key], "hidden", False), f"{key} — видимый"
-    assert by_key["ma_hidden_ap1"].label == "MA: скрыть плеер «HomePod2»"
 
 
-def test_config_entries_ma_hide_column() -> None:
-    """«Колонка MA» (пункт 5 бэклога): BOOLEAN ma_hidden_<pid> на каждого
-    плеера; скрытый плеер исчезает из bridge_players_list, тумблер остаётся
-    (снятие галки возвращает). Влияние — только на эту страницу."""
+def test_config_entries_ma_hidden_raw_filter() -> None:
+    """Скрытие из списка на странице настроек MA: RAW ma_hidden (JSON-список
+    player_id, пишется кнопками колонки «MA» на :8888) убирает плеер из
+    bridge_players_list; тумблеров ma_hidden_<pid> в layout НЕТ (владелец
+    2026-12-12: поля скрытия на editprovider не показываются)."""
     prov = _provider([
         _FakePlayer("ap1", "HomePod2"), _FakePlayer("ap2", "Radiotechnika"),
     ])
-    store: dict = {}
-    prov.get_config_value = lambda key, default=None: store.get(key, default)
-
+    prov.mass.config.store["ma_hidden"] = '["ap1"]'
     entries = asyncio.run(prov.get_config_entries())
     by_key = {e.key: e for e in entries}
-    assert "ma_hidden_ap1" in by_key and "ma_hidden_ap2" in by_key, (
-        "тумблеры обоих плееров на месте"
+    assert "ma_hidden_ap1" not in by_key and "ma_hidden_ap2" not in by_key, (
+        "тумблеров на странице настроек MA нет (кнопки — на :8888 General)"
     )
-    list_label = by_key["bridge_players_list"].label
-    assert "HomePod2" in list_label and "Radiotechnika" in list_label
-
-    # скрыть HomePod2 (ap1)
-    store["ma_hidden_ap1"] = True
-    by_key = {e.key: e for e in asyncio.run(prov.get_config_entries())}
-    list_label = by_key["bridge_players_list"].label
-    assert "HomePod2" not in list_label, "скрытый плеер пропал из списка"
-    assert "Radiotechnika" in list_label, "видимый плеер в списке"
-    assert "ma_hidden_ap1" in by_key, "тумблер скрытого остаётся — можно вернуть"
-    assert "скрыт" in by_key["ma_hidden_ap1"].label, "label скрытого помечен"
-
-    # снять галку — плеер вернулся
-    store["ma_hidden_ap1"] = False
+    assert "HomePod2" not in by_key["bridge_players_list"].label, "скрытый плеер не в списке"
+    assert "Radiotechnika" in by_key["bridge_players_list"].label, "видимый в списке"
+    # вернуть (кнопка «Показать» на :8888 очищает ключ)
+    prov.mass.config.store.pop("ma_hidden")
     by_key = {e.key: e for e in asyncio.run(prov.get_config_entries())}
     assert "HomePod2" in by_key["bridge_players_list"].label
-    assert by_key["ma_hidden_ap1"].label == "MA: скрыть плеер «HomePod2»"
 
 
 # --- тесты закладок страницы (каркас как pageOuter java sa_client) ------------
