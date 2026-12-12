@@ -444,6 +444,11 @@ class PhraseServer:
                     "включить исполнителя X на плеере комнаты («включи» необязательно)",
                 ),
                 (
+                    "«найди X»",
+                    "find_artist",
+                    "включить исполнителя X (поиск по всей библиотеке MA), «найди» можно опустить",
+                ),
+                (
                     "«(включи) спотифай X альбом/трек/плейлист Y»",
                     "spotify_album / spotify_track / spotify_playlist",
                     "поиск и включение альбома/трека/плейлиста",
@@ -1426,7 +1431,9 @@ async def handle_phrase(ctx, params: dict) -> str:
     volume = params.get("volume")  # пока не используется (зарезервировано как в java)
 
     # поиск/избранное/радио — MA-комната обязательна
-    if action.startswith("spotify_") or action in ("favorite_name", "radio_station"):
+    if action.startswith("spotify_") or action in (
+        "favorite_name", "radio_station", "find_artist",
+    ):
         return await _search_play(ctx, action, room, value)
 
     # базовые команды плеера комнаты (порт CommandsWithPlayer) + кнопки BT-пульта
@@ -1460,22 +1467,32 @@ async def handle_phrase(ctx, params: dict) -> str:
 
 _VKL_RE = re.compile(r"^\s*(?:включи|включить)(?:\s+|$)", re.IGNORECASE)
 _RADIO_RE = re.compile(r"^\s*радио(?:\s+|$)", re.IGNORECASE)
+_NAIDI_RE = re.compile(r"^\s*(?:найди|найти)(?:\s+|$)", re.IGNORECASE)
 
 
-def _strip_optional_vkluchi(query: str, keyword_radio: bool = False) -> str:
+def _strip_optional_vkluchi(
+    query: str, keyword_radio: bool = False, keyword_find: bool = False
+) -> str:
     """Необязательное «включи»/«включить» в начале value («(включи) спотифай X»,
     «(включи) радио X»); для радио — ещё и ключевое «радио» («включи радио Дорожное»
-    → «Дорожное»). Колонка обычно срезает всё это сама, но /cmd — публичный
+    → «Дорожное»); для find_artist — ключевое «найди/найти» («найди Depeche Mode»
+    → «Depeche Mode»). Колонка обычно срезает всё это сама, но /cmd — публичный
     контракт, поэтому сервер терпим к лишним словам."""
     query = _VKL_RE.sub("", query, count=1).strip()
     if keyword_radio:
         query = _RADIO_RE.sub("", query, count=1).strip()
+    if keyword_find:
+        query = _NAIDI_RE.sub("", query, count=1).strip()
     return query
 
 
 async def _search_play(ctx, action: str, room: str | None, value: str | None) -> str:
-    """spotify_*/favorite_name/radio_station + запись в журнал запросов."""
-    query = _strip_optional_vkluchi(value or "", keyword_radio=action == "radio_station")
+    """spotify_*/find_artist/favorite_name/radio_station + запись в журнал запросов."""
+    query = _strip_optional_vkluchi(
+        value or "",
+        keyword_radio=action == "radio_station",
+        keyword_find=action == "find_artist",
+    )
     requests_log.log_request(f"[{room or chr(0x2014)}] {query or action}")
     answer = await _search_play_do(ctx, action, room, value)
     requests_log.log_result(answer.splitlines()[0] if answer else "")
@@ -1487,11 +1504,15 @@ async def _search_play_do(ctx, action: str, room: str | None, value: str | None)
     pid = ctx.resolve_player_id(room) if room else None
     if not pid:
         return f"ERROR: комната не найдена или плеер недоступен (room={room})\n{_players_text(ctx)}"
-    query = _strip_optional_vkluchi(value or "", keyword_radio=action == "radio_station")
+    query = _strip_optional_vkluchi(
+        value or "",
+        keyword_radio=action == "radio_station",
+        keyword_find=action == "find_artist",
+    )
     if not query:
         return "ERROR пустое value"
     mass = ctx.mass
-    if action == "spotify_artist":
+    if action in ("spotify_artist", "find_artist"):
         return await ma_api.artist_top_tracks_play(mass, pid, query)
     if action == "favorite_name":
         return await ma_api.favorite_name_play(mass, pid, query)

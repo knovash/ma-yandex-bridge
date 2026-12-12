@@ -573,6 +573,7 @@ def test_commands_page_lists_localcommands() -> None:
         "switch_here",
         "switch_room",
         "spotify_artist",
+        "find_artist",
         "favorite_name",
     ):
         assert f"<code>{action}</code>" in page, f"action {action} в таблице команд"

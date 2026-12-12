@@ -315,6 +315,35 @@ def test_artist_without_mappings_still_played() -> None:
     assert mass.player_queues.played == [("p1", ["spotify://t1"])]
 
 
+def test_find_artist_alias() -> None:
+    """«найди X» (find_artist) — алиас spotify_artist; префикс «найди» в value срезается.
+
+    Пункт 2 бэклога: «найди X» — включить исполнителя X (вся библиотека MA).
+    """
+    mass, ctx = _search_ctx()
+    text = asyncio.run(handle_phrase(ctx, {
+        "action": "find_artist", "room": "Душ", "value": "найди Depeche Mode",
+    }))
+    assert text == "Depeche Mode"
+    assert mass.player_queues.played == [("p1", ["spotify://t1", "spotify://t2"])]
+
+
+def test_find_artist_all_dead_not_found() -> None:
+    """«найди X»: живых артистов нет → «не нашла артиста» (фолбэк пункта 1)."""
+    mass = _FakeMass(
+        [_FakePlayer("p1", "Душ-спикер"), _FakePlayer("p2", "Гараж-спикер")],
+        search_results=_FakeResults(artists=[
+            _FakeArtist("Old Lib", "library://artist/x", item_id="a0",
+                        mappings=[_FakeMapping("spotify--4wy8ABSF", available=False)]),
+        ]),
+    )
+    text = asyncio.run(handle_phrase(_ctx(mass), {
+        "action": "find_artist", "room": "Душ", "value": "Depeche Mode",
+    }))
+    assert text == "не нашла артиста «Depeche Mode»"
+    assert mass.player_queues.played == []
+
+
 def test_unknown_room_includes_players_list() -> None:
     _, ctx = _search_ctx()
     text = asyncio.run(handle_phrase(ctx, {

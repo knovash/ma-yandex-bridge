@@ -378,6 +378,37 @@ def test_play_artist_top_tracks() -> None:
     assert mass.player_queues.played == [("p1", ["spotify://t1", "spotify://t2"])]
 
 
+def test_play_artist_find_prefix() -> None:
+    """«найди Depeche Mode» (пункт 2 бэклога) — тот же артист-флоу, что «включи X»."""
+    mass = _FakeMass(
+        [_FakePlayer("p1", "Душ-спикер"), _FakePlayer("p2", "Гараж-спикер")],
+        search_results=_FakeResults(
+            artists=[_FakeArtist("Depeche Mode", "spotify://artist/dm")]
+        ),
+        top_by_id={("a1", "spotify"): [
+            _FakeTrack("T1", "spotify://t1"), _FakeTrack("T2", "spotify://t2")
+        ]},
+    )
+    ctx = _ctx(mass)
+    asyncio.run(handle_alice(_envelope("это комната Душ"), ctx))
+    resp = asyncio.run(handle_alice(_envelope("найди Depeche Mode"), ctx))
+    assert resp["response"]["text"] == "Depeche Mode"
+    assert mass.player_queues.played == [("p1", ["spotify://t1", "spotify://t2"])]
+
+
+def test_play_artist_find_empty_query() -> None:
+    """«найди» без названия — подсказка, не ошибка."""
+    mass = _FakeMass(
+        [_FakePlayer("p1", "Душ-спикер"), _FakePlayer("p2", "Гараж-спикер")],
+        search_results=_FakeResults(artists=[]),
+    )
+    ctx = _ctx(mass)
+    asyncio.run(handle_alice(_envelope("это комната Душ"), ctx))
+    resp = asyncio.run(handle_alice(_envelope("найди"), ctx))
+    assert resp["response"]["text"] == "скажите, кого найти"
+    assert mass.player_queues.played == []
+
+
 def test_play_artist_skips_dead_provider() -> None:
     """«включи X» (фолбэк пункта 1): первый кандидат с мёртвым маппингом
     (Spotify выкл, available=False) пропускается — играет второй, живой."""
