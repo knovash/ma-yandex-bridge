@@ -21,7 +21,7 @@ TAR=/tmp/ma-deploy-$TS.tgz
 SSH="sshpass -p $PASS ssh -o StrictHostKeyChecking=no -o ConnectTimeout=10 root@$HOST"
 
 echo "=== упаковка yandex_bridge → tar.gz (без __pycache__)"
-tar czf "$TAR" --exclude='__pycache__' yandex_bridge
+tar czf "$TAR" --exclude='__pycache__' --exclude='yandex_bridge/data' yandex_bridge
 
 echo "=== одна ssh-сессия: бэкап $DEST.bak_$TS → распаковка → py_compile"
 CTAR=/tmp/ma-deploy-$TS.tgz

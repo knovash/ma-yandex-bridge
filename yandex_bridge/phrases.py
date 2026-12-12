@@ -142,18 +142,16 @@ AUTH_POLL_ATTEMPTS = 60
 YANDEX_IOT_INFO_URL = "https://api.iot.yandex.net/v1.0/user/info"
 
 PAGE_TITLE = "Music Assistant Yandex Bridge"
-# ряд закладок в шапке (как pageOuter java sa_client): General = статус-страница
+# ряд закладок в шапке (как pageOuter java sa_client): Настройки = статус/настройки моста
 PAGE_TABS = (
-    ("/", "General"),
+    ("/", "Настройки"),
+    ("/settings_buttons", "Кнопки действия"),
+    ("/tasker", "Tasker"),
+    ("/stations", "root Ястанции"),
     ("/commands", "Свои команды"),
     ("/btremote", "BT remote"),
-    ("/stations", "root Ястанции"),
-    ("/tasker", "Tasker"),
-    ("/settings_buttons", "Устройства-Действия"),
-    ("/settings_voice", "Голосовые уведомления"),
-    ("/ya_cookies", "cookies яндекс"),
-    ("/requests", "Голосовые запросы"),
-    ("/settings", "тесты"),
+    ("/ya_cookies", "Cookies"),
+    ("/requests", "История голосовых запросов"),
 )
 # раскладка кнопок BT-пультов рутованных станций (как renderBtSettings sa_client)
 BT_REMOTE_KEYS = (
@@ -223,51 +221,6 @@ def _cmd_row(phrase: str, action: str, what: str) -> str:
     )
 
 
-# плашка «заглушка» в начале страниц без логики
-STUB_NOTE = (
-    "<p><b>Страница-заглушка:</b> только оформление как в sa_client, "
-    "логика будет добавлена отдельно.</p>"
-)
-
-
-def _toggle_stub(name: str, desc: str, on: bool) -> str:
-    """Неактивный тумблер вкл/выкл как renderForm SettingsBase sa_client:
-    fieldset с описанием, select (default из java-enum) и серым именем ключа."""
-    sel_on = " selected" if on else ""
-    sel_off = "" if on else " selected"
-    return (
-        "<fieldset style='opacity:0.5'>"
-        f"<legend><b>{desc}</b></legend>"
-        f"<select name={name} disabled>"
-        f"<option value=\"true\"{sel_on}>вкл</option>"
-        f"<option value=\"false\"{sel_off}>выкл</option></select> "
-        f"<span style=\"font-size:0.8em;color:gray;\">{name}</span>"
-        "</fieldset><br>"
-    )
-
-
-def _number_stub(name: str, desc: str, val: int) -> str:
-    """Неактивное числовое поле как renderForm SettingsBase (ValueKey)."""
-    return (
-        "<fieldset style='opacity:0.5'>"
-        f"<legend><b>{desc}</b></legend>"
-        f"<input type=number value={val} disabled> "
-        f"<span style=\"font-size:0.8em;color:gray;\">{name}</span>"
-        "</fieldset><br>"
-    )
-
-
-def _string_stub(name: str, desc: str, val: str) -> str:
-    """Неактивное строковое поле как renderForm SettingsBase (StringKey)."""
-    return (
-        "<fieldset style='opacity:0.5'>"
-        f"<legend><b>{desc}</b></legend>"
-        f"<input type=text value=\"{html_mod.escape(val)}\" disabled> "
-        f"<span style=\"font-size:0.8em;color:gray;\">{name}</span>"
-        "</fieldset><br>"
-    )
-
-
 def _toggle_field(name: str, on: bool, note: str = "") -> str:
     """Активный тумблер кнопки-действия (renderForm SettingsBase sa_client:
     legend = имя кнопки, select name=<java-ключ ToggleButton>, серый ключ)."""
@@ -322,10 +275,8 @@ class PhraseServer:
         app.router.add_post("/stations", self._handle_stations)
         app.router.add_get("/tasker", self._handle_tasker)
         app.router.add_get("/settings_buttons", self._handle_buttons)
-        app.router.add_get("/settings_voice", self._handle_voice)
         app.router.add_get("/ya_cookies", self._handle_ya_cookies)
         app.router.add_get("/requests", self._handle_requests)
-        app.router.add_get("/settings", self._handle_tests)
         self._runner = web.AppRunner(app)
         # менеджер станций: таймер статуса/автопривязки (5 мин) — живёт с сервером
         self.stations_mgr = stations_mod.StationsManager(self.ctx)
@@ -438,7 +389,7 @@ class PhraseServer:
         )
         page = _page_shell(
             "/",
-            "General — статус моста",
+            "Настройки — статус моста",
             f"""<table>
 <tr><td><b>Yandex</b></td><td>{yandex_cell}</td></tr>
 <tr><td><b>Облако (WS sa_server)</b></td><td>{cloud_cell}</td></tr>
@@ -694,7 +645,7 @@ class PhraseServer:
         inner = (
             "<fieldset><legend><b>Как это работает</b></legend>"
             "<p>Для каждой комнаты с включённой опцией <b>«Действия»</b> "
-            "(страница <a href='/'>General</a>, колонка «Действия» таблицы "
+            "(страница <a href='/'>Настройки</a>, колонка «Действия» таблицы "
             "плееров) создаются УДЯ-устройства с именами включённых тумблеров "
             "(«Переключи сюда», «Дальше», …). Устройство появляется в "
             "приложении Яндекса после <b>«Обновить список устройств»</b>; "
@@ -770,36 +721,6 @@ class PhraseServer:
                         content_type="text/plain",
                     )
         raise web.HTTPFound(back)
-
-    async def _handle_voice(self, request: web.Request) -> web.Response:
-        """GET /settings_voice — «Голосовые уведомления», заглушка в оформлении
-        SettingsVoice sa_client: 2 тумблера + 2 числовых поля, все disabled."""
-        inner = (
-            STUB_NOTE
-            + _toggle_stub(
-                "VOICE_TOGGLE_VOICE_TO_LMS", "уведомления через плеер в LMS", False
-            )
-            + _toggle_stub(
-                "VOICE_TOGGLE_LMS_SAY_CHANNEL_NAME",
-                "Говорить включаю канал &lt;название канала&gt;",
-                False,
-            )
-            + _number_stub(
-                "VOICE_VALUE_DELAY_AFTER_NOTIFICATION",
-                "Добавлять задержку после голосового уведомления, 2000 мс",
-                2000,
-            )
-            + _number_stub(
-                "VOICE_VALUE_WAIT_FOR_NOTIFICATION_COMPLITED",
-                "Ожидание завершения голосовых уведомлений, 15 c",
-                15,
-            )
-            + "<button type=button disabled>Сохранить все</button>"
-        )
-        return web.Response(
-            text=_page_shell("/settings_voice", "Голосовые уведомления", inner),
-            content_type="text/html",
-        )
 
     async def _save_ya_cookies(self, cookies: str) -> None:
         """Колбэк YaPhoneLogin: сохранить куки в конфиг провайдера (сразу)."""
@@ -957,56 +878,6 @@ class PhraseServer:
         )
         return web.Response(
             text=_page_shell("/requests", "Голосовые запросы", inner),
-            content_type="text/html",
-        )
-
-    async def _handle_tests(self, request: web.Request) -> web.Response:
-        """GET /settings — «тесты», заглушка в оформлении Settings sa_client:
-        тумблеры, числовое и строковые поля, все disabled (скрытые в java ключи
-        Yandex-push не показываем — как на вебе sa_client)."""
-        inner = (
-            STUB_NOTE
-            + _toggle_stub(
-                "TOGGLE_WAKE",
-                "Ожидание пробуждения колонки перед воспроизведением (вкл)",
-                True,
-            )
-            + _toggle_stub(
-                "TOGGLE_EXPIRED_ALWAYS",
-                "Всегда будить плеер, считать время просроченным (откл)",
-                False,
-            )
-            + _toggle_stub(
-                "TOGGLE_SCHEDULER_SPOTIFY_REFRESH_TOKEN",
-                "Периодически обновлять токен Spotify (вкл)",
-                True,
-            )
-            + _toggle_stub(
-                "TOGGLE_HLS_CHECK",
-                "Проверять при синхронизации если ссылка на Apple HLS не "
-                "синхронизировать (вкл если слушаете Apple радио) (не активно)",
-                False,
-            )
-            + _number_stub(
-                "VALUE_LOG_RESET_DAYS",
-                "Обнулять логи клиента (data/log.txt и client-stdout.log) "
-                "раз в N дней, 0 — не обнулять",
-                5,
-            )
-            + _string_stub(
-                "STRING_DEFAULT_CHANNEL",
-                "Избранное по умолчанию для Включи музыку, если плейлист пуст",
-                "1",
-            )
-            + _string_stub(
-                "STRING_DEFAULT_LINK",
-                "Ссылка по умолчанию для Включи музыку, если Избранного нет",
-                "http://opml.radiotime.com/Tune.ashx?id=s291934&formats=aac,ogg,mp3,hls",
-            )
-            + "<button type=button disabled>Сохранить все</button>"
-        )
-        return web.Response(
-            text=_page_shell("/settings", "тесты", inner),
             content_type="text/html",
         )
 
