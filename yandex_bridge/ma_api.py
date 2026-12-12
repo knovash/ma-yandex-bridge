@@ -538,6 +538,45 @@ async def search_first_play(
     return name
 
 
+_FILE_PROVIDER_DOMAINS = ("filesystem_local", "filesystem_smb", "filesystem_nfs")
+
+
+async def find_file_play(mass: MusicAssistant, player_id: str, query: str) -> str:
+    """«найди файл X»: поиск ТРЕКОВ только на локальных дисках (filesystem_*).
+
+    Пункт 3 бэклога: providers-фильтр MusicController.search ограничивает
+    поиск файловыми доменами (local/smb/nfs); файлового провайдера нет →
+    пусто. Первый результат → play_media; ответ как у трека
+    («исполнитель — название» / название); пусто → «не нашла файл «X»».
+    """
+    try:
+        results = await mass.music.search(
+            query,
+            media_types=_media_types(["TRACK"]),
+            limit=5,
+            providers=list(_FILE_PROVIDER_DOMAINS),
+        )
+    except Exception as exc:  # noqa: BLE001
+        LOGGER.warning("ma search file(%s) failed: %s", query, exc)
+        return f"ERROR ma search: {exc}"
+    items = list(getattr(results, "tracks", []) or [])
+    if not items:
+        return f"не нашла файл «{query}»"
+    item = items[0]
+    name = _item_text(item, query)
+    uri = getattr(item, "uri", "") or ""
+    if not uri:
+        return "ERROR ma search: у файла нет uri"
+    ok = await play_media(mass, player_id, uri)
+    LOGGER.info("MA search play file: %s «%s» (%s)", player_id, name, uri)
+    if not ok:
+        return "ERROR ma play_media (MA недоступен)"
+    artist = _artist_names(item)
+    if artist and artist != name:
+        return f"{artist} — {name}"
+    return name
+
+
 async def radio_search_play(mass: MusicAssistant, player_id: str, query: str) -> str:
     """«(включи) радио <станция>»: MA-поиск MediaType.RADIO → первый результат → play_media.
 

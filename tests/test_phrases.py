@@ -151,6 +151,7 @@ class _FakeMusic:
         self.albums = _FakeLibraryCtl(favorites.get("albums", []))
 
     async def search(self, search_query, media_types=None, limit=None, **kwargs):
+        self.last_search_kwargs = kwargs
         return self.search_results
 
 
@@ -341,6 +342,44 @@ def test_find_artist_all_dead_not_found() -> None:
         "action": "find_artist", "room": "Душ", "value": "Depeche Mode",
     }))
     assert text == "не нашла артиста «Depeche Mode»"
+    assert mass.player_queues.played == []
+
+
+def test_find_file_play_restricts_to_filesystem() -> None:
+    """«найди файл X» (find_file): поиск треков ТОЛЬКО по файловым доменам
+    (providers filesystem_local/smb/nfs), префиксы «найди файл на диске» срезаны.
+
+    Пункт 3 бэклога.
+    """
+    mass = _FakeMass(
+        [_FakePlayer("p1", "Душ-спикер"), _FakePlayer("p2", "Гараж-спикер")],
+        search_results=_FakeResults(
+            tracks=[_FakeTrack("demo.mp3", "filesystem_local/track/1")]
+        ),
+    )
+    text = asyncio.run(handle_phrase(_ctx(mass), {
+        "action": "find_file",
+        "room": "Душ",
+        "value": "найди файл на диске demo.mp3",
+    }))
+    assert text == "demo.mp3"
+    assert mass.player_queues.played == [("p1", "filesystem_local/track/1")]
+    providers = (mass.music.last_search_kwargs or {}).get("providers") or []
+    assert set(providers) == {"filesystem_local", "filesystem_smb", "filesystem_nfs"}, (
+        "find_file ищет только на локальных дисках"
+    )
+
+
+def test_find_file_not_found() -> None:
+    """«найди файл»: файловых треков нет (диски не подключены) → «не нашла файл»."""
+    mass = _FakeMass(
+        [_FakePlayer("p1", "Душ-спикер"), _FakePlayer("p2", "Гараж-спикер")],
+        search_results=_FakeResults(tracks=[]),
+    )
+    text = asyncio.run(handle_phrase(_ctx(mass), {
+        "action": "find_file", "room": "Душ", "value": "demo.mp3",
+    }))
+    assert text == "не нашла файл «demo.mp3»"
     assert mass.player_queues.played == []
 
 

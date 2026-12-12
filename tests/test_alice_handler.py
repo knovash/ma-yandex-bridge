@@ -409,6 +409,35 @@ def test_play_artist_find_empty_query() -> None:
     assert mass.player_queues.played == []
 
 
+def test_play_find_file_on_disk() -> None:
+    """«найди файл на диске X» (пункт 3 бэклога) → файловый трек; ветка
+    разбирается РАНЬШЕ generic «найди» (иначе «файл» уш бы в артист-поиск)."""
+    mass = _FakeMass(
+        [_FakePlayer("p1", "Душ-спикер"), _FakePlayer("p2", "Гараж-спикер")],
+        search_results=_FakeResults(
+            tracks=[_FakeTrack("demo.mp3", "filesystem_local/track/1")]
+        ),
+    )
+    ctx = _ctx(mass)
+    asyncio.run(handle_alice(_envelope("это комната Душ"), ctx))
+    resp = asyncio.run(handle_alice(_envelope("найди файл на диске demo.mp3"), ctx))
+    assert resp["response"]["text"] == "demo.mp3"
+    assert mass.player_queues.played == [("p1", "filesystem_local/track/1")]
+
+
+def test_play_find_file_empty_query() -> None:
+    """«найди файлы на диске» без названия — подсказка."""
+    mass = _FakeMass(
+        [_FakePlayer("p1", "Душ-спикер"), _FakePlayer("p2", "Гараж-спикер")],
+        search_results=_FakeResults(tracks=[]),
+    )
+    ctx = _ctx(mass)
+    asyncio.run(handle_alice(_envelope("это комната Душ"), ctx))
+    resp = asyncio.run(handle_alice(_envelope("найди файлы на диске"), ctx))
+    assert resp["response"]["text"] == "скажите, какой файл найти"
+    assert mass.player_queues.played == []
+
+
 def test_play_artist_skips_dead_provider() -> None:
     """«включи X» (фолбэк пункта 1): первый кандидат с мёртвым маппингом
     (Spotify выкл, available=False) пропускается — играет второй, живой."""
