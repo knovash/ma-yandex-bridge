@@ -539,6 +539,7 @@ def test_page_shell_tabs_on_all_pages() -> None:
         "/settings_buttons": asyncio.run(srv._handle_buttons(_FakeRequest())).text,
         "/ya_cookies": asyncio.run(srv._handle_ya_cookies(_FakeRequest())).text,
         "/requests": asyncio.run(srv._handle_requests(_FakeRequest())).text,
+        "/razdva": asyncio.run(srv._handle_razdva(_FakeRequest())).text,
     }
     for page in pages.values():
         assert 'class="lms-header"' in page and "Music Assistant Yandex Bridge" in page
@@ -550,6 +551,7 @@ def test_page_shell_tabs_on_all_pages() -> None:
             ("/commands", "Свои команды"),
             ("/btremote", "BT remote"),
             ("/ya_cookies", "Cookies"),
+            ("/razdva", "Раз Два"),
             ("/requests", "История голосовых запросов"),
         ):
             assert f'href="{href}">{title}</a>' in page
@@ -816,6 +818,27 @@ def test_post_ya_qr_code_sim_provider_none() -> None:
         assert found.headers["Location"] == "/ya_cookies"
 
 
+def test_razdva_page_description_and_bindings() -> None:
+    """«Раз Два» — описание навыка + текущие привязки станций (RAW alice_rooms)."""
+    srv = _server(_FakeCtx(provider=None, players=[]))
+    page = asyncio.run(srv._handle_razdva(_FakeRequest())).text
+    assert "Навык «раз два»" in page
+    assert "включи Kraftwerk" in page and "это комната Гостиная" in page
+    assert "Привязанные станции" in page
+    assert "пока нет привязанных станций" in page
+
+
+def test_razdva_page_shows_bindings() -> None:
+    """Привязки из RAW-ключа alice_rooms отображаются на странице."""
+    provider = _FakeProvider()
+    provider.instance_id = "inst1"
+    ctx = _FakeCtx(provider=provider, players=["p1"])
+    ctx.mass.config.store["alice_rooms"] = '{"AAA": "Душ"}'
+    srv = _server(ctx)
+    page = asyncio.run(srv._handle_razdva(_FakeRequest())).text
+    assert "AAA → Душ" in page
+
+
 def test_requests_page_stub() -> None:
     """«Голосовые запросы» — ЖИВАЯ страница журнала (requests_log): легенда,
     моноширинный блок, подсказка про источники фраз, без форм и кнопок."""
@@ -832,7 +855,7 @@ def main() -> None:
     for t in tests:
         t()
     print(
-        f"OK: {len(tests)} тестов (:8888 — 8 закладок: Настройки/Кнопки действия/"
+        f"OK: {len(tests)} тестов (:8888 — 9 закладок: Настройки/Кнопки действия/"
         "Tasker/root Ястанции/Свои команды/BT remote/Cookies/История голосовых запросов) прошли"
     )
 

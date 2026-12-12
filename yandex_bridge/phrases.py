@@ -151,6 +151,7 @@ PAGE_TABS = (
     ("/commands", "Свои команды"),
     ("/btremote", "BT remote"),
     ("/ya_cookies", "Cookies"),
+    ("/razdva", "Раз Два"),
     ("/requests", "История голосовых запросов"),
 )
 # раскладка кнопок BT-пультов рутованных станций (как renderBtSettings sa_client)
@@ -277,6 +278,7 @@ class PhraseServer:
         app.router.add_get("/settings_buttons", self._handle_buttons)
         app.router.add_get("/ya_cookies", self._handle_ya_cookies)
         app.router.add_get("/requests", self._handle_requests)
+        app.router.add_get("/razdva", self._handle_razdva)
         self._runner = web.AppRunner(app)
         # менеджер станций: таймер статуса/автопривязки (5 мин) — живёт с сервером
         self.stations_mgr = stations_mod.StationsManager(self.ctx)
@@ -878,6 +880,60 @@ class PhraseServer:
         )
         return web.Response(
             text=_page_shell("/requests", "Голосовые запросы", inner),
+            content_type="text/html",
+        )
+
+    async def _handle_razdva(self, request: web.Request) -> web.Response:
+        """GET /razdva — описание навыка «раз два» + текущие привязки станций."""
+        provider = getattr(self.ctx, "provider", None)
+        raw = None
+        if provider is not None:
+            try:
+                raw = self.ctx.mass.config.get_raw_provider_config_value(
+                    provider.instance_id, "alice_rooms"
+                )
+            except Exception as exc:  # noqa: BLE001
+                LOGGER.warning("razdva: чтение alice_rooms: %s", exc)
+        if raw is None:
+            raw = getattr(self.ctx, "_alice_rooms_raw", None)
+        try:
+            data = json.loads(str(raw or "") or "{}")
+        except (TypeError, ValueError):
+            data = {}
+        binds = (
+            "".join(
+                f"<p style=\"margin:0\">{html_mod.escape(str(k))} → "
+                f"{html_mod.escape(str(v))}</p>"
+                for k, v in sorted(data.items())
+            )
+            or "<p>пока нет привязанных станций — скажите «это комната …»</p>"
+        )
+        inner = (
+            "<fieldset><legend><b>Навык «раз два»</b></legend>"
+            "<p>Приватный навык Яндекса: фразы <b>«Алиса, скажи раз два, …»</b> "
+            "управляют плеером комнаты, к которой привязана колонка.</p>"
+            "<p><b>Примеры:</b><br>"
+            "«включи Kraftwerk» — топ-треки артиста<br>"
+            "«включи альбом Depeche Mode Violator»<br>"
+            "«включи трек Depeche Mode Personal Jesus»<br>"
+            "«включи плейлист …»<br>"
+            "«включи избранное джаз» — закладка Избранного MA по названию<br>"
+            "«что играет» — что играет и громкость<br>"
+            "«какая громкость»<br>"
+            "«лимит 60» — громкость 60</p>"
+            "<p><b>Настройка:</b><br>"
+            "«это комната Гостиная» — привязать ЭТУ колонку к комнате<br>"
+            "«это комната Душ с колонкой HomePod2» — комната + плеер<br>"
+            "«выбери колонку HomePod2» — сменить плеер комнаты<br>"
+            "«лимит 60» — громкость 60</p>"
+            "<p>Навык приватный — подключение: t.me/yandex_bridge</p>"
+            "</fieldset>"
+            "<fieldset><legend><b>Привязанные станции (aliceId → комната)</b></legend>"
+            + binds
+            + "</fieldset>"
+        )
+        return web.Response(
+            text=_page_shell("/razdva", "Навык «раз два»", inner),
             content_type="text/html",
         )
 
