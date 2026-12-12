@@ -13,6 +13,7 @@ M3 push состояний → M4 перенос комнат (Душ, Улиц�
 from __future__ import annotations
 
 import html as html_mod
+import json
 import logging
 import socket
 from typing import TYPE_CHECKING
@@ -268,10 +269,11 @@ class YandexBridgeProvider(PluginProvider):
             ),
         ])
 
-        # подключённые плееры: read-only список «плеер — комната УДЯ» +
-        # тумблеры «MA: скрыть плеер» (пункт 5 бэклога): скрытый из списка
-        # исчезает (тумблер остаётся — можно вернуть); ТОЛЬКО эта страница:
-        # ctx.rooms/УДЯ/страницы моста :8888 не затронуты
+        # подключённые плееры: read-only список «плеер — комната УДЯ».
+        # Скрытие плееров из этого списка — колонка «MA» на :8888 General
+        # (кнопки Скрыть/Показать → POST /ma_hide, RAW-ключ ma_hidden,
+        # JSON-список player_id; паттерн tasker_hidden). Тумблеров в UI MA
+        # НЕТ (владелец 2026-12-12). Привязки room_<pid> — RAW, не теряются.
         try:
             players = sorted(self.mass.players.all_players(), key=lambda p: p.name)
         except Exception as exc:  # noqa: BLE001
@@ -282,21 +284,20 @@ class YandexBridgeProvider(PluginProvider):
         except Exception as exc:  # noqa: BLE001
             LOGGER.warning("players list: rooms raw failed: %s", exc)
             rooms_by_pid = {}
-        iron_players = [
-            p for p in players if not getattr(p, "is_web_player", False)
-        ]
-        hidden_flags: dict[str, bool] = {}
-        for p in iron_players:
-            try:
-                hidden_flags[p.player_id] = bool(
-                    self.get_config_value(f"ma_hidden_{p.player_id}", False)
-                )
-            except Exception:  # noqa: BLE001 — конфиг ещё не загружен
-                hidden_flags[p.player_id] = False
+        try:
+            raw = self.mass.config.get_raw_provider_config_value(
+                self.instance_id, "ma_hidden"
+            )
+            ma_hidden = set(
+                json.loads(raw) if isinstance(raw, str) else (raw or [])
+            )
+        except Exception:  # noqa: BLE001 — конфиг недоступен/битый json
+            ma_hidden = set()
         rows = [
             f"- **{p.name}** — {(rooms_by_pid.get(p.player_id) or '').strip() or '—'}"
-            for p in iron_players
-            if not hidden_flags.get(p.player_id)
+            for p in players
+            if not getattr(p, "is_web_player", False)
+            and p.player_id not in ma_hidden
         ]
         entries.append(
             ConfigEntry(
@@ -309,25 +310,6 @@ class YandexBridgeProvider(PluginProvider):
                 default_value="",
             )
         )
-        # «колонка MA»: тумблер Скрыть/Показать на каждого плеера
-        for p in iron_players:
-            is_hidden = hidden_flags.get(p.player_id)
-            entries.append(
-                ConfigEntry(
-                    key=f"ma_hidden_{p.player_id}",
-                    type=ConfigEntryType.BOOLEAN,
-                    label=(
-                        f"MA: плеер «{p.name}» скрыт (галка = скрыт; снять — показать)"
-                        if is_hidden
-                        else f"MA: скрыть плеер «{p.name}»"
-                    ),
-                    description=(
-                        "Скрывает плеер из списка выше (только на этой странице). "
-                        "На УДЯ и страницы моста :8888 не влияет."
-                    ),
-                    default_value=False,
-                )
-            )
         return tuple(entries)
 
     def _collect_rooms(self) -> dict[str, str]:

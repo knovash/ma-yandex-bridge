@@ -24,6 +24,8 @@ GET / — страница статуса (как главная sa_client): «�
 (provider.set_player_room: room_<player_id> + legacy CONF_ROOMS, рестарт не нужен).
 Колонка «Действия» — опция вкл/выкл кнопок-действий УДЯ плеера (паритет createButtons
 sa_client): POST /buttons → provider.set_player_buttons (buttons_<player_id>).
+Колонка «MA» — Скрыть/Показать плеер из списка на странице настроек провайдера
+в MA: POST /ma_hide → RAW ma_hidden (JSON-список player_id).
 Строка «Каналы» — источник цифровых каналов УДЯ 1–9 (Favorite Radio stations |
 Shortcuts, как в UI MA), сохраняется POST /channels (provider.set_channel_source).
 Комнаты для списков — из УДЯ GET /user/info (Authorization: OAuth <token>, как
@@ -280,6 +282,7 @@ class PhraseServer:
         app.router.add_get("/tasker", self._handle_tasker)
         app.router.add_post("/tasker_save", self._handle_tasker_save)
         app.router.add_post("/tasker_hide", self._handle_tasker_hide)
+        app.router.add_post("/ma_hide", self._handle_ma_hide)
         app.router.add_get("/settings_buttons", self._handle_buttons)
         app.router.add_get("/ya_cookies", self._handle_ya_cookies)
         app.router.add_get("/requests", self._handle_requests)
@@ -573,6 +576,26 @@ class PhraseServer:
                 hidden.add(player_id)
                 LOGGER.info("tasker: %s → Скрыть (убрал из виджетов)", player_id)
             _save_tasker_hidden(self.ctx, hidden)
+        return web.Response(status=302, headers={"Location": back})
+
+    async def _handle_ma_hide(self, request: web.Request) -> web.Response:
+        """POST /ma_hide — тумблер колонки «MA» на General: Скрыть/Показать
+        плеера со страницы настроек провайдера в MA (RAW-ключ ma_hidden,
+        JSON-список player_id, паттерн tasker_hidden). Toggle."""
+        form = await request.post()
+        player_id = str(form.get("player_id") or "").strip()
+        back = str(form.get("back") or "/")
+        if not back.startswith("/"):
+            back = "/"
+        if player_id:
+            hidden = _load_ma_hidden(self.ctx)
+            if player_id in hidden:
+                hidden.discard(player_id)
+                LOGGER.info("ma: %s → Показать (вернул в список настроек MA)", player_id)
+            else:
+                hidden.add(player_id)
+                LOGGER.info("ma: %s → Скрыть (убрал из списка настроек MA)", player_id)
+            _save_ma_hidden(self.ctx, hidden)
         return web.Response(status=302, headers={"Location": back})
 
     async def _handle_btreceiver(self, request: web.Request) -> web.Response:
@@ -1019,8 +1042,9 @@ class PhraseServer:
         """Плееры MA таблицей: имя | состояние | vol | Комната УДЯ (select+ok, как
         PageGeneral.playerRooms sa_client) | УДЯ id/external_id/room (связь с УДЯ
         по /user/info) | Действия (кнопка-тоггл Включено/Выключено — createButtons) |
-        Tasker (Скрыть/Показать). Пустой список комнат УДЯ (API не ответил) —
-        варианты из KNOWN_ROOMS + уже привязанные."""
+        Tasker (Скрыть/Показать) | MA (Скрыть/Показать — из списка на странице
+        настроек MA). Пустой список комнат УДЯ (API не ответил) — варианты из
+        KNOWN_ROOMS + уже привязанные."""
         mass = getattr(self.ctx, "mass", None)
         if mass is None:
             return "-"
@@ -1034,6 +1058,7 @@ class PhraseServer:
         buttons_by_pid = self._buttons_by_pid_state()
         devices_map = iot_devices if isinstance(iot_devices, dict) else {}
         tasker_hidden = _load_tasker_hidden(self.ctx)
+        ma_hidden = _load_ma_hidden(self.ctx)
         rooms_list = list(yandex_rooms) or sorted(
             set(KNOWN_ROOMS) | {r for r in bindings.values() if r}
         )
@@ -1082,6 +1107,16 @@ class PhraseServer:
                 "выключить кнопки-действия УДЯ" if btn_on
                 else "включить кнопки-действия УДЯ"
             )
+            # колонка «MA»: Скрыть/Показать плеер со страницы настроек MA
+            # (доработка пункта 5: кнопки живут здесь, на :8888 General;
+            # RAW ma_hidden — как tasker_hidden)
+            ma_hid = p.player_id in ma_hidden
+            ma_btn = "Показать" if ma_hid else "Скрыть"
+            ma_title = (
+                "вернуть в список на странице настроек провайдера в MA"
+                if ma_hid
+                else "не показывать в списке на странице настроек провайдера в MA"
+            )
             # колонка Tasker: Скрыть/Показать (скрытый плеер не попадает в
             # get_refresh_json — виджет его не видит)
             hid = p.player_id in tasker_hidden
@@ -1109,18 +1144,25 @@ class PhraseServer:
                 f"<input type='hidden' name='player_id' value='{html_mod.escape(p.player_id)}'>"
                 f"<input type='hidden' name='back' value='/'>"
                 f"<button type='submit' class='btn-s'>{task_btn}</button></form></td>"
+                f"<td><form method='POST' action='/ma_hide' style='display:inline' "
+                f"title='{ma_title}'>"
+                f"<input type='hidden' name='player_id' value='{html_mod.escape(p.player_id)}'>"
+                f"<input type='hidden' name='back' value='/'>"
+                f"<button type='submit' class='btn-s'>{ma_btn}</button></form></td>"
                 f"</tr>"
             )
         return (
             "<table style='margin:0'><tr><th>плеер</th><th>состояние</th><th>vol</th>"
             f"<th>Комната УДЯ</th><th>УДЯ: id / ext / room</th><th>Действия</th>"
-            f"<th>Tasker</th></tr>{''.join(rows)}</table>"
+            f"<th>Tasker</th><th>MA</th></tr>{''.join(rows)}</table>"
             "<p><small>Выбор комнаты = «музыка» в этой комнате отвечает на команды "
             "УДЯ. «Действия» вкл = в комнате создаются кнопки-действия УДЯ "
             "(<a href='/settings_buttons'>Устройства-Действия</a>). После сохранения "
             "обнови устройства в приложении Яндекса. <b>Tasker Скрыть</b> = плеер "
             "не показывается в ответе на рефреш виджетов "
-            "(get_refresh_json: PLAYERS_*/ROOMSPLAYERS/MODES/…).</small></p>"
+            "(get_refresh_json: PLAYERS_*/ROOMSPLAYERS/MODES/…). <b>MA Скрыть</b> = "
+            "плеер не показывается в списке на странице настроек провайдера в "
+            "MA.</small></p>"
         )
 
     def _current_channel_source(self) -> str:
@@ -2069,6 +2111,48 @@ def _save_tasker_hidden(ctx, pids: set) -> None:
             LOGGER.warning("tasker: сохранение скрытых не удалось: %s", exc)
     try:
         ctx._tasker_hidden_raw = sorted(pids)
+    except Exception:  # noqa: BLE001
+        pass
+
+
+MA_HIDDEN_KEY = "ma_hidden"  # RAW-ключ: JSON-список player_id, скрытых из списка настроек MA
+
+
+def _load_ma_hidden(ctx) -> set:
+    """Скрытые из списка настроек MA плееры (RAW-ключ ma_hidden, JSON-список
+    id); sim/standalone — атрибут ctx._ma_hidden_raw (список)."""
+    raw: Any = None
+    provider = getattr(ctx, "provider", None)
+    if provider is not None:
+        try:
+            raw = ctx.mass.config.get_raw_provider_config_value(
+                provider.instance_id, MA_HIDDEN_KEY
+            )
+        except Exception:  # noqa: BLE001 — конфиг недоступен
+            raw = None
+    if raw is None:
+        raw = getattr(ctx, "_ma_hidden_raw", None)
+    try:
+        data = json.loads(raw) if isinstance(raw, str) else (raw or [])
+    except Exception:  # noqa: BLE001 — битый json
+        data = []
+    return {str(x) for x in (data if isinstance(data, (list, tuple)) else [])}
+
+
+def _save_ma_hidden(ctx, pids: set) -> None:
+    """Персист ma_hidden (паттерн _save_tasker_hidden)."""
+    payload = json.dumps(sorted(pids), ensure_ascii=False)
+    provider = getattr(ctx, "provider", None)
+    setter = getattr(provider, "_update_config_value", None)
+    if callable(setter):
+        try:
+            setter(MA_HIDDEN_KEY, payload, immediate=True)
+            LOGGER.info("ma: скрытые плееры сохранены: %s", sorted(pids))
+            return
+        except Exception as exc:  # noqa: BLE001 — падаем в sim-режим
+            LOGGER.warning("ma: сохранение скрытых не удалось: %s", exc)
+    try:
+        ctx._ma_hidden_raw = sorted(pids)
     except Exception:  # noqa: BLE001
         pass
 
