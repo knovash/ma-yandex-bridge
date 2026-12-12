@@ -57,6 +57,7 @@ try:
     from . import ya_login
     from . import alice_say
     from . import requests_log
+    from . import device_ids as device_ids_mod
     from .context import load_separates as _ctx_load_separates
     from .context import set_separate as _ctx_set_separate
     from .config import (
@@ -91,6 +92,7 @@ except ImportError:  # standalone-загрузка модуля по файлу 
     import ya_login  # type: ignore[no-redef]
     import alice_say  # type: ignore[no-redef]
     import requests_log  # type: ignore[no-redef]
+    import device_ids as device_ids_mod  # type: ignore[no-redef]
     from context import load_separates as _ctx_load_separates  # type: ignore[no-redef]
     from context import set_separate as _ctx_set_separate  # type: ignore[no-redef]
     from config import (  # type: ignore[no-redef]
@@ -351,10 +353,13 @@ class PhraseServer:
                     "<a class=btn href='/auth' target='_blank' rel='noopener'>Логин в яндекс</a>"
                 )
             # комнаты УДЯ для вариантов выпадающих списков (как sa_client /user/info)
-            yandex_rooms = await self._yandex_iot_info(token)
+            iot = await self._yandex_iot_raw(token)
+            yandex_rooms = _iot_room_names(iot)
+            iot_devices = _iot_device_map(iot)
         else:
             yandex_cell = "<a class=btn href='/auth' target='_blank' rel='noopener'>Логин в яндекс</a>"
             yandex_rooms = []
+            iot_devices = {}
 
         connected = bool(getattr(getattr(provider, "_connector", None), "connected", False))
         cloud_cell = (
@@ -405,7 +410,7 @@ class PhraseServer:
 <tr><td><b>Облако (WS sa_server)</b></td><td>{cloud_cell}</td></tr>
 <tr><td><b>Cookies</b></td><td>{cookies_cell}</td></tr>
 <tr><td><b>Комнаты УДЯ</b></td><td>{rooms_cell}</td></tr>
-<tr><td><b>Плееры MA</b></td><td>{self._players_html(yandex_rooms)}</td></tr>
+<tr><td><b>Плееры MA</b></td><td>{self._players_html(yandex_rooms, iot_devices)}</td></tr>
 </table>""",
         )
         return web.Response(text=page, content_type="text/html")
@@ -964,11 +969,13 @@ class PhraseServer:
                 LOGGER.warning("player_buttons_raw failed: %s", exc)
         return {}
 
-    def _players_html(self, yandex_rooms: list[str]) -> str:
+    def _players_html(self, yandex_rooms: list[str],
+                      iot_devices: dict | None = None) -> str:
         """Плееры MA таблицей: имя | состояние | vol | Комната УДЯ (select+ok, как
-        PageGeneral.playerRooms sa_client) | Действия (вкл/выкл — createButtons)
-        | player_id. Пустой список комнат УДЯ (API не ответил) — варианты из
-        KNOWN_ROOMS + уже привязанные."""
+        PageGeneral.playerRooms sa_client) | УДЯ id/external_id/room (связь с УДЯ
+        по /user/info) | Действия (вкл/выкл — createButtons) | player_id. Пустой
+        список комнат УДЯ (API не ответил) — варианты из KNOWN_ROOMS + уже
+        привязанные."""
         mass = getattr(self.ctx, "mass", None)
         if mass is None:
             return "-"
@@ -980,6 +987,7 @@ class PhraseServer:
             return "-"
         bindings = self._bindings_by_pid()
         buttons_by_pid = self._buttons_by_pid_state()
+        devices_map = iot_devices if isinstance(iot_devices, dict) else {}
         rooms_list = list(yandex_rooms) or sorted(
             set(KNOWN_ROOMS) | {r for r in bindings.values() if r}
         )
@@ -988,6 +996,24 @@ class PhraseServer:
             if getattr(p, "is_web_player", False):
                 continue  # браузерный web-плеер MA — не цель для фраз «комната …»
             cur = bindings.get(p.player_id, "")
+            # колонка связи с УДЯ: external_id считается детерминированно
+            # (device_ids.music_device_id), id/room берутся из /user/info
+            if cur:
+                ext_id = device_ids_mod.music_device_id(self.ctx.uid, cur)
+                dev = devices_map.get(ext_id) or {}
+                dev_id = dev.get("id") or "нет в УДЯ"
+                room_id = dev.get("room") or "—"
+                room_nm = dev.get("room_name") or ""
+                room_sfx = f" ({room_nm})" if room_nm else ""
+                yd_cell = (
+                    "<small style='font-family:monospace'>"
+                    f"id: {html_mod.escape(dev_id)}<br>"
+                    f"ext: {html_mod.escape(ext_id)}<br>"
+                    f"room: {html_mod.escape(room_id + room_sfx)}"
+                    "</small>"
+                )
+            else:
+                yd_cell = "<small style='color:#888'>— нет комнаты —</small>"
             opts = [f"<option value=''{'' if cur else ' selected'}>— нет —</option>"]
             for room in rooms_list:
                 selected = " selected" if room == cur else ""
@@ -1016,6 +1042,7 @@ class PhraseServer:
                 f"<input type='hidden' name='back' value='/'>"
                 f"<select name='room'>{''.join(opts)}</select> "
                 f"<button type='submit' class='btn-s'>ok</button></form></td>"
+                f"<td>{yd_cell}</td>"
                 f"<td><form method='POST' action='/buttons' style='display:inline'>"
                 f"<input type='hidden' name='player_id' value='{html_mod.escape(p.player_id)}'>"
                 f"<input type='hidden' name='back' value='/'>"
@@ -1025,7 +1052,8 @@ class PhraseServer:
             )
         return (
             "<table style='margin:0'><tr><th>плеер</th><th>состояние</th><th>vol</th>"
-            f"<th>Комната УДЯ</th><th>Действия</th><th>player_id</th></tr>{''.join(rows)}</table>"
+            f"<th>Комната УДЯ</th><th>УДЯ: id / ext / room</th><th>Действия</th>"
+            f"<th>player_id</th></tr>{''.join(rows)}</table>"
             "<p><small>Выбор комнаты = «музыка» в этой комнате отвечает на команды "
             "УДЯ. «Действия» вкл = в комнате создаются кнопки-действия УДЯ "
             "(<a href='/settings_buttons'>Устройства-Действия</a>). После сохранения "
@@ -1146,16 +1174,14 @@ class PhraseServer:
             LOGGER.debug("yandex token check failed: %s", exc)
             return None
 
-    async def _yandex_iot_info(self, token: str) -> list[str]:
-        """Комнаты УДЯ из /user/info (Authorization: OAuth, как Yandex.java sa_client).
-
-        Идут вариантами выпадающих списков «Комната УДЯ». Внимание: устройства
-        скилла в /user/info НЕ входят (только first-party платформы) — индикатор
-        «в УДЯ» по этому ответу построить нельзя. Любая ошибка/таймаут → []:
-        страница деградирует на KNOWN_ROOMS.
+    async def _yandex_iot_raw(self, token: str) -> dict:
+        """Полный /user/info (Authorization: OAuth, как Yandex.java sa_client):
+        комнаты (id/name/devices) + устройства (id/external_id/room) — по ним
+        строятся варианты комнат и колонка связи плеера с УДЯ. Любая
+        ошибка/таймаут → {}: страница деградирует на KNOWN_ROOMS и «—».
         """
         if not token:
-            return []
+            return {}
         try:
             timeout = aiohttp.ClientTimeout(total=5)
             async with aiohttp.ClientSession(timeout=timeout) as session:
@@ -1164,16 +1190,19 @@ class PhraseServer:
                     headers={"Authorization": f"OAuth {token}"},
                 ) as resp:
                     if resp.status != 200:
-                        LOGGER.warning("iot user/info: HTTP %s — список комнат недоступен", resp.status)
-                        return []
+                        LOGGER.warning("iot user/info: HTTP %s — данные УДЯ недоступны", resp.status)
+                        return {}
                     data = await resp.json()
-            rooms = [str(r.get("name") or "").strip() for r in (data.get("rooms") or [])]
-            rooms = [r for r in rooms if r]
-            LOGGER.info("iot user/info: комнат %d", len(rooms))
-            return rooms
+            if not isinstance(data, dict):
+                return {}
+            LOGGER.info(
+                "iot user/info: комнат %d, устройств %d",
+                len(data.get("rooms") or []), len(data.get("devices") or []),
+            )
+            return data
         except Exception as exc:  # noqa: BLE001 — страница статуса переживает всё
             LOGGER.warning("iot user/info failed: %s — варианты комнат: KNOWN_ROOMS", exc)
-            return []
+            return {}
 
     async def _handle_room_set(self, request: web.Request) -> web.Response:
         """POST /rooms — выбор комнаты в списке плеера (форма на строку, как sa_client).
@@ -1733,6 +1762,37 @@ _ROOT_BADGE = (
     "<span style='background:#e8590c;color:#fff;border-radius:4px;"
     "padding:0 5px;font-size:0.75em;font-weight:bold'>root</span>"
 )
+
+
+def _iot_room_names(iot: dict) -> list[str]:
+    """Имена комнат УДЯ из /user/info (варианты выпадающих списков)."""
+    rooms = [str(r.get("name") or "").strip() for r in (iot.get("rooms") or [])]
+    return [r for r in rooms if r]
+
+
+def _iot_device_map(iot: dict) -> dict[str, dict]:
+    """Карта устройств УДЯ по external_id: {ext: {"id", "room", "room_name"}}.
+
+    Устройства «музыка» нашего скилла тоже приходят в /user/info (см. живой
+    ответ владельца 2026-12-13: skill_id брокера, external_id = uuid3 от
+    «музыка|uid|комната») — по ней строится колонка связи плеера с УДЯ.
+    """
+    room_names = {
+        str(r.get("id") or ""): str(r.get("name") or "").strip()
+        for r in (iot.get("rooms") or [])
+    }
+    out: dict[str, dict] = {}
+    for dev in (iot.get("devices") or []):
+        ext = str(dev.get("external_id") or "").strip()
+        if not ext:
+            continue
+        rid = str(dev.get("room") or "")
+        out[ext] = {
+            "id": str(dev.get("id") or ""),
+            "room": rid,
+            "room_name": room_names.get(rid, ""),
+        }
+    return out
 
 
 def _tasker_settings(ctx) -> dict[str, str]:

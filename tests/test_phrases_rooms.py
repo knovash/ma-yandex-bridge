@@ -854,6 +854,44 @@ def test_requests_page_stub() -> None:
     assert "<form" not in page
 
 
+def test_iot_device_map_and_room_names() -> None:
+    """_iot_device_map/_iot_room_names: парс /user/info (живой формат)."""
+    iot = {
+        "rooms": [
+            {"id": "R1", "name": "Улица", "devices": ["D1"]},
+            {"id": "R2", "name": "Душ", "devices": []},
+        ],
+        "devices": [
+            {"id": "D1", "name": "музыка", "external_id": "E1", "room": "R1"},
+            {"id": "D9", "name": "свет", "external_id": "light.x", "room": ""},
+        ],
+    }
+    assert phrases._iot_room_names(iot) == ["Улица", "Душ"]
+    m = phrases._iot_device_map(iot)
+    assert m["E1"] == {"id": "D1", "room": "R1", "room_name": "Улица"}
+    assert m["light.x"]["room_name"] == "" and m["light.x"]["room"] == ""
+
+
+def test_players_html_udya_ids_column() -> None:
+    """Колонка «УДЯ: id / ext / room»: ext = music_device_id(uid, комната),
+    id/room — из /user/info; плеер без комнаты — «— нет комнаты —»."""
+    import device_ids
+    p1 = _FakePlayer("p1", "Улица-спикер")
+    p2 = _FakePlayer("p2", "Спальня-спикер")
+    srv = _server(_FakeCtx(_FakeMass([p1, p2]), players=[p1, p2]))
+    srv.ctx.rooms = {"Улица": "p1"}  # p2 не привязан
+    ext = device_ids.music_device_id(srv.ctx.uid, "Улица")
+    iot_devices = {ext: {"id": "D1", "room": "R1", "room_name": "Улица"}}
+    page = srv._players_html(["Улица", "Спальня"], iot_devices)
+    assert "<th>УДЯ: id / ext / room</th>" in page
+    assert f"ext: {ext}" in page
+    assert "id: D1" in page and "room: R1 (Улица)" in page
+    assert "— нет комнаты —" in page, "плеер без комнаты УДЯ"
+    # устройства нет в /user/info → «нет в УДЯ», ext всё равно показан
+    page2 = srv._players_html(["Улица"], {})
+    assert "нет в УДЯ" in page2 and f"ext: {ext}" in page2
+
+
 def main() -> None:
     tests = [v for k, v in sorted(globals().items()) if k.startswith("test_")]
     for t in tests:
