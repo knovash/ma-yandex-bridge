@@ -411,12 +411,41 @@ def _artist_names(item) -> str:
     return (getattr(a, "name", "") or "").strip()
 
 
+def _artist_playable(mass: MusicAssistant, artist) -> bool:
+    """Играбельность артиста: есть ЖИВОЙ провайдер-маппинг (пункт 1 бэклога).
+
+    Мёртвый маппинг = ProviderMapping.available=False ИЛИ провайдер инстанса
+    недоступен (mass.get_provider вернул None/available=False).
+    Маппингов нет вовсе → True (не знаем — пробуем, как раньше).
+    """
+    mappings = list(getattr(artist, "provider_mappings", []) or [])
+    if not mappings:
+        return True
+    getter = getattr(mass, "get_provider", None)
+    for pm in mappings:
+        if not bool(getattr(pm, "available", True)):
+            continue
+        inst = getattr(pm, "provider_instance", "") or ""
+        if callable(getter) and inst:
+            try:
+                prov = getter(inst)
+            except Exception:  # noqa: BLE001
+                continue
+            if prov is None or getattr(prov, "available", True) is False:
+                continue
+        return True
+    return False
+
+
 async def artist_top_tracks_play(mass: MusicAssistant, player_id: str, query: str) -> str:
     """«спотифай <артист>»: search(ARTIST) → top_tracks → play_media МАССИВОМ uri.
 
-    Как «Top Tracks» на странице артиста в UI MA (данные Spotify-провайдера):
-    очередь заменяется, старт с трека №1. Фолбэки (порт java-версии):
-    нет артиста в поиске → ERROR; топ пуст/без uri → артист целиком (uri артиста).
+    Как «Top Tracks» на странице артиста в UI MA: очередь заменяется, старт
+    с трека №1. Фолбэк владельца 2026-12-12 (пункт 1 бэклога): спотифай может
+    быть выключен — поиск (вся библиотека + все провайдеры) перебирается до
+    ПЕРВОГО ИГРАБЕЛЬНОГО артиста: кандидаты, чьи маппинги указывают только на
+    выключенные провайдеры, пропускаются (раньше брали artists[0] и «молча»
+    не играли). Дальше как в java-порте: топ пуст/без uri → артист целиком.
     Возврат — текст для озвучки станцией.
     """
     try:
@@ -426,10 +455,17 @@ async def artist_top_tracks_play(mass: MusicAssistant, player_id: str, query: st
     except Exception as exc:  # noqa: BLE001
         LOGGER.warning("ma search(%s) failed: %s", query, exc)
         return f"ERROR ma search: {exc}"
-    artists = list(getattr(results, "artists", []) or [])
-    if not artists:
-        return f"ERROR ma search: артист «{query}» не найден"
-    artist = artists[0]
+    artist = None
+    for candidate in list(getattr(results, "artists", []) or []):
+        if _artist_playable(mass, candidate):
+            artist = candidate
+            break
+        LOGGER.info(
+            "MA artist «%s» пропущен: нет живого провайдер-маппинга (провайдер выключен?)",
+            _item_text(candidate, query),
+        )
+    if artist is None:
+        return f"не нашла артиста «{query}»"
     name = _item_text(artist, query)
     artist_uri = getattr(artist, "uri", "") or ""
     item_id = getattr(artist, "item_id", None)
