@@ -354,7 +354,7 @@ def test_play_artist_top_tracks() -> None:
     ctx = _ctx(mass)
     asyncio.run(handle_alice(_envelope("это комната Душ"), ctx))
     resp = asyncio.run(handle_alice(_envelope("включи Depeche Mode"), ctx))
-    assert resp["response"]["text"].startswith("играю топ-треки (2 шт.")
+    assert resp["response"]["text"] == "Depeche Mode", "навык: короткий ответ — артист"
     assert mass.player_queues.played == [("p1", ["spotify://t1", "spotify://t2"])]
 
 
@@ -368,8 +368,8 @@ def test_play_album() -> None:
     ctx = _ctx(mass)
     asyncio.run(handle_alice(_envelope("это комната Душ"), ctx))
     resp = asyncio.run(handle_alice(_envelope("включи альбом Music for the Masses"), ctx))
-    assert resp["response"]["text"] == (
-        "играю альбом «Music for the Masses» на MA-плеере комнаты"
+    assert resp["response"]["text"] == "Music for the Masses", (
+        "альбом без артиста в фейке → только название"
     )
     assert mass.player_queues.played == [("p1", "spotify://album/mftm")]
 
@@ -382,7 +382,7 @@ def test_play_favorite_channel() -> None:
     ctx = _ctx(mass)
     asyncio.run(handle_alice(_envelope("это комната Душ"), ctx))
     resp = asyncio.run(handle_alice(_envelope("включи канал Европа"), ctx))
-    assert resp["response"]["text"] == "играю радио «Европа Плюс» на MA-плеере комнаты"
+    assert resp["response"]["text"] == "Европа Плюс", "радио: только название"
     assert mass.player_queues.played == [("p1", "radio://europa")]
 
 

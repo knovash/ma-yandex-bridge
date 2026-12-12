@@ -210,7 +210,7 @@ def test_spotify_artist_plays_all_top_tracks() -> None:
     text = asyncio.run(handle_phrase(ctx, {
         "action": "spotify_artist", "room": "Душ", "value": "Depeche Mode",
     }))
-    assert text.startswith("MA: играю топ-треки (2 шт., начну с «T1») «Depeche Mode»")
+    assert text == "Depeche Mode", "короткий ответ: только имя артиста"
     assert mass.player_queues.played == [("p1", ["spotify://t1", "spotify://t2"])]
 
 
@@ -220,7 +220,7 @@ def test_spotify_artist_fallback_to_artist_uri() -> None:
     text = asyncio.run(handle_phrase(ctx, {
         "action": "spotify_artist", "room": "Душ", "value": "Depeche Mode",
     }))
-    assert text == "MA: играю артиста «Depeche Mode» на MA-плеере комнаты"
+    assert text == "Depeche Mode", "фолбэк: тоже только имя артиста"
     assert mass.player_queues.played == [("p1", "spotify://artist/dm")]
 
 
@@ -255,7 +255,7 @@ def test_spotify_track_plays_first_result() -> None:
     text = asyncio.run(handle_phrase(_ctx(mass), {
         "action": "spotify_track", "room": "Душ", "value": "Enjoy+The Silence",
     }))
-    assert text == "MA: играю трек «Enjoy The Silence» на MA-плеере комнаты"
+    assert text == "Enjoy The Silence", "трек без артиста в фейке → название"
     assert mass.player_queues.played == [("p1", "spotify://ets")]
 
 
@@ -267,7 +267,7 @@ def test_favorite_name_finds_radio() -> None:
     text = asyncio.run(handle_phrase(_ctx(mass), {
         "action": "favorite_name", "room": "Душ", "value": "европа",
     }))
-    assert text == "MA: играю радио «Европа Плюс» на MA-плеере комнаты"
+    assert text == "Европа Плюс", "избранное-радио: только название"
     assert mass.player_queues.played == [("p1", "radio://europa")]
     assert mass.music.radios.calls[0]["favorite"] is True
 
