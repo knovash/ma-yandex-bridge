@@ -335,6 +335,14 @@ async def process_command(ctx, alice_id: str | None, command: str | None) -> str
         if not source:
             return "сейчас ничего не играет — переключать нечего"
         await mass.player_queues.transfer_queue(source, pid, True)
+        # остановить другие играющие плееры (правила Excel)
+        for p in mass.players.all_players():
+            if p.player_id == pid:
+                continue
+            try:
+                await mass.players.cmd_stop(p.player_id)
+            except Exception:  # noqa: BLE001
+                pass
         return "переключаю сюда"
     if cmd.startswith(("переключи музыку в", "переключи музыку на")):
         tail = re.sub(r"^переключи музыку\s+(?:в|на)?\s*", "", cmd, count=1).strip()
@@ -359,6 +367,13 @@ async def process_command(ctx, alice_id: str | None, command: str | None) -> str
         if not source:
             return "сейчас ничего не играет — переносить нечего"
         await mass.player_queues.transfer_queue(source, target, True)
+        # остановить другие играющие плееры (правила Excel)
+        for p in mass.players.all_players():
+            if p.player_id != target:
+                try:
+                    await mass.players.cmd_stop(p.player_id)
+                except Exception:  # noqa: BLE001
+                    pass
         return f"переключаю музыку в {tail}"
 
     if cmd.startswith(("включи избранное", "включить избранное",

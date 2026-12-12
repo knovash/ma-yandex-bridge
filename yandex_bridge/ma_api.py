@@ -542,13 +542,14 @@ _FILE_PROVIDER_DOMAINS = ("filesystem_local", "filesystem_smb", "filesystem_nfs"
 
 
 async def find_file_play(mass: MusicAssistant, player_id: str, query: str) -> str:
-    """«найди файл X»: поиск ТРЕКОВ только на локальных дисках (filesystem_*).
+    """«найди файл X»: поиск ТРЕКОВ на локальных дисках, фолбэк — глобально.
 
-    Пункт 3 бэклога: providers-фильтр MusicController.search ограничивает
-    поиск файловыми доменами (local/smb/nfs); файлового провайдера нет →
-    пусто. Первый результат → play_media; ответ как у трека
-    («исполнитель — название» / название); пусто → «не нашла файл «X»».
+    Excel-правила (владелец 2026-12-12): поиск ТОЛЬКО на диске, если диска
+    нет → глобально в библиотеке MA. Реализация: 1) search(TRACK,
+    providers=filesystem_*) → если пусто → 2) search(TRACK) глобально.
+    Первый результат → play_media(uri).
     """
+    # шаг 1: поиск на диске (filesystem провайдеры)
     try:
         results = await mass.music.search(
             query,
@@ -557,8 +558,27 @@ async def find_file_play(mass: MusicAssistant, player_id: str, query: str) -> st
             providers=list(_FILE_PROVIDER_DOMAINS),
         )
     except Exception as exc:  # noqa: BLE001
-        LOGGER.warning("ma search file(%s) failed: %s", query, exc)
-        return f"ERROR ma search: {exc}"
+        LOGGER.warning("ma search file(%s) disk failed: %s", query, exc)
+        results = None
+    items = list(getattr(results, "tracks", []) or []) if results else []
+    if items:
+        item = items[0]
+        name = _item_text(item, query)
+        uri = getattr(item, "uri", "") or ""
+        if uri:
+            ok = await play_media(mass, player_id, uri)
+            LOGGER.info("MA find_file disk: %s «%s» (%s)", player_id, name, uri)
+            if ok:
+                return name
+    # шаг 2: фолбэк — глобальный поиск по всей библиотеке MA
+    LOGGER.info("find_file: диск пуст/нет совпадений → глобальный поиск «%s»", query)
+    try:
+        results = await mass.music.search(
+            query, media_types=_media_types(["TRACK"]), limit=5
+        )
+    except Exception as exc:  # noqa: BLE001
+        LOGGER.warning("ma search file global(%s) failed: %s", query, exc)
+        return f"не нашла файл «{query}»"
     items = list(getattr(results, "tracks", []) or [])
     if not items:
         return f"не нашла файл «{query}»"
@@ -566,14 +586,11 @@ async def find_file_play(mass: MusicAssistant, player_id: str, query: str) -> st
     name = _item_text(item, query)
     uri = getattr(item, "uri", "") or ""
     if not uri:
-        return "ERROR ma search: у файла нет uri"
+        return f"не нашла файл «{query}»"
     ok = await play_media(mass, player_id, uri)
-    LOGGER.info("MA search play file: %s «%s» (%s)", player_id, name, uri)
+    LOGGER.info("MA find_file global: %s «%s» (%s)", player_id, name, uri)
     if not ok:
         return "ERROR ma play_media (MA недоступен)"
-    artist = _artist_names(item)
-    if artist and artist != name:
-        return f"{artist} — {name}"
     return name
 
 

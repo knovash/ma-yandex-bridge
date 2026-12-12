@@ -1740,11 +1740,24 @@ async def _switch_transfer(ctx, target_room: str | None) -> str:
             continue
         try:
             await ctx.mass.player_queues.transfer_queue(src_pid, target_pid, True)
+            # остановить другие играющие плееры (правила Excel)
+            await _stop_other_playing(ctx, target_pid)
             return f"MA: перенёс воспроизведение из «{src_room}» в «{target_room}»"
         except Exception as exc:  # noqa: BLE001
             LOGGER.warning("transfer_queue(%s → %s) failed: %s", src_pid, target_pid, exc)
             return f"ERROR ma transfer: {exc}"
     return "ERROR ma transfer: нет играющей комнаты для переноса"
+
+
+async def _stop_other_playing(ctx, exclude_pid: str) -> None:
+    """Остановить все играющие плееры кроме exclude_pid (правила Excel)."""
+    for p in ctx.mass.players.all_players():
+        if p.player_id == exclude_pid:
+            continue
+        try:
+            await ctx.mass.players.cmd_stop(p.player_id)
+        except Exception:  # noqa: BLE001
+            pass
 
 
 # --- ma_* хелперы (порт MaCommands.java: резолв плеера по имени/id) ------------
