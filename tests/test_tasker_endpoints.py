@@ -572,6 +572,62 @@ def test_refresh_room_player_name_toggle() -> None:
     assert data["ROOMSPLAYERS"] == "Душ - Душ-спикер,Гараж"
 
 
+# --- Tasker-колонка «Скрыть/Показать» (tasker_hidden) ------------------------
+
+
+def test_refresh_excludes_hidden_players() -> None:
+    """Скрытый плеер не попадает в refresh: ни в иконки комнат, ни в списки."""
+    mass = _FakeMass([_FakePlayer("p1", "Душ-спикер"),
+                      _FakePlayer("p2", "Гараж-спикер")])
+    ctx = _FakeCtx(mass)
+    ctx.rooms = {"Душ": "p1", "Гараж": "p2"}
+    ctx._tasker_hidden_raw = ["p1"]
+    data = asyncio.run(phrases._tasker_refresh_data(
+        ctx, {"player": "Душ", "value": "3"}))
+    assert data["ROOMSPLAYERS"] == "Гараж", "иконка скрытого плеера убрана"
+    assert data["PLAYERS_PLAY"] == "all players stop" and "Душ-спикер" not in data["PLAYERS_STOP"]
+    assert data["PLAYERS_STOP"] == "Гараж-спикер"
+    # явный выбор скрытого игнорируется → CURRENTPLAYER не скрытый
+    assert data["CURRENTPLAYER"] == "Гараж-спикер"
+
+
+def test_tasker_hide_toggle_and_page_button() -> None:
+    """POST /tasker_hide — toggle в RAW tasker_hidden; кнопка меняет надпись
+    Скрыть↔Показать; page не содержит колонку player_id, содержит Tasker."""
+    mass = _FakeMass([_FakePlayer("p1", "Душ-спикер")])
+    ctx = _FakeCtx(mass)
+    srv = _srv(ctx)
+    resp = asyncio.run(srv._handle_tasker_hide(_FakeFormRequest(
+        {"player_id": "p1", "back": "/"})))
+    assert resp.status == 302 and resp.headers["Location"] == "/"
+    assert ctx._tasker_hidden_raw == ["p1"]
+    page = srv._players_html(["Душ"], {})
+    assert ">Скрыть<" not in page and ">Показать<" in page, "скрыт → кнопка Показать"
+    # повторное нажатие — вернуть
+    asyncio.run(srv._handle_tasker_hide(_FakeFormRequest(
+        {"player_id": "p1", "back": "/"})))
+    assert ctx._tasker_hidden_raw == []
+    page = srv._players_html(["Душ"], {})
+    assert ">Скрыть<" in page and ">Показать<" not in page
+
+
+def test_players_table_pid_under_name_and_tasker_header() -> None:
+    ctx = _FakeCtx(_FakeMass([_FakePlayer("p1", "Душ-спикер")]))
+    srv = _srv(ctx)
+    page = srv._players_html(["Душ"], {})
+    assert "<th>Tasker</th>" in page
+    assert "<th>player_id</th>" not in page, "player_id переехал в первую колонку"
+    assert "<br><small style='color:#888'>p1</small></td>" in page, "pid под именем"
+
+
+def test_root_page_oblako_renamed() -> None:
+    """«Облако (WS sa_server)» → «Облако»."""
+    srv = _srv(_FakeCtx(_FakeMass([_FakePlayer("p1", "Душ-спикер")])))
+    page = asyncio.run(srv._handle_root(_FakeRequest(method="GET"))).text
+    assert "<b>Облако</b>" in page
+    assert "WS sa_server" not in page
+
+
 if __name__ == "__main__":
     tests = [v for k, v in sorted(globals().items()) if k.startswith("test_")]
     for t in tests:

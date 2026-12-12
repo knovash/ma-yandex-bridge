@@ -279,6 +279,7 @@ class PhraseServer:
         app.router.add_post("/stations", self._handle_stations)
         app.router.add_get("/tasker", self._handle_tasker)
         app.router.add_post("/tasker_save", self._handle_tasker_save)
+        app.router.add_post("/tasker_hide", self._handle_tasker_hide)
         app.router.add_get("/settings_buttons", self._handle_buttons)
         app.router.add_get("/ya_cookies", self._handle_ya_cookies)
         app.router.add_get("/requests", self._handle_requests)
@@ -408,7 +409,7 @@ class PhraseServer:
             "Настройки — статус моста",
             f"""<table>
 <tr><td><b>Yandex</b></td><td>{yandex_cell}</td></tr>
-<tr><td><b>Облако (WS sa_server)</b></td><td>{cloud_cell}</td></tr>
+<tr><td><b>Облако</b></td><td>{cloud_cell}</td></tr>
 <tr><td><b>Cookies</b></td><td>{cookies_cell}</td></tr>
 <tr><td><b>Комнаты УДЯ</b></td><td>{rooms_cell}</td></tr>
 <tr><td><b>Плееры MA</b></td><td>{self._players_html(yandex_rooms, iot_devices)}</td></tr>
@@ -543,6 +544,26 @@ class PhraseServer:
             text=_page_shell("/btremote", "BT remote", inner),
             content_type="text/html",
         )
+
+    async def _handle_tasker_hide(self, request: web.Request) -> web.Response:
+        """POST /tasker_hide — тумблер «Скрыть/Показать» плеера для Tasker
+        (RAW-ключ tasker_hidden, JSON-список player_id): скрытый плеер не
+        попадает в ответ get_refresh_json. Переключатель (toggle)."""
+        form = await request.post()
+        player_id = str(form.get("player_id") or "").strip()
+        back = str(form.get("back") or "/")
+        if not back.startswith("/"):
+            back = "/"
+        if player_id:
+            hidden = _load_tasker_hidden(self.ctx)
+            if player_id in hidden:
+                hidden.discard(player_id)
+                LOGGER.info("tasker: %s → Показать (вернул в виджеты)", player_id)
+            else:
+                hidden.add(player_id)
+                LOGGER.info("tasker: %s → Скрыть (убрал из виджетов)", player_id)
+            _save_tasker_hidden(self.ctx, hidden)
+        return web.Response(status=302, headers={"Location": back})
 
     async def _handle_btreceiver(self, request: web.Request) -> web.Response:
         """GET /btreceiver — текстовая инструкция «Как поднять bt приёмник на
@@ -1002,6 +1023,7 @@ class PhraseServer:
         bindings = self._bindings_by_pid()
         buttons_by_pid = self._buttons_by_pid_state()
         devices_map = iot_devices if isinstance(iot_devices, dict) else {}
+        tasker_hidden = _load_tasker_hidden(self.ctx)
         rooms_list = list(yandex_rooms) or sorted(
             set(KNOWN_ROOMS) | {r for r in bindings.values() if r}
         )
@@ -1047,8 +1069,14 @@ class PhraseServer:
                 f"<option value='true'{btn_sel_on}>вкл</option>"
                 f"<option value='false'{btn_sel_off}>выкл</option>"
             )
+            # колонка Tasker: Скрыть/Показать (скрытый плеер не попадает в
+            # get_refresh_json — виджет его не видит)
+            hid = p.player_id in tasker_hidden
+            task_btn = "Показать" if hid else "Скрыть"
+            task_title = "вернуть в виджеты Tasker" if hid else "не показывать в Tasker"
             rows.append(
-                f"<tr><td>{html_mod.escape(p.name)}</td>"
+                f"<tr><td><b>{html_mod.escape(p.name)}</b><br>"
+                f"<small style='color:#888'>{html_mod.escape(p.player_id)}</small></td>"
                 f"<td>{html_mod.escape(_playback_str(p))}</td>"
                 f"<td>{int(getattr(p, 'volume_level', 0) or 0)}</td>"
                 f"<td><form method='POST' action='/rooms' style='display:inline'>"
@@ -1062,16 +1090,23 @@ class PhraseServer:
                 f"<input type='hidden' name='back' value='/'>"
                 f"<select name='enabled'>{btn_opts}</select> "
                 f"<button type='submit' class='btn-s'>ok</button></form></td>"
-                f"<td><small style='color:#888'>{html_mod.escape(p.player_id)}</small></td></tr>"
+                f"<td><form method='POST' action='/tasker_hide' style='display:inline' "
+                f"title='{task_title}'>"
+                f"<input type='hidden' name='player_id' value='{html_mod.escape(p.player_id)}'>"
+                f"<input type='hidden' name='back' value='/'>"
+                f"<button type='submit' class='btn-s'>{task_btn}</button></form></td>"
+                f"</tr>"
             )
         return (
             "<table style='margin:0'><tr><th>плеер</th><th>состояние</th><th>vol</th>"
             f"<th>Комната УДЯ</th><th>УДЯ: id / ext / room</th><th>Действия</th>"
-            f"<th>player_id</th></tr>{''.join(rows)}</table>"
+            f"<th>Tasker</th></tr>{''.join(rows)}</table>"
             "<p><small>Выбор комнаты = «музыка» в этой комнате отвечает на команды "
             "УДЯ. «Действия» вкл = в комнате создаются кнопки-действия УДЯ "
             "(<a href='/settings_buttons'>Устройства-Действия</a>). После сохранения "
-            "обнови устройства в приложении Яндекса.</small></p>"
+            "обнови устройства в приложении Яндекса. <b>Tasker Скрыть</b> = плеер "
+            "не показывается в ответе на рефреш виджетов "
+            "(get_refresh_json: PLAYERS_*/ROOMSPLAYERS/MODES/…).</small></p>"
         )
 
     def _current_channel_source(self) -> str:
@@ -1952,6 +1987,48 @@ def _save_tasker_settings(ctx, values: dict[str, str]) -> None:
     sim.update(values)
 
 
+TASKER_HIDDEN_KEY = "tasker_hidden"  # RAW-ключ: JSON-список player_id, скрытых из Tasker
+
+
+def _load_tasker_hidden(ctx) -> set:
+    """Скрытые для Tasker плееры (RAW-ключ tasker_hidden, JSON-список id);
+    sim/standalone — атрибут ctx._tasker_hidden_raw (список)."""
+    raw: Any = None
+    provider = getattr(ctx, "provider", None)
+    if provider is not None:
+        try:
+            raw = ctx.mass.config.get_raw_provider_config_value(
+                provider.instance_id, TASKER_HIDDEN_KEY
+            )
+        except Exception:  # noqa: BLE001 — конфиг недоступен
+            raw = None
+    if raw is None:
+        raw = getattr(ctx, "_tasker_hidden_raw", None)
+    try:
+        data = json.loads(raw) if isinstance(raw, str) else (raw or [])
+    except Exception:  # noqa: BLE001 — битый json
+        data = []
+    return {str(x) for x in (data if isinstance(data, (list, tuple)) else [])}
+
+
+def _save_tasker_hidden(ctx, pids: set) -> None:
+    """Персист tasker_hidden (паттерн _save_tasker_settings)."""
+    payload = json.dumps(sorted(pids), ensure_ascii=False)
+    provider = getattr(ctx, "provider", None)
+    setter = getattr(provider, "_update_config_value", None)
+    if callable(setter):
+        try:
+            setter(TASKER_HIDDEN_KEY, payload, immediate=True)
+            LOGGER.info("tasker: скрытые плееры сохранены: %s", sorted(pids))
+            return
+        except Exception as exc:  # noqa: BLE001 — падаем в sim-режим
+            LOGGER.warning("tasker: сохранение скрытых не удалось: %s", exc)
+    try:
+        ctx._tasker_hidden_raw = sorted(pids)
+    except Exception:  # noqa: BLE001
+        pass
+
+
 async def _http_post_json(url: str, payload: str, timeout: float = 5.0) -> None:
     """POST {"pleer":…, "room":…} на Tasker-устройство (HTTP Request таск)."""
     async with aiohttp.ClientSession() as session:
@@ -2170,12 +2247,15 @@ async def _tasker_refresh_data(ctx, params: dict) -> dict:
         lines = 10
     rooms = dict(ctx.rooms)
     players = _all_players(ctx)
+    hidden = _load_tasker_hidden(ctx)
+    if hidden:  # Скрыть/Показать на Настройках: скрытый плеер не попадает в
+        players = [p for p in players if p.player_id not in hidden]  # refresh
     by_id = {p.player_id: p for p in players}
     add_pname = (_tasker_settings(ctx).get("tasker_add_player_name", "false")
                  .strip().lower() == "true")
 
     covered = set(rooms.values())
-    icons = list(rooms.keys())
+    icons = [r for r in rooms.keys() if rooms[r] not in hidden]
     icons += [p.name for p in players
               if p.player_id not in covered and p.name not in set(icons)]
     names_l: list[str] = []
@@ -2206,13 +2286,17 @@ async def _tasker_refresh_data(ctx, params: dict) -> dict:
     playing = [p.name for p in players if _mode_str(p) == "play"]
     stopped = [p.name for p in players if _mode_str(p) != "play"]
 
-    # выбранный плеер: player=/room= → иначе первая играющая → иначе первая комната
+    # выбранный плеер: player=/room= → иначе первая играющая → иначе первая
+    # комната; явно выбранный скрытый плеер игнорируется (скрыт из Tasker)
     pid = _player_ref(ctx, ref) if ref else None
     if not pid and ref:
         pid = ctx.resolve_player_id(ref) if ref in rooms else None
+    if pid in hidden:
+        pid = None
     if not pid:
         playing_pids = [p.player_id for p in players if _mode_str(p) == "play"]
-        pid = (playing_pids or [None])[0] or (next(iter(rooms.values()), None) if rooms else None)
+        pid = (playing_pids or [None])[0] or next(
+            (rp for rp in rooms.values() if rp not in hidden), None)
     player = by_id.get(pid) if pid else None
     p_name = str(getattr(player, "name", "") or "") if player else (ref or "unknown")
     p_volume = str(int(getattr(player, "volume_level", 0) or 0)) if player else "0"
