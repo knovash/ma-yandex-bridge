@@ -275,6 +275,7 @@ class PhraseServer:
         app.router.add_get("/stations", self._handle_stations)
         app.router.add_post("/stations", self._handle_stations)
         app.router.add_get("/tasker", self._handle_tasker)
+        app.router.add_post("/tasker_save", self._handle_tasker_save)
         app.router.add_get("/settings_buttons", self._handle_buttons)
         app.router.add_get("/ya_cookies", self._handle_ya_cookies)
         app.router.add_get("/requests", self._handle_requests)
@@ -317,6 +318,13 @@ class PhraseServer:
             LOGGER.exception("phrase /cmd failed")
             text = f"ERROR phrase handler: {exc}"
         LOGGER.info("/cmd %s → %s", request.query_string, text.splitlines()[0][:120])
+        if not text.startswith("ERROR"):
+            # колбэк Tasker на обновление виджетов (SettingsTasker: после
+            # каждого действия); ошибка/таймаут Tasker не влияет на ответ
+            try:
+                await _tasker_notify_for_params(self.ctx, params)
+            except Exception as exc:  # noqa: BLE001 — виджеты не критичны
+                LOGGER.warning("tasker notify failed: %s", exc)
         if redirect.startswith("/"):
             return web.Response(status=302, headers={"Location": redirect})
         return web.Response(text=text, content_type="text/plain")
@@ -585,37 +593,34 @@ class PhraseServer:
         return f"неизвестная операция: {op}"
 
     async def _handle_tasker(self, request: web.Request) -> web.Response:
-        """GET /tasker — «Tasker», заглушка в оформлении SettingsTasker sa_client
-        (переключатели обновления виджетов, IP:Port Tasker). Логики пока нет."""
-        disabled = " disabled"
-        inner = (
-            "<p><b>Страница-заглушка:</b> только оформление как в sa_client, "
-            "логика будет добавлена отдельно.</p>"
-            "<fieldset style='opacity:0.5'><legend><b>Отправлять запрос в Tasker "
-            "для обновления виджетов после каждого действия</b></legend>"
-            f"<select name=TASKER_TOGGLE_REFRESH{disabled}>"
-            "<option value=\"true\" selected>вкл</option>"
-            "<option value=\"false\">выкл</option></select> "
-            "<span style=\"font-size:0.8em;color:gray;\">TASKER_TOGGLE_REFRESH</span>"
-            "</fieldset><br>"
-            "<fieldset style='opacity:0.5'><legend><b>Добавлять имя плеера к комнате "
-            "(Гостиная - HomePod)</b></legend>"
-            f"<select name=TASKER_ADD_PLAYER_NAME{disabled}>"
-            "<option value=\"true\">вкл</option>"
-            "<option value=\"false\" selected>выкл</option></select> "
-            "<span style=\"font-size:0.8em;color:gray;\">TASKER_ADD_PLAYER_NAME</span>"
-            "</fieldset><br>"
-            "<fieldset><legend><b>Tasker (IP:Port)</b></legend>"
-            "ещё не сообщал (ожидание первого обновления виджетов)"
-            "<br><span style=\"font-size:0.8em;color:gray;\">Tasker сам присылает адрес "
-            "через action=tasker_ip при каждом запросе рефреша виджетов</span>"
-            "</fieldset><br>"
-            f"<button type=button{disabled}>Сохранить все</button>"
-        )
+        """GET /tasker — «Tasker»: настройки виджетов (порт SettingsTasker
+        sa_client: 2 тумблера + IP:Port Tasker-устройства) + краткая инструкция."""
+        cfg = _tasker_settings(self.ctx)
+        inner = _tasker_page_inner(cfg)
         return web.Response(
-            text=_page_shell("/tasker", "Tasker", inner),
+            text=_page_shell("/tasker", "Tasker — управление с телефона", inner),
             content_type="text/html",
         )
+
+    async def _handle_tasker_save(self, request: web.Request) -> web.Response:
+        """POST /tasker_save — сохранить тумблеры и IP:Port (SettingsTasker
+        .handleSaveAll): RAW-ключи tasker_* конфига провайдера."""
+        form = await request.post()
+
+        def _flag(name: str) -> str:
+            return "true" if str(form.get(name) or "").strip().lower() == "true" else "false"
+
+        ip = str(form.get("tasker_ip") or "").strip() or TASKER_DEFAULTS["tasker_ip"]
+        port = str(form.get("tasker_port") or "").strip()
+        if not port.isdigit():
+            port = TASKER_DEFAULTS["tasker_port"]
+        _save_tasker_settings(self.ctx, {
+            "tasker_refresh": _flag("tasker_refresh"),
+            "tasker_add_player_name": _flag("tasker_add_player_name"),
+            "tasker_ip": ip,
+            "tasker_port": port,
+        })
+        return web.Response(status=302, headers={"Location": "/tasker"})
 
     def _buttons_enabled_state(self) -> list[str]:
         """Включённые кнопки (провайдер; sim/standalone — BUTTONS_DEFAULT)."""
@@ -1701,6 +1706,214 @@ async def _spotify_link_text(ctx, params: dict) -> str:
     return f"MA: играю {label} по ссылке"
 
 
+# --- Tasker: настройки виджетов и колбэк обновления (порт SettingsTasker +
+# Tasker.sendRequestToTaskerRunRefreshAsync sa_client) ------------------------
+
+TASKER_DEFAULTS = {
+    "tasker_refresh": "true",           # TASKER_TOGGLE_REFRESH (в java по умолчанию вкл)
+    "tasker_add_player_name": "false",  # TASKER_ADD_PLAYER_NAME
+    "tasker_ip": "192.168.1.126",       # TASKER_STRING_IP
+    "tasker_port": "1821",              # TASKER_STRING_PORT
+}
+
+# Действия, после которых мост пингует Tasker (обновление виджетов).
+# Read-only действия (get_refresh_json/get_playlist/whats_playing*/title/
+# favorites из /jsonrpc.js) в список НЕ входят: их дёргает сам таск Refresh
+# Tasker — уведомление по ним дало бы бесконечный цикл.
+TASKER_NOTIFY_ACTIONS = frozenset({
+    "next", "prev", "play", "play_pause", "toggle_music", "turn_on_music", "stop",
+    "volume", "volume_up", "volume_dn", "channel", "next_channel", "prev_channel",
+    "switch_here", "switch_room", "separate_on", "separate_off",
+    "repeat_on", "repeat_off", "shuffle_on", "shuffle_off",
+    "spotify_artist", "spotify_album", "spotify_track", "spotify_playlist",
+    "favorite_name", "radio_station", "spotify_link", "stop_all",
+})
+
+_ROOT_BADGE = (
+    "<span style='background:#e8590c;color:#fff;border-radius:4px;"
+    "padding:0 5px;font-size:0.75em;font-weight:bold'>root</span>"
+)
+
+
+def _tasker_settings(ctx) -> dict[str, str]:
+    """Настройки Tasker: RAW-ключи конфига провайдера (tasker_*), дефолты как
+    в SettingsTasker; RAW-чтение переживает рестарт без ConfigEntry (правило
+    CLINE.md 2026-12-11, паттерн alice_rooms); sim/standalone — ctx._tasker_raw."""
+    values = dict(TASKER_DEFAULTS)
+    provider = getattr(ctx, "provider", None)
+    if provider is not None:
+        try:
+            for key in TASKER_DEFAULTS:
+                raw = ctx.mass.config.get_raw_provider_config_value(
+                    provider.instance_id, key)
+                if raw is not None and str(raw).strip():
+                    values[key] = str(raw)
+        except Exception as exc:  # noqa: BLE001 — конфиг недоступен
+            LOGGER.warning("tasker: чтение настроек не удалось: %s", exc)
+    sim = getattr(ctx, "_tasker_raw", None)
+    if isinstance(sim, dict):
+        for key in TASKER_DEFAULTS:
+            if sim.get(key) is not None and str(sim[key]).strip():
+                values[key] = str(sim[key])
+    return values
+
+
+def _save_tasker_settings(ctx, values: dict[str, str]) -> None:
+    """Персист tasker_*: provider._update_config_value(immediate=True);
+    в sim/standalone (провайдера нет) — атрибут ctx._tasker_raw."""
+    provider = getattr(ctx, "provider", None)
+    setter = getattr(provider, "_update_config_value", None)
+    if callable(setter):
+        try:
+            for key, val in values.items():
+                setter(key, val, immediate=True)
+            LOGGER.info("tasker: настройки сохранены в конфиг MA: %s", values)
+            return
+        except Exception as exc:  # noqa: BLE001 — падаем в sim-режим
+            LOGGER.warning("tasker: сохранение в конфиг не удалось: %s", exc)
+    sim = getattr(ctx, "_tasker_raw", None)
+    if not isinstance(sim, dict):
+        sim = {}
+        try:
+            ctx._tasker_raw = sim
+        except Exception:  # noqa: BLE001 — совсем фейковый ctx
+            return
+    sim.update(values)
+
+
+async def _http_post_json(url: str, payload: str, timeout: float = 5.0) -> None:
+    """POST {"pleer":…, "room":…} на Tasker-устройство (HTTP Request таск)."""
+    async with aiohttp.ClientSession() as session:
+        async with session.post(
+            url, data=payload.encode("utf-8"),
+            headers={"Content-Type": "application/json"},
+            timeout=aiohttp.ClientTimeout(total=timeout),
+        ) as resp:
+            await resp.read()
+
+
+async def _tasker_notify(ctx, player_name: str, room_name: str) -> None:
+    """Пинг Tasker на обновление виджетов после действия (как в java:
+    {"pleer": имя плеера, "room": комната}); выключен/недоступен — молча."""
+    cfg = _tasker_settings(ctx)
+    if str(cfg["tasker_refresh"]).strip().lower() != "true":
+        return
+    ip = str(cfg["tasker_ip"]).strip()
+    port = str(cfg["tasker_port"]).strip()
+    if not ip or not port.isdigit():
+        return
+    url = f"http://{ip}:{port}/"
+    payload = json.dumps(
+        {"pleer": player_name or "", "room": room_name or ""},
+        ensure_ascii=False)
+    try:
+        await _http_post_json(url, payload)
+        LOGGER.info("tasker: refresh ping → %s %s", url, payload)
+    except Exception as exc:  # noqa: BLE001 — Tasker может быть выключен
+        LOGGER.warning("tasker: refresh ping не удался (%s): %s", url, exc)
+
+
+async def _tasker_notify_for_params(ctx, params: dict) -> None:
+    """Колбэк после действия из /cmd: резолв плеера/комнаты по player=/room=;
+    stop_all уведомляет с пустыми именами (как ActionsAsync в java)."""
+    action = str(params.get("action") or "").strip().lower()
+    if action not in TASKER_NOTIFY_ACTIONS:
+        return
+    if action == "stop_all":
+        await _tasker_notify(ctx, "", "")
+        return
+    ref = str(params.get("player") or params.get("room") or "").strip()
+    pid = _player_ref(ctx, ref) if ref else None
+    if not pid:
+        rooms = dict(ctx.rooms)
+        pid = rooms.get(ref) if ref in rooms else None
+    player_name, room_name = "", ""
+    if pid:
+        try:
+            p = next((x for x in ctx.mass.players.all_players()
+                      if x.player_id == pid), None)
+            if p is not None:
+                player_name = p.name
+        except Exception:  # noqa: BLE001 — список плееров недоступен
+            player_name = ""
+        for room, room_pid in dict(ctx.rooms).items():
+            if room_pid == pid:
+                room_name = room
+                break
+    else:  # плеер не резолвится (бут MA и т.п.) — уходим именами из запроса
+        player_name = str(params.get("player") or "")
+        room_name = "" if params.get("player") else str(params.get("room") or "")
+    await _tasker_notify(ctx, player_name, room_name)
+
+
+def _tasker_page_inner(cfg: dict[str, str]) -> str:
+    """Контент /tasker: форма настроек (SettingsTasker) + краткая инструкция."""
+    refresh = str(cfg.get("tasker_refresh", "true")).strip().lower() == "true"
+    add_name = str(cfg.get("tasker_add_player_name", "false")).strip().lower() == "true"
+    ip = html_mod.escape(str(cfg.get("tasker_ip") or ""))
+    port = html_mod.escape(str(cfg.get("tasker_port") or ""))
+
+    def _sel(on: bool) -> str:
+        return (
+            "<option value=\"true\"%s>вкл</option>"
+            "<option value=\"false\"%s>выкл</option></select>"
+            % (" selected" if on else "", "" if on else " selected")
+        )
+
+    form = (
+        "<form method='POST' action='/tasker_save'>"
+        "<fieldset><legend><b>Отправлять запрос в Tasker для обновления "
+        "виджетов после каждого действия</b></legend>"
+        f"<select name='tasker_refresh'>{_sel(refresh)}</select> "
+        "<span style='font-size:0.8em;color:gray'>tasker_refresh</span>"
+        "</fieldset><br>"
+        "<fieldset><legend><b>Добавлять имя плеера к комнате "
+        "(Гостиная - HomePod)</b></legend>"
+        f"<select name='tasker_add_player_name'>{_sel(add_name)}</select> "
+        "<span style='font-size:0.8em;color:gray'>tasker_add_player_name</span>"
+        "</fieldset><br>"
+        "<fieldset><legend><b>Tasker (IP:Port)</b></legend>"
+        "IP устройства где установлен Tasker: "
+        f"<input name='tasker_ip' value='{ip}' size='16'> "
+        "Port в настройках Tasker: "
+        f"<input name='tasker_port' value='{port}' size='6'>"
+        "</fieldset><br>"
+        "<button type='submit' class='btn'>Сохранить все</button>"
+        "</form>"
+    )
+    help_block = (
+        "<fieldset><legend><b>Настройка Tasker</b></legend>"
+        "<p>1. Импортируй проект виджетов <code>tasker/</code> (репозиторий "
+        "LMS-моста / taskernet) в Tasker на телефоне.</p>"
+        "<p>2. Глобальная переменная <code>%SERVER</code> = "
+        "<code>http://&lt;ip этого сервера&gt;:8888</code>: избранное виджета "
+        "читает <code>%SERVER/jsonrpc.js</code> (совместимый с LMS ответ "
+        "<code>result.loop_loop[].name</code>), кнопки шлют "
+        "<code>%SERVER/cmd?action=…</code> (toggle_music, volume_up, next, "
+        "get_playlist…), выбор пункта избранного — "
+        "<code>channel&amp;value=&lt;индекс&gt;</code>.</p>"
+        "<p>3. Обновление виджетов: таск Refresh шлёт "
+        "<code>/cmd?action=get_refresh_json&amp;player=%WIDGET&amp;value=N</code> "
+        "и парсит <code>%http_data</code> (PLAYERS_PLAY/STOP, MODES, SEPARATES, "
+        "PLAYLIST, NOWPLAYING…). Мост также сам пингует Tasker (POST "
+        "<code>{\"pleer\":…, \"room\":…}</code>) после каждого действия — "
+        "тумблер выше; на <code>IP:Port</code> прилетает HTTP Request → "
+        "запусти таск Refresh.</p>"
+        f"<p>4. {_ROOT_BADGE} Функции рут-колонок: локальные фразы станций "
+        "(«дальше/назад», «спотифай…», «избранное…», «переключи сюда»), "
+        "BT-пульты — работают только на рутированных Станциях с "
+        "commandslistener.</p>"
+        "<p>5. Голосовой поиск — через навык Алисы «раз два» "
+        "(<a href='/razdva'>страница навыка</a>, рут не нужен); ответ "
+        "«Что играет» озвучивается голосом настоящей Алисы.</p>"
+        "<p>6. В УДЯ добавь устройство из навыка <b>Lyrion Music Server</b> "
+        "(«+» → Устройство → навыки) — появятся устройства «музыка» и "
+        "кнопки-действия.</p>"
+        "</fieldset>"
+    )
+    return form + "<br>" + help_block
+
+
 def _tasker_playlist_text(ctx, params: dict) -> str:
     """get_playlist: текст плейлиста для виджета Tasker (порт forTaskerPlaylist):
     «N. Исполнитель — Трек», «>» у текущей позиции, запятые из названий
@@ -1787,6 +2000,8 @@ async def _tasker_refresh_data(ctx, params: dict) -> dict:
     rooms = dict(ctx.rooms)
     players = _all_players(ctx)
     by_id = {p.player_id: p for p in players}
+    add_pname = (_tasker_settings(ctx).get("tasker_add_player_name", "false")
+                 .strip().lower() == "true")
 
     covered = set(rooms.values())
     icons = list(rooms.keys())
@@ -1809,7 +2024,10 @@ async def _tasker_refresh_data(ctx, params: dict) -> dict:
             continue
         sync = bool(getattr(p, "synced_to", None))
         sep = _ctx_load_separates(ctx).get(str(p.player_id), False)
-        names_l.append(icon)  # ROOMSPLAYERS — имена иконок (комнаты УДЯ + плееры)
+        if add_pname and icon in rooms and p is not None:
+            names_l.append(f"{icon} - {p.name}")  # «Гостиная - HomePod»
+        else:
+            names_l.append(icon)  # ROOMSPLAYERS — имена иконок (комнаты + плееры)
         modes_l.append(_mode_str(p))
         syncs_l.append("true" if sync else "false")
         seps_l.append("true" if sep else "false")  # пользовательский флаг, дефолт false

@@ -256,6 +256,8 @@ class _FakeRequest:
 class _FakeProviderForPages:
     """Провайдер для страниц, где bridge читает RAW-ключ stations (root Ястанции)."""
 
+    instance_id = "inst-pages"
+
     def stations_raw(self) -> str:
         return ""
 
@@ -605,17 +607,19 @@ def test_stations_page_live_render() -> None:
     assert "<form" in page, "живая страница — формы операций"
 
 
-def test_tasker_page_stub() -> None:
-    """«Tasker» — заглушка: переключатели и IP:Port как в SettingsTasker."""
+def test_tasker_page_live_settings() -> None:
+    """«Tasker» — живая страница SettingsTasker: форма настроек (2 тумблера +
+    IP:Port, POST /tasker_save) и краткая инструкция (root-значок, «раз два»,
+    УДЯ-навык Lyrion Music Server); заглушки/disabled больше нет."""
     srv = _server(_FakeCtx(provider=None, players=[]))
     page = asyncio.run(srv._handle_tasker(_FakeRequest())).text
-    assert "TASKER_TOGGLE_REFRESH" in page
-    assert "TASKER_ADD_PLAYER_NAME" in page
+    assert "/tasker_save" in page, "живая форма сохранения"
+    assert "tasker_refresh" in page and "tasker_add_player_name" in page
+    assert "192.168.1.126" in page and "1821" in page, "дефолты как в java"
     assert "отправлять запрос в tasker" in page.lower()
-    assert "Tasker (IP:Port)" in page
-    assert "action=tasker_ip" in page, "пояснение откуда Tasker присылает адрес"
-    assert " disabled" in page, "поля заглушки неактивны"
-    assert "<form" not in page, "форм нет — логики ещё нет"
+    assert "tasker (ip:port)" in page.lower()
+    assert "root" in page and "Lyrion Music Server" in page and "%SERVER" in page
+    assert " disabled" not in page, "поля активны — логика есть"
 
 
 def test_buttons_page_live_toggles() -> None:

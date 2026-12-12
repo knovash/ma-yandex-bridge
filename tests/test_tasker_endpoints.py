@@ -448,6 +448,130 @@ def test_separate_on_by_room_and_persist_shape() -> None:
     assert json.loads(mass.config.store["separates"]) == {"p2": True}
 
 
+# --- страница /tasker и настройки (SettingsTasker) ---------------------------
+
+
+class _FakeFormRequest:
+    """POST-запрос с формой: request.post() → dict."""
+
+    def __init__(self, form: dict, method: str = "POST") -> None:
+        self._form = form
+        self.method = method
+
+    async def post(self):
+        return dict(self._form)
+
+
+def test_tasker_page_settings_and_instruction() -> None:
+    ctx = _FakeCtx(_FakeMass([_FakePlayer("p1", "Душ-спикер")]))
+    srv = _srv(ctx)
+    resp = asyncio.run(srv._handle_tasker(_FakeRequest(method="GET")))
+    body = resp.text
+    assert "/tasker_save" in body, "форма настроек"
+    assert "192.168.1.126" in body and "1821" in body, "дефолты как в java"
+    assert "tasker_refresh" in body and "tasker_add_player_name" in body
+    assert "root" in body, "значок root у функций рут-колонок"
+    assert "Lyrion Music Server" in body, "УДЯ-навык в инструкции"
+    assert "%SERVER" in body and "/jsonrpc.js" in body, "инструкция Tasker"
+    assert "/razdva" in body, "голосовой поиск через навык раз два"
+    assert "Что играет" in body, "озвучка ответа упомянута"
+
+
+def test_tasker_save_persists_raw_keys() -> None:
+    mass = _FakeMass([_FakePlayer("p1", "Душ-спикер")])
+    provider = _FakeProvider(store=mass.config.store)
+    ctx = _FakeCtx(mass, provider=provider)
+    srv = _srv(ctx)
+    resp = asyncio.run(srv._handle_tasker_save(_FakeFormRequest({
+        "tasker_refresh": "false",
+        "tasker_add_player_name": "true",
+        "tasker_ip": "192.168.1.50",
+        "tasker_port": "abc",  # нечисловой порт → дефолт
+    })))
+    assert resp.status == 302 and resp.headers["Location"] == "/tasker"
+    assert provider.store["tasker_refresh"] == "false"
+    assert provider.store["tasker_add_player_name"] == "true"
+    assert provider.store["tasker_ip"] == "192.168.1.50"
+    assert provider.store["tasker_port"] == "1821", "битый порт → дефолт"
+    page = asyncio.run(srv._handle_tasker(_FakeRequest(method="GET"))).text
+    assert "192.168.1.50" in page
+
+
+# --- колбэк обновления виджетов ----------------------------------------------
+
+
+class _PostRecorder:
+    def __init__(self) -> None:
+        self.calls: list[tuple[str, str]] = []
+
+    async def __call__(self, url: str, payload: str, timeout: float = 5.0) -> None:
+        self.calls.append((url, payload))
+
+
+def test_tasker_notify_posts_pleer_room() -> None:
+    ctx = _FakeCtx(_FakeMass([_FakePlayer("p1", "Душ-спикер")]))
+    rec = _PostRecorder()
+    saved = phrases._http_post_json
+    phrases._http_post_json = rec
+    try:
+        asyncio.run(phrases._tasker_notify(ctx, "Душ-спикер", "Душ"))
+    finally:
+        phrases._http_post_json = saved
+    assert rec.calls == [("http://192.168.1.126:1821/",
+                          '{"pleer": "Душ-спикер", "room": "Душ"}')]
+
+
+def test_tasker_notify_disabled_or_bad_port_skips() -> None:
+    ctx = _FakeCtx(_FakeMass([_FakePlayer("p1", "Душ-спикер")]))
+    ctx._tasker_raw = {"tasker_refresh": "false"}
+    rec = _PostRecorder()
+    saved = phrases._http_post_json
+    phrases._http_post_json = rec
+    try:
+        asyncio.run(phrases._tasker_notify(ctx, "Душ-спикер", "Душ"))
+        ctx._tasker_raw = {"tasker_refresh": "true", "tasker_port": "abc"}
+        asyncio.run(phrases._tasker_notify(ctx, "Душ-спикер", "Душ"))
+    finally:
+        phrases._http_post_json = saved
+    assert rec.calls == [], "выключен/битый порт — пинга нет"
+
+
+def test_tasker_notify_for_params_whitelist_and_resolve() -> None:
+    mass = _FakeMass([_FakePlayer("p1", "Душ-спикер"),
+                      _FakePlayer("p2", "Гараж-спикер")])
+    ctx = _FakeCtx(mass)
+    rec = _PostRecorder()
+    saved = phrases._http_post_json
+    phrases._http_post_json = rec
+    try:
+        # read-only действие НЕ уведомляет (иначе цикл с таском Refresh)
+        asyncio.run(phrases._tasker_notify_for_params(
+            ctx, {"action": "get_refresh_json", "player": "Душ"}))
+        assert rec.calls == []
+        # транспортное — уведомляет с именами плеера и комнаты
+        asyncio.run(phrases._tasker_notify_for_params(
+            ctx, {"action": "next", "player": "Душ"}))
+        assert len(rec.calls) == 1
+        payload = json.loads(rec.calls[0][1])
+        assert payload == {"pleer": "Душ-спикер", "room": "Душ"}
+        # stop_all — пустые имена (как ActionsAsync в java)
+        asyncio.run(phrases._tasker_notify_for_params(ctx, {"action": "stop_all"}))
+        assert json.loads(rec.calls[-1][1]) == {"pleer": "", "room": ""}
+    finally:
+        phrases._http_post_json = saved
+
+
+def test_refresh_room_player_name_toggle() -> None:
+    ctx = _FakeCtx(_FakeMass([_FakePlayer("p1", "Душ-спикер")]))
+    data = asyncio.run(phrases._tasker_refresh_data(
+        ctx, {"player": "Душ", "value": "3"}))
+    assert data["ROOMSPLAYERS"] == "Душ,Гараж", "дефолт: только комнаты"
+    ctx._tasker_raw = {"tasker_add_player_name": "true"}
+    data = asyncio.run(phrases._tasker_refresh_data(
+        ctx, {"player": "Душ", "value": "3"}))
+    assert data["ROOMSPLAYERS"] == "Душ - Душ-спикер,Гараж"
+
+
 if __name__ == "__main__":
     tests = [v for k, v in sorted(globals().items()) if k.startswith("test_")]
     for t in tests:
