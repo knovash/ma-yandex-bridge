@@ -156,7 +156,81 @@ PAGE_TABS = (
     ("/btremote", "BT remote"),
     ("/ya_cookies", "Cookies"),
     ("/razdva", "Раз Два"),
+    ("/command_table", "Таблица команд"),
     ("/requests", "История голосовых запросов"),
+)
+
+# Единый набор команд (Таблица команд на :8888, владелец 2026-12-12):
+# (фраза, навык «Раз Два», «Свои» (рут), кнопка УДЯ, действие, вызов в MA)
+COMMAND_TABLE_ROWS = (
+    ("«что играет»", "✅ текстом навыка", "✅ whats_playing_text",
+     "✅ «Что играет» (voice_say)", "статус комнаты",
+     "get_active_queue → current_item"),
+    ("«дальше»", "✅ next_track", "✅ → next",
+     "✅ «Дальше» (вкл)", "след. трек", "players.cmd_next_track"),
+    ("«назад»", "✅ previous_track", "✅ → prev",
+     "✅ «Назад» (вкл)", "предыдущий", "players.cmd_previous_track"),
+    ("«пауза»", "✅ play_pause (toggle)", "✅ pause",
+     "✅ on_off toggle", "пауза/продолжить", "players.cmd_play_pause"),
+    ("«включи музыку»", "✅ cmd_play", "✅ play",
+     "✅ on_off (вкл)", "играть", "players.cmd_play"),
+    ("«выключи музыку»", "✅ cmd_pause", "✅ pause",
+     "✅ on_off (выкл)", "пауза", "players.cmd_pause"),
+    ("«отдельно»", "✅ cmd_ungroup", "✅ separate_on",
+     "✅ «Отдельно» (вкл)", "вывести из группы", "players.cmd_ungroup"),
+    ("«вместе»", "✅ cmd_group(→ играющему)", "✅ separate_off",
+     "✅ «Вместе» (вкл)", "в группу", "players.cmd_group(pid → лидер)"),
+    ("«переключи сюда»", "❌ навыку не нужно", "✅ switch_here",
+     "✅ «Переключи сюда» (вкл)", "музыку сюда", "transfer_queue"),
+    ("«переключи музыку в/на X»", "❌", "✅ switch_room",
+     "❌ кнопки нет", "перенос в комнату/плеер X", "transfer_queue"),
+    ("«громкость N»", "❌ нативная Алиса", "✅ volume (0–100)",
+     "✅ УДЯ range (0–100)", "громкость", "players.cmd_volume_set(pid, N)"),
+    ("«какая громкость»", "✅ громкость N", "✅ volume_get",
+     "❌ кнопки-чтения нет", "чтение громкости", "get_player.volume_level"),
+    ("«тише» / «громче»", "❌ нативная Алиса", "✅ volume_up / volume_dn",
+     "❌ кнопок нет", "шаг громкости", "cmd_volume_set(cur ± step)"),
+    ("«включи X» (артист)", "✅ artist_top_tracks_play", "❌ «включи» не перехватываем",
+     "❌", "топ-треки артиста", "search ARTIST → top_tracks → play_media"),
+    ("«спотифай X» (артист)", "❌ навыку не нужно", "✅ spotify_artist",
+     "❌", "топ-треки артиста", "search ARTIST → top_tracks → play_media"),
+    ("«найди X» (артист)", "✅ artist_top_tracks_play", "✅ find_artist",
+     "❌", "топ-треки артиста", "search ARTIST → top_tracks → play_media"),
+    ("«включи альбом X»", "✅ search_first_play (ALBUM)", "❌ «включи» не перехватываем",
+     "❌", "альбом целиком", "search ALBUM → play_media(uri)"),
+    ("«спотифай альбом X»", "❌ навыку не нужно", "✅ spotify_album",
+     "❌", "альбом целиком", "search ALBUM → play_media(uri)"),
+    ("«включи трек X»", "✅ search_first_play (TRACK)", "❌ «включи» не перехватываем",
+     "❌", "трек", "search TRACK → play_media(uri)"),
+    ("«спотифай трек X»", "❌ навыку не нужно", "✅ spotify_track",
+     "❌", "трек", "search TRACK → play_media(uri)"),
+    ("«включи плейлист X»", "✅ search_first_play (PLAYLIST)", "❌ «включи» не перехватываем",
+     "❌", "плейлист", "search PLAYLIST → play_media(uri)"),
+    ("«спотифай плейлист X»", "❌ навыку не нужно", "✅ spotify_playlist",
+     "❌", "плейлист", "search PLAYLIST → play_media(uri)"),
+    ("«включи радио X»", "✅ radio_search_play", "❌ (скрипт не матчит)",
+     "❌", "радио", "search RADIO → play_media(uri)"),
+    ("«радио X» (рут)", "❌ навыку не нужно", "✅ radio_station",
+     "❌", "радио (триггер «радио»)", "search RADIO → play_media(uri)"),
+    ("«включи избранное X»", "✅ favorite_name_play", "❌ «включи» не перехватываем",
+     "❌", "закладка Избранного", "library_items(favorite) → play_media"),
+    ("«избранное X» (рут)", "❌ навыку не нужно", "✅ favorite_name",
+     "❌", "закладка Избранного", "library_items(favorite) → play_media"),
+    ("«включи файл X»", "✅ find_file_play", "❌ «включи» не перехватываем",
+     "❌", "файлы на дисках", "search TRACK providers=filesystem_*"),
+    ("«найди файл X»", "✅ find_file_play", "✅ find_file",
+     "❌", "файлы на дисках", "search TRACK providers=filesystem_*"),
+    ("«это комната X [с колонкой Y]»", "✅ биндинг станции к комнате",
+     "❌ невозможно (нужен aliceId из Диалогов)", "❌",
+     "привязка станции/плеера", "RAW alice_rooms + room_<pid>"),
+    ("«выбери колонку Y»", "✅ биндинг плеера", "❌ (биндинг через :8888)",
+     "❌", "привязка плеера", "RAW room_<pid>"),
+    ("«помощь»", "✅ справка (требование Яндекса)", "—",
+     "—", "список команд", "—"),
+    ("«установи лимит N»", "✅ volume_set(N)", "✅ volume=N",
+     "❌", "громкость = N", "players.cmd_volume_set(pid, N)"),
+    ("«какой лимит»", "✅ громкость (ответ)", "✅ ma_state",
+     "❌", "текущая громкость", "get_player.volume_level"),
 )
 # раскладка кнопок BT-пультов рутованных станций (как renderBtSettings sa_client)
 BT_REMOTE_KEYS = (
@@ -273,6 +347,7 @@ class PhraseServer:
         app.router.add_post("/ya_qr_code", self._handle_ya_qr_code)
         app.router.add_post("/ya_cookies_save", self._handle_ya_cookies_save)
         app.router.add_get("/", self._handle_root)
+        app.router.add_get("/command_table", self._handle_command_table)
         app.router.add_get("/commands", self._handle_commands)
         app.router.add_get("/btremote", self._handle_btremote)
         app.router.add_get("/btreceiver", self._handle_btreceiver)
@@ -492,6 +567,32 @@ class PhraseServer:
         )
         return web.Response(
             text=_page_shell("/commands", "Свои команды Алисы", inner),
+            content_type="text/html",
+        )
+
+    async def _handle_command_table(self, request: web.Request) -> web.Response:
+        """GET /command_table — справочник единого набора команд."""
+        hdr = ("<tr><th>Фраза (голосом)</th><th>Навык «Раз Два»</th>"
+               "<th>«Свои» (рут /cmd)</th><th>Кнопка УДЯ</th>"
+               "<th>Действие</th><th>Вызов в MA</th></tr>")
+        trs = "".join(
+            f"<tr><td>{html_mod.escape(p)}</td><td>{html_mod.escape(sk)}</td>"
+            f"<td>{html_mod.escape(rt)}</td><td>{html_mod.escape(bt)}</td>"
+            f"<td>{html_mod.escape(ac)}</td><td>{html_mod.escape(mc)}</td></tr>"
+            for p, sk, rt, bt, ac, mc in COMMAND_TABLE_ROWS
+        )
+        inner = (
+            "<fieldset><legend><b>Единый набор команд</b></legend>"
+            "<p>Все команды одинаково работают в обоих каналах — "
+            "навык «Раз Два» и «Свои команды» станции. Триггер = первое "
+            "слово фразы (после «Алиса»). Поиск — по всей библиотеке MA "
+            "(Spotify + локальные диски). Кнопки УДЯ создаются в комнатах "
+            "с включённой опцией «Действия».</p>"
+            f"<table border=1 cellpadding=4 cellspacing=0 style=\"width:100%\">"
+            f"{hdr}{trs}</table></fieldset>"
+        )
+        return web.Response(
+            text=_page_shell("/command_table", "Таблица команд", inner),
             content_type="text/html",
         )
 
