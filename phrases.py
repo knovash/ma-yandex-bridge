@@ -483,16 +483,22 @@ class PhraseServer:
         rooms_cell = html_mod.escape(
             ", ".join(yandex_rooms) or ", ".join(self.ctx.rooms) or "нет"
         )
-        # Раз Два подключен — станции, привязанные к навыку (alice_rooms)
+        # Раз Два — станции, привязанные к навыку (alice_rooms)
         binds = self._alice_rooms_binds()
-        razdva_cell = (
-            "<br>".join(
-                f"{html_mod.escape(str(aid))} → {html_mod.escape(str(room))}"
-                for aid, room in sorted(binds.items())
+        if binds:
+            razdva_cell = (
+                "<span style='color:green'>connected</span><br>"
+                + "<br>".join(
+                    f"{html_mod.escape(str(aid))} → {html_mod.escape(str(room))}"
+                    for aid, room in sorted(binds.items())
+                )
             )
-            or "<span style='color:red'>неподключено</span>. скажите "
-            "«Что играет» или «Это комната (название комнаты)»"
-        )
+        else:
+            razdva_cell = (
+                "<span style='color:red'>неподключено</span>. скажите "
+                "«Алиса, скажи Раз Два, Что играет» или «Алиса, скажи Раз Два, "
+                "Это комната (название комнаты)»"
+            )
         page = _page_shell(
             "/",
             "Настройки — статус моста",
@@ -500,7 +506,7 @@ class PhraseServer:
 <tr><td><b>Yandex</b></td><td>{yandex_cell}</td></tr>
 <tr><td><b>Облако</b></td><td>{cloud_cell}</td></tr>
 <tr><td><b>Cookies</b></td><td>{cookies_cell}</td></tr>
-<tr><td><b>Раз Два подключен</b></td><td>{razdva_cell}</td></tr>
+<tr><td><b>Раз Два</b></td><td>{razdva_cell}</td></tr>
 <tr><td><b>Комнаты УДЯ</b></td><td>{rooms_cell}</td></tr>
 <tr><td><b>Плееры MA</b></td><td>{self._players_html(yandex_rooms, iot_devices)}</td></tr>
 </table>{reset_note}
