@@ -17,6 +17,7 @@ self.mass.players.* (вместо WS-клиента MaClient из sa_client).
 from __future__ import annotations
 
 import logging
+import re
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
@@ -540,55 +541,105 @@ async def search_first_play(
 
 _FILE_PROVIDER_DOMAINS = ("filesystem_local", "filesystem_smb", "filesystem_nfs")
 
+# триггерные слова «(найди | файл | диск)» (+ необязательное «включи», «на диске»);
+# \s* — чтобы срезалось и голое «найди» без хвоста (останется пусто → подсказка)
+_FIND_TRIGGER_RE = re.compile(
+    r"^(?:включи\w*|найди|найти|файл\w*|на\s+диск\w*|диск\w*)\s*", re.IGNORECASE
+)
+# вид поиска: «альбом/трек/плейлист(плэйлист)» после триггера
+_FIND_KIND_RE = re.compile(r"^(альбом\w*|трек\w*|пл[еэ]йлист\w*)\s*", re.IGNORECASE)
+_FIND_LABELS = {
+    "artist": "артиста", "album": "альбом", "playlist": "плейлист", "track": "трек",
+}
 
-async def find_file_play(mass: MusicAssistant, player_id: str, query: str) -> str:
-    """«найди файл X»: поиск ТРЕКОВ на локальных дисках, фолбэк — глобально.
 
-    Excel-правила (владелец 2026-12-12): поиск ТОЛЬКО на диске, если диска
-    нет → глобально в библиотеке MA. Реализация: 1) search(TRACK,
-    providers=filesystem_*) → если пусто → 2) search(TRACK) глобально.
-    Первый результат → play_media(uri).
+async def find_media_play(
+    mass: MusicAssistant, player_id: str, query: str, default_media: str = "artist"
+) -> str:
+    """«(найди | файл | диск) [вид] X»: ТОЛЬКО на дисках, фолбэк — глобально.
+
+    Excel-таблица команд (владелец 2026-12-13, все 4 строки «найди»):
+    триггеры «найди/файл/диск» синонимичны, вид — слово «альбом/трек/плейлист»
+    после триггера, bare = исполнитель (default_media; «найди файл …» → track).
+    Реализация: 1) search(media_type, providers=filesystem_*) → если пусто →
+    2) search глобально в библиотеке MA. Первый результат → play_media(uri).
+    Артисты с мёртвым провайдер-маппингом пропускаются (как в
+    artist_top_tracks_play). Возврат — текст для озвучки станцией.
     """
-    # шаг 1: поиск на диске (filesystem провайдеры)
+    q = (query or "").strip()
+    while True:
+        m = _FIND_TRIGGER_RE.match(q)
+        if not m:
+            break
+        q = q[m.end():].strip()
+    kind = _FIND_KIND_RE.match(q)
+    if kind:
+        word = kind.group(1).lower()
+        q = q[kind.end():].strip()
+        media_type = ("album" if word.startswith("альбом")
+                      else "playlist" if word.startswith("пл")
+                      else "track")
+        label = _FIND_LABELS[media_type]
+    else:
+        media_type = default_media
+        label = _FIND_LABELS.get(media_type, media_type)
+        if media_type == "track":
+            label = "файл"  # «найди файл …» без вида: ответ в терминах файла
+    if not q:
+        if media_type == "track":
+            return "скажите, какой файл найти"
+        if media_type == "artist":
+            return "скажите, кого найти"
+        return "скажите, что искать"
+    field = f"{media_type}s"
+
+    def _pick(results) -> tuple[object, str]:
+        """Первый играбельный результат (артист — с живым маппингом)."""
+        for item in list(getattr(results, field, []) or []):
+            if media_type == "artist" and not _artist_playable(mass, item):
+                LOGGER.info(
+                    "MA find: артист «%s» пропущен — мёртвый провайдер-маппинг",
+                    _item_text(item, q),
+                )
+                continue
+            uri = getattr(item, "uri", "") or ""
+            if uri:
+                return item, uri
+        return None, ""
+
+    # шаг 1: поиск только на дисках (filesystem провайдеры)
     try:
         results = await mass.music.search(
-            query,
-            media_types=_media_types(["TRACK"]),
+            q,
+            media_types=_media_types([media_type.upper()]),
             limit=5,
             providers=list(_FILE_PROVIDER_DOMAINS),
         )
     except Exception as exc:  # noqa: BLE001
-        LOGGER.warning("ma search file(%s) disk failed: %s", query, exc)
+        LOGGER.warning("ma search find(%s) disk failed: %s", q, exc)
         results = None
-    items = list(getattr(results, "tracks", []) or []) if results else []
-    if items:
-        item = items[0]
-        name = _item_text(item, query)
-        uri = getattr(item, "uri", "") or ""
-        if uri:
-            ok = await play_media(mass, player_id, uri)
-            LOGGER.info("MA find_file disk: %s «%s» (%s)", player_id, name, uri)
-            if ok:
-                return name
+    item, uri = _pick(results) if results is not None else (None, "")
+    if item is not None:
+        name = _item_text(item, q)
+        ok = await play_media(mass, player_id, uri)
+        LOGGER.info("MA find disk %s: %s «%s» (%s)", media_type, player_id, name, uri)
+        if ok:
+            return name
     # шаг 2: фолбэк — глобальный поиск по всей библиотеке MA
-    LOGGER.info("find_file: диск пуст/нет совпадений → глобальный поиск «%s»", query)
+    LOGGER.info("find: диск пуст/нет совпадений → глобальный поиск «%s»", q)
     try:
         results = await mass.music.search(
-            query, media_types=_media_types(["TRACK"]), limit=5
+            q, media_types=_media_types([media_type.upper()]), limit=5
         )
     except Exception as exc:  # noqa: BLE001
-        LOGGER.warning("ma search file global(%s) failed: %s", query, exc)
-        return f"не нашла файл «{query}»"
-    items = list(getattr(results, "tracks", []) or [])
-    if not items:
-        return f"не нашла файл «{query}»"
-    item = items[0]
-    name = _item_text(item, query)
-    uri = getattr(item, "uri", "") or ""
-    if not uri:
-        return f"не нашла файл «{query}»"
+        LOGGER.warning("ma search find global(%s) failed: %s", q, exc)
+        return f"не нашла {label} «{q}»"
+    item, uri = _pick(results)
+    if item is None:
+        return f"не нашла {label} «{q}»"
+    name = _item_text(item, q)
     ok = await play_media(mass, player_id, uri)
-    LOGGER.info("MA find_file global: %s «%s» (%s)", player_id, name, uri)
+    LOGGER.info("MA find global %s: %s «%s» (%s)", media_type, player_id, name, uri)
     if not ok:
         return "ERROR ma play_media (MA недоступен)"
     return name
