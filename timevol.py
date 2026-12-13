@@ -10,9 +10,32 @@ General) блокирует фичу для всех плееров.
 from __future__ import annotations
 
 import logging
+import time
 from datetime import datetime
 
 LOGGER = logging.getLogger(__name__)
+
+# «плеер играл N минут назад (или менее)» — пресет НЕ применяется, плеер
+# включается на текущей громкости (паритет checkLastPlayTimeExpired sa_client:
+# diff > delayExpire → «истёк»; здесь окно фикс. 5 минут по указанию владельца)
+RECENT_PLAY_WINDOW_S = 5 * 60
+# player_id → time.monotonic() последней активности воспроизведения (заполняют
+# ma_api-примитивы play/play_media/group/pause/play_pause/next/prev); в памяти
+# процесса — после рестарта моста история пуста, пресет применяется как обычно
+_LAST_PLAY: dict[str, float] = {}
+
+
+def note_playing(player_id: str) -> None:
+    """Отметить активность воспроизведения плеера (saveLastTime sa_client)."""
+    if player_id:
+        _LAST_PLAY[player_id] = time.monotonic()
+
+
+def played_recently(player_id: str) -> bool:
+    """True = плеер играл RECENT_PLAY_WINDOW_S назад или менее (checkLastPlayTimeExpired
+    sa_client: NOT expired). Такой плеер включается на текущей громкости."""
+    ts = _LAST_PLAY.get(player_id)
+    return ts is not None and (time.monotonic() - ts) <= RECENT_PLAY_WINDOW_S
 
 
 def parse_timevol(value: str | None) -> dict[int, int]:
@@ -95,6 +118,14 @@ async def apply_for_player(ctx, player_id: str) -> bool:
     target = expected_volume(schedule)
     if target is None:
         return False
+    if played_recently(player_id):
+        # паритет checkLastPlayTimeExpired sa_client: играл ≤5 мин назад —
+        # короткий перерыв, включаем на текущей громкости без пресета
+        LOGGER.info(
+            "timevol: %s играл ≤%d мин назад — включаю на текущей громкости",
+            player_id, RECENT_PLAY_WINDOW_S // 60,
+        )
+        return False
     mass = getattr(ctx, "mass", None)
     if mass is None:
         return False
@@ -113,6 +144,7 @@ async def apply_for_player(ctx, player_id: str) -> bool:
         import ma_api  # type: ignore[no-redef]
     if not await ma_api.volume_set(mass, player_id, target):
         return False
+    note_playing(player_id)  # плеер сейчас начнёт играть — фиксирую активность
     LOGGER.info(
         "timevol: %s громкость %d→%d при включении (пресет «%s»)",
         player_id, cur, target, timevol_string(schedule),

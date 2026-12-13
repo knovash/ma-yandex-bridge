@@ -25,6 +25,23 @@ if TYPE_CHECKING:
 
 LOGGER = logging.getLogger(__name__)
 
+# «Время-Громкость»: отметки активности воспроизведения (saveLastTime sa_client —
+# условие «играл ≤5 мин назад → включается на текущей громкости»). Опционально:
+# харнессы тестов грузят ma_api по файлу без sys.path моста — тогда None.
+try:
+    from . import timevol as timevol_mod
+except ImportError:
+    try:
+        import timevol as timevol_mod  # type: ignore[no-redef]
+    except ImportError:  # standalone-загрузка по файлу (tests/test_channel_radio)
+        timevol_mod = None  # type: ignore[no-redef]
+
+
+def _note_playing(player_id: str) -> None:
+    """Отметить активность плеера для «Время-Громкость» (модуль может отсутствовать)."""
+    if timevol_mod is not None:
+        timevol_mod.note_playing(player_id)
+
 
 async def volume_set(mass: MusicAssistant, player_id: str, level: int) -> bool:
     """Громкость плеера (УДЯ: range instance=volume, absolute)."""
@@ -54,6 +71,7 @@ async def play_pause(mass: MusicAssistant, player_id: str) -> bool:
     """Пауза/продолжить (УДЯ: toggle instance=pause)."""
     try:
         await mass.players.cmd_play_pause(player_id)
+        _note_playing(player_id)  # и пауза, и продолжение = недавняя активность
         return True
     except Exception as exc:  # noqa: BLE001
         LOGGER.warning("MA play_pause(%s) failed: %s", player_id, exc)
@@ -68,6 +86,7 @@ async def group(mass: MusicAssistant, player_id: str, target_player_id: str) -> 
     """
     try:
         await mass.players.cmd_group(player_id, target_player_id)
+        _note_playing(player_id)
         return True
     except Exception as exc:  # noqa: BLE001
         LOGGER.warning("MA group(%s → %s) failed: %s", player_id, target_player_id, exc)
@@ -88,6 +107,7 @@ async def next_track(mass: MusicAssistant, player_id: str) -> bool:
     """Следующий трек (УДЯ: range instance=channel, relative=+1)."""
     try:
         await mass.players.cmd_next_track(player_id)
+        _note_playing(player_id)
         return True
     except Exception as exc:  # noqa: BLE001
         LOGGER.warning("MA next(%s) failed: %s", player_id, exc)
@@ -98,6 +118,7 @@ async def previous_track(mass: MusicAssistant, player_id: str) -> bool:
     """Предыдущий трек (УДЯ: range instance=channel, relative=-1)."""
     try:
         await mass.players.cmd_previous_track(player_id)
+        _note_playing(player_id)
         return True
     except Exception as exc:  # noqa: BLE001
         LOGGER.warning("MA previous(%s) failed: %s", player_id, exc)
@@ -162,6 +183,7 @@ async def play(mass: MusicAssistant, player_id: str) -> bool:
     """Играть (УДЯ: on_off on=true)."""
     try:
         await mass.players.cmd_play(player_id)
+        _note_playing(player_id)
         return True
     except Exception as exc:  # noqa: BLE001
         LOGGER.warning("MA play(%s) failed: %s", player_id, exc)
@@ -205,6 +227,7 @@ async def pause(mass: MusicAssistant, player_id: str) -> bool:
     """Пауза (УДЯ: on_off on=false)."""
     try:
         await mass.players.cmd_pause(player_id)
+        _note_playing(player_id)  # играл до паузы — недавняя активность
         return True
     except Exception as exc:  # noqa: BLE001
         LOGGER.warning("MA pause(%s) failed: %s", player_id, exc)
@@ -259,6 +282,7 @@ async def play_media(mass: MusicAssistant, player_id: str, uri: str | list[str])
         except ImportError:  # standalone-загрузка вне MA (тесты)
             option = "play"
         await mass.player_queues.play_media(player_id, uri, option)
+        _note_playing(player_id)
         return True
     except Exception as exc:  # noqa: BLE001
         LOGGER.warning("MA play_media(%s, %s) failed: %s", player_id, uri, exc)
