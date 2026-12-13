@@ -141,6 +141,23 @@ def test_query_reports_current_channel() -> None:
 
 
 
+def test_user_devices_user_id_runtime_uid() -> None:
+    """user_id — из РАНТАЙМ-uid провайдера (provider.id_gen_uid обновляет
+    «Логин в яндекс» без рестарта).
+
+    Регрессия .131 2026-12-13: fresh-провайдер стартовал с пустым uid,
+    потом «Логин в яндекс» novash-test — user_id в /user/devices остался
+    пустым → УДЯ «Не удалось обновить список устройств». Теперь id
+    устройств и user_id считаются от актуального id_gen_uid."""
+    ctx = _ctx()
+    ctx.provider = type("P", (), {"id_gen_uid": "2172153597"})()
+    response = asyncio.run(_user_devices(ctx, XID))
+    assert response["payload"]["user_id"] == "2172153597"
+    assert {d["id"] for d in response["payload"]["devices"]} == {
+        ctx.device_id(r) for r in ("Душ", "Улица")
+    }
+
+
 def test_user_devices_echoes_request_id() -> None:
     """Список устройств: request_id больше не null, capabilities без state."""
     ctx = _ctx()
