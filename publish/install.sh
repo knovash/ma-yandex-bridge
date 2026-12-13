@@ -33,6 +33,15 @@ tar cf - --exclude='.git' --exclude='__pycache__' --exclude='*.pyc' \
     --exclude='tmp' --exclude='img' . |
   docker exec -i "$C" tar xf - -C "$DEST/yandex_bridge"
 
+echo '--- requirements из манифеста (MA ставит их только при установке провайдера — при рестартах не доустанавливает)'
+docker exec "$C" /app/venv/bin/python -c "import json;print(' '.join(json.load(open('$DEST/yandex_bridge/manifest.json')).get('requirements',[]) or []))" \
+  | while read -r REQ; do
+      [ -n "$REQ" ] || continue
+      echo "    pip install $REQ"
+      docker exec "$C" /app/venv/bin/python -m pip install --quiet --disable-pip-version-check $REQ \
+        || echo "    pip install $REQ — ошибка (продолжаю)"
+    done
+
 echo '--- py_compile'
 docker exec "$C" /app/venv/bin/python -m py_compile "$DEST/yandex_bridge/__init__.py"
 
