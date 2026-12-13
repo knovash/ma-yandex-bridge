@@ -369,6 +369,12 @@ class MassBridgeContext(BridgeContext):
                             "ON %s: группируем с %s (подхват потока)",
                             player_id, playing_other,
                         )
+                        # присоединение к группе = тоже включение плеера:
+                        # пресет «Время-Громкость» применяется (правка
+                        # владельца 2026-12-14; внутри — пропуск, если плеер
+                        # играл ≤5 мин назад)
+                        if timevol_mod is not None:
+                            await timevol_mod.apply_for_player(self, player_id)
                         return await ma_api.group(self.mass, player_id, playing_other)
                     # очередь ПУСТАЯ → первое из избранного (shortcuts или
                     # favorite radios — источник каналов УДЯ 1–9); очередь
@@ -378,8 +384,8 @@ class MassBridgeContext(BridgeContext):
                     source = channel_source(getattr(self.provider, "channel_source", None))
                     order_by = radio_order_key(getattr(self.provider, "radio_order", None))
                     # включение плеера: перед стартом — пресет «Время-
-                    # Громкость» (wake sa_client); при group НЕ ставим —
-                    # громкостью управляет лидер группы
+                    # Громкость» (wake sa_client); внутри — пропуск, если
+                    # плеер играл ≤5 мин назад (включается на текущей)
                     if timevol_mod is not None:
                         await timevol_mod.apply_for_player(self, player_id)
                     return await ma_api.play_or_first_favorite(

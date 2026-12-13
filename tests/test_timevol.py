@@ -327,6 +327,7 @@ def test_provider_timevol_web_player_skipped() -> None:
 
 def test_apply_on_play_sets_preset() -> None:
     """Включение плеера с расписанием и включённым тумблером → громкость = пресет."""
+    timevol_mod._LAST_PLAY.clear()  # гигиена: note из предыдущих тестов
     target = expected_volume(parse_timevol("22:3,08:5"))
     prov = _provider([_FakePlayer("ap1", "HomePod2", volume=target + 7)])
     prov.mass.config.store["timevol_ap1"] = "22:3,08:5"
@@ -346,10 +347,12 @@ def test_apply_on_play_sets_preset() -> None:
     assert asyncio.run(timevol_mod.apply_for_player(ctx, "ap1")) is True
     assert calls == [("ap1", target)], "громкость = пресет текущего часа"
     assert prov.mass.players.get_player("ap1").volume_level == target
+    assert "ap1" in timevol_mod._LAST_PLAY, "успешное включение = активность записана"
 
 
 def test_apply_on_play_skips_when_disabled() -> None:
     """Тумблер ВЫКЛ = фича заблокирована глобально — громкость не трогается."""
+    timevol_mod._LAST_PLAY.clear()
     prov = _provider([_FakePlayer("ap1", "HomePod2", volume=10)])
     prov.mass.config.store["timevol_ap1"] = "22:3,08:5"
     prov.mass.config.store["timevol_on"] = "false"
@@ -368,8 +371,69 @@ def test_apply_on_play_skips_when_disabled() -> None:
     assert calls == [], "при выключенном тумблере громкость не меняется"
 
 
+def test_apply_on_play_skips_when_played_recently() -> None:
+    """Плеер играл ≤5 мин назад (checkLastPlayTimeExpired sa_client: NOT expired)
+    → включается на текущей громкости, пресет не применяется."""
+    timevol_mod._LAST_PLAY.clear()
+    prov = _provider([_FakePlayer("ap1", "HomePod2", volume=10)])
+    prov.mass.config.store["timevol_ap1"] = "22:3,08:5"
+    prov.mass.config.store["timevol_on"] = "true"
+    ctx = _FakeCtx(prov, prov.mass.players.all_players())
+
+    calls: list[tuple[str, int]] = []
+
+    async def _fake_volume_set(mass, player_id, level):
+        calls.append((player_id, level))
+        return True
+
+    import ma_api
+
+    ma_api.volume_set = _fake_volume_set
+    timevol_mod.note_playing("ap1")  # играл только что
+    assert timevol_mod.played_recently("ap1") is True
+    assert asyncio.run(timevol_mod.apply_for_player(ctx, "ap1")) is False, (
+        "играл ≤5 мин назад — включается на текущей громкости"
+    )
+    assert calls == [] and prov.mass.players.get_player("ap1").volume_level == 10
+
+
+def test_apply_repeats_after_recent_window_manually_expired() -> None:
+    """После успешного применения активность записана: пока она «свежая»,
+    повторное включение не меняет громкость (имитация: ручная смена громкости
+    сразу после включения сохраняется при переподключении в течение 5 мин)."""
+    timevol_mod._LAST_PLAY.clear()
+    target = expected_volume(parse_timevol("22:3,08:5"))
+    prov = _provider([_FakePlayer("ap1", "HomePod2", volume=target + 7)])
+    prov.mass.config.store["timevol_ap1"] = "22:3,08:5"
+    prov.mass.config.store["timevol_on"] = "true"
+    ctx = _FakeCtx(prov, prov.mass.players.all_players())
+
+    calls: list[tuple[str, int]] = []
+
+    async def _fake_volume_set(mass, player_id, level):
+        calls.append((player_id, level))
+        mass.players.get_player(player_id).volume_level = level
+        return True
+
+    import ma_api
+
+    ma_api.volume_set = _fake_volume_set
+    assert asyncio.run(timevol_mod.apply_for_player(ctx, "ap1")) is True
+    # пользователь вручную сделал громче (не через мост) и переподключился
+    prov.mass.players.get_player("ap1").volume_level = target + 5
+    assert asyncio.run(timevol_mod.apply_for_player(ctx, "ap1")) is False, (
+        "играл только что — ручная громкость сохраняется"
+    )
+    assert prov.mass.players.get_player("ap1").volume_level == target + 5
+    # «прошло больше 5 минут» — вручную протухаем метку и пресет применяется
+    timevol_mod._LAST_PLAY["ap1"] -= timevol_mod.RECENT_PLAY_WINDOW_S + 1
+    assert asyncio.run(timevol_mod.apply_for_player(ctx, "ap1")) is True
+    assert calls == [("ap1", target), ("ap1", target)]
+
+
 def test_apply_on_play_skips_without_schedule_or_equal() -> None:
     """Нет расписания / громкость уже на пресете — без установки."""
+    timevol_mod._LAST_PLAY.clear()
     preset = expected_volume(parse_timevol("22:3,08:5"))  # зависит от часа
     prov = _provider([
         _FakePlayer("ap_none", "HomePod2", volume=10),
