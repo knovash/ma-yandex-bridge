@@ -30,6 +30,32 @@ CONTAINER=music-assistant-server ./install.sh
 - ⚠️ Обновление Music Assistant перезаписывает venv — после апгрейда просто
   снова запусти `install.sh`.
 
+## 🔄 Обновление плагина
+
+```bash
+cd ~/ma-yandex-bridge
+git pull
+CONTAINER=music-assistant-server ./install.sh
+```
+
+- `git clone` **не обновляет** существующую папку (упадёт с «already
+  exists», а `install.sh` поставит старую версию из клона). Поэтому сначала
+  `git pull` внутри папки, либо клонировать заново начисто:
+
+```bash
+cd ~
+rm -rf ma-yandex-bridge
+git clone https://github.com/knovash/ma-yandex-bridge.git
+cd ma-yandex-bridge
+CONTAINER=music-assistant-server ./install.sh
+```
+
+- Проверка версии клона: `git log --oneline -1` — последний коммит ветки
+  `main` на GitHub.
+- Настройки (токен, комнаты, cookies) живут в MA и обновлением плагина не
+  затрагиваются.
+- `install.sh --no-restart` — обновить без рестарта контейнера.
+
 ## Настройка после установки
 
 1. UI MA → Настройки → Провайдеры → **MA Yandex bridge** → **Settings**
