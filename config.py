@@ -119,7 +119,7 @@ REMOTE_VOLUME_STEP_DEFAULT = 3
 # «Время-Громкость» (паритет Player.schedule sa_client): per-player ключ
 # timevol_<player_id> = строка «22:3,08:5» (час:громкость, пресеты по интервалам
 # времени); RAW timevol_on — глобальный тумблер (кнопка под таблицей на General:
-# выкл = фича заблокирована для всех плееров, цикл раз в минуту не применяется).
+# выкл = фича заблокирована для всех плееров, пресет не ставится при включении).
 CONF_TIMEVOL_PLAYER_PREFIX = "timevol_"
 TIMEVOL_ON_RAW = "timevol_on"
 

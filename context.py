@@ -16,6 +16,7 @@ from typing import TYPE_CHECKING
 
 try:
     from . import ma_api
+    from . import timevol as timevol_mod
     from .config import (
         BUTTONS_UNSUPPORTED,
         channel_source,
@@ -24,6 +25,10 @@ try:
     )
 except ImportError:  # standalone-загрузка модуля по файлу (tests, scripts/local_run.py)
     import ma_api  # type: ignore[no-redef]
+    try:
+        import timevol as timevol_mod  # type: ignore[no-redef]
+    except ImportError:  # харнессы по файлу (tests/test_channel_radio) без sys.path
+        timevol_mod = None  # type: ignore[no-redef]
     try:
         from config import (  # type: ignore[no-redef]
             BUTTONS_UNSUPPORTED,
@@ -305,6 +310,10 @@ class MassBridgeContext(BridgeContext):
                     value = max(1, min(100, cur + int(value or 0)))
                 return await ma_api.volume_set(self.mass, player_id, int(value))
             if instance == "channel":
+                # включение воспроизведения каналом: пресет «Время-Громкость»
+                # (wake sa_client — громкость по времени при включении)
+                if timevol_mod is not None:
+                    await timevol_mod.apply_for_player(self, player_id)
                 source = channel_source(getattr(self.provider, "channel_source", None))
                 order_by = radio_order_key(getattr(self.provider, "radio_order", None))
                 if relative:
@@ -368,6 +377,11 @@ class MassBridgeContext(BridgeContext):
                     # избранного».
                     source = channel_source(getattr(self.provider, "channel_source", None))
                     order_by = radio_order_key(getattr(self.provider, "radio_order", None))
+                    # включение плеера: перед стартом — пресет «Время-
+                    # Громкость» (wake sa_client); при group НЕ ставим —
+                    # громкостью управляет лидер группы
+                    if timevol_mod is not None:
+                        await timevol_mod.apply_for_player(self, player_id)
                     return await ma_api.play_or_first_favorite(
                         self.mass, player_id, source=source, order_by=order_by
                     )
