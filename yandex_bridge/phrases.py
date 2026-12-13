@@ -1856,9 +1856,17 @@ async def _room_command(ctx, action: str, room: str | None, value: str | None) -
         st = ma_api.player_state(mass, pid)
         if st["playback"] == "playing":
             return "MA: пауза" if await ma_api.pause(mass, pid) else "ERROR ma pause"
-        return "MA: играем" if await ma_api.play(mass, pid) else "ERROR ma play"
+        return "MA: играем" if await ma_api.play_or_first_favorite(
+            mass, pid,
+            source=channel_source(getattr(ctx.provider, "channel_source", None)),
+            order_by=radio_order_key(getattr(ctx.provider, "radio_order", None)),
+        ) else "ERROR ma play"
     if action == "play":
-        return "MA: играем" if await ma_api.play(mass, pid) else "ERROR ma play"
+        return "MA: играем" if await ma_api.play_or_first_favorite(
+            mass, pid,
+            source=channel_source(getattr(ctx.provider, "channel_source", None)),
+            order_by=radio_order_key(getattr(ctx.provider, "radio_order", None)),
+        ) else "ERROR ma play"
     if action == "pause":
         return "MA: пауза" if await ma_api.pause(mass, pid) else "ERROR ma pause"
     if action == "next":

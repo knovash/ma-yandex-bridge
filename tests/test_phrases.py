@@ -162,8 +162,9 @@ class _FakeMusic:
 
 
 class _FakeQueue:
-    def __init__(self, current_item) -> None:
+    def __init__(self, current_item=None, items=None) -> None:
         self.current_item = current_item
+        self.items = list(items or [])
 
 
 class _FakeQueueItem:
@@ -599,6 +600,42 @@ def test_unknown_action() -> None:
     _, ctx = _search_ctx()
     text = asyncio.run(handle_phrase(ctx, {"action": "favorites_add", "room": "Душ"}))
     assert text == "ERROR unknown action: favorites_add"
+
+
+def test_turn_on_empty_queue_plays_first_favorite() -> None:
+    """«включи музыку» при ПУСТОЙ очереди → первое из избранного радио
+    (владелец 2026-12-13: «плейлист пустой — включать первое из избранного»;
+    источник = Favorite Radio stations / Shortcuts, как каналы УДЯ 1–9)."""
+    mass = _FakeMass(
+        [_FakePlayer("p1", "Душ-спикер")],
+        favorites={"radios": [_FakeTrack("Европа Плюс", "radio://europa")]},
+    )
+    text = asyncio.run(handle_phrase(_ctx(mass), {"action": "play", "room": "Душ"}))
+    assert text == "MA: играем"
+    assert mass.player_queues.played == [("p1", "radio://europa")]
+
+
+def test_turn_on_queue_not_empty_just_plays() -> None:
+    """Очередь комнаты есть → обычный play (продолжение), избранное не трогаем."""
+    mass = _FakeMass(
+        [_FakePlayer("p1", "Душ-спикер")],
+        favorites={"radios": [_FakeTrack("Европа Плюс", "radio://europa")]},
+    )
+    mass.player_queues.queue = _FakeQueue(
+        current_item=_FakeQueueItem("Трек"), items=[_FakeQueueItem("Трек")]
+    )
+    text = asyncio.run(handle_phrase(_ctx(mass), {"action": "play", "room": "Душ"}))
+    assert text == "MA: играем"
+    assert mass.player_queues.played == [], "очередь не пуста — play_media не зовём"
+    assert mass.players.play_calls == ["p1"]
+
+
+def test_turn_on_no_favorites_falls_back_to_play() -> None:
+    """Избранного/shortcut'ов нет → фолбэк: обычный play (старое поведение)."""
+    mass = _FakeMass([_FakePlayer("p1", "Душ-спикер")])
+    text = asyncio.run(handle_phrase(_ctx(mass), {"action": "play", "room": "Душ"}))
+    assert text == "MA: играем", "фолбэк: обычный play"
+    assert mass.players.play_calls == ["p1"]
 
 
 if __name__ == "__main__":

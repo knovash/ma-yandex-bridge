@@ -168,6 +168,39 @@ async def play(mass: MusicAssistant, player_id: str) -> bool:
         return False
 
 
+async def play_or_first_favorite(
+    mass: MusicAssistant, player_id: str,
+    source: str = "favorite_radios", order_by: str = "sort_name",
+) -> bool:
+    """Включить (УДЯ on_off on=true, «включи музыку»): очередь комнаты
+    НЕ пуста → cmd_play (продолжить очередь); очередь ПУСТАЯ → ПЕРВАЯ
+    запись избранного (избранное радио или shortcuts — тот же источник,
+    что каналы УДЯ 1–9). Владелец 2026-12-13: «плейлист пустой —
+    включать первое из избранного»."""
+    try:
+        queue = mass.player_queues.get_active_queue(player_id)
+    except Exception as exc:  # noqa: BLE001
+        LOGGER.debug("get_active_queue(%s) failed: %s", player_id, exc)
+        queue = None
+    if queue is not None and list(getattr(queue, "items", []) or []):
+        return await play(mass, player_id)
+    items = await channel_list(mass, source=source, order_by=order_by, limit=1)
+    if not items:
+        LOGGER.warning(
+            "play_or_first_favorite: избранное (%s) пусто — обычный play", source
+        )
+        return await play(mass, player_id)
+    uri = getattr(items[0], "uri", "") or ""
+    name = getattr(items[0], "name", uri)
+    if not uri:
+        LOGGER.warning("play_or_first_favorite: у «%s» нет uri", name)
+        return False
+    LOGGER.info(
+        "queue пуста → первое из избранного [%s]: %s (%s)", source, name, uri
+    )
+    return await play_media(mass, player_id, uri)
+
+
 async def pause(mass: MusicAssistant, player_id: str) -> bool:
     """Пауза (УДЯ: on_off on=false)."""
     try:
