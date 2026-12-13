@@ -6,7 +6,7 @@
   "stage": "beta",
   "codeowners": ["@knovash"],
   "provides": [],
-  "requirements": ["websockets>=12,<16"],
+  "requirements": ["websockets>=12,<16", "asyncssh>=2"],
   "documentation": "https://github.com/knovash/ma-yandex-bridge"
 }
 
