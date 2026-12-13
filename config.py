@@ -123,6 +123,11 @@ REMOTE_VOLUME_STEP_DEFAULT = 3
 CONF_TIMEVOL_PLAYER_PREFIX = "timevol_"
 TIMEVOL_ON_RAW = "timevol_on"
 
+# дефолтное расписание — как поле по умолчанию Player.schedule в sa_client
+# (Player.java: {0:10, 7:15, 9:20, 20:15, 22:5}); назначается ВСЕМ плеерам
+# без явного ключа timevol_<player_id>, пустое поле на General = вернуть дефолт
+TIMEVOL_DEFAULT = "0:10,7:15,9:20,20:15,22:5"
+
 
 def player_buttons_key(player_id: str) -> str:
     """config-ключ флага «Действия» плеера: buttons_<player_id>."""
