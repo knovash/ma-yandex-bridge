@@ -1155,6 +1155,77 @@ def test_provider_factory_reset_clears_login_and_bindings() -> None:
     )
 
 
+def test_stations_password_banner_missing() -> None:
+    """«обновить всё» без ssh-пароля → красный баннер над выводом (владелец
+    2026-12-13: без пароля опрос «формальный», mac/sn/фичи не заполняются)."""
+    provider = _FakeProviderForPages()
+
+    async def fake_round(only: str = "") -> str:
+        return "ошибка: не задан ssh-пароль (форма внизу страницы)"
+
+    mgr = types.SimpleNamespace(
+        last_round_at="21:04", last_scan_at="", last_scan_rows=[],
+        run_round=fake_round,
+    )
+    srv = _server(_FakeCtx(provider=provider, players=[]))
+    srv.stations_mgr = mgr
+    page = asyncio.run(srv._handle_stations(
+        _FakeRequest({"op": "updall", "ip": ""}, method="POST"))).text
+    assert "Задай ssh-пароль root станций (форма внизу страницы)" in page
+    assert "без пароля mac/sn/фичи/пульты" in page
+
+
+def test_stations_password_banner_wrong() -> None:
+    """Пароль задан, но станция отвечает Permission denied → баннер «неверный»."""
+    provider = _FakeProviderForPages()
+
+    async def fake_round(only: str = "") -> str:
+        return "SSH ERROR: Permission denied"
+
+    mgr = types.SimpleNamespace(
+        last_round_at="21:04", last_scan_at="", last_scan_rows=[],
+        run_round=fake_round,
+    )
+    srv = _server(_FakeCtx(provider=_FakeProviderForPages(), players=[]))
+    srv.stations_mgr = mgr
+    import json as _json
+
+    class _Prov(_FakeProviderForPages):
+        def stations_raw(self) -> str:
+            return _json.dumps({"stations": [], "sshPassword": "1234"})
+
+    srv.ctx.provider = _Prov()
+    page = asyncio.run(srv._handle_stations(
+        _FakeRequest({"op": "updall", "ip": ""}, method="POST"))).text
+    assert "пароль, похоже, неверный" in page
+
+
+def test_stations_no_banner_on_success() -> None:
+    """Пароль задан, опрос прошёл без ошибок → баннера нет."""
+    provider = _FakeProviderForPages()
+
+    async def fake_round(only: str = "") -> str:
+        return "станция 192.168.1.105: mac=aa sn=123 комната=Гостиная"
+
+    mgr = types.SimpleNamespace(
+        last_round_at="21:04", last_scan_at="", last_scan_rows=[],
+        run_round=fake_round,
+    )
+    srv = _server(_FakeCtx(provider=_FakeProviderForPages(), players=[]))
+    srv.stations_mgr = mgr
+    import json as _json
+
+    class _Prov(_FakeProviderForPages):
+        def stations_raw(self) -> str:
+            return _json.dumps({"stations": [], "sshPassword": "1234"})
+
+    srv.ctx.provider = _Prov()
+    page = asyncio.run(srv._handle_stations(
+        _FakeRequest({"op": "updall", "ip": ""}, method="POST"))).text
+    assert "password_problem" not in page
+    assert "Задай ssh-пароль" not in page and "неверный" not in page
+
+
 if __name__ == "__main__":
     main()
 
