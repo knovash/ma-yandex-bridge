@@ -326,6 +326,7 @@ class PhraseServer:
         app.router.add_post("/ya_qr_code", self._handle_ya_qr_code)
         app.router.add_post("/ya_cookies_save", self._handle_ya_cookies_save)
         app.router.add_get("/", self._handle_root)
+        app.router.add_post("/factory_reset", self._handle_factory_reset)
         app.router.add_get("/command_table", self._handle_command_table)
         app.router.add_get("/commands", self._handle_commands)
         app.router.add_get("/btremote", self._handle_btremote)
@@ -410,7 +411,8 @@ class PhraseServer:
         except (TypeError, ValueError):
             return {}
 
-    async def _handle_root(self, request: web.Request) -> web.Response:
+    async def _handle_root(self, request: web.Request,
+                           reset_note: str = "") -> web.Response:
         """GET / — страница статуса: Yandex-логин, облако, комнаты, плееры MA."""
         provider = getattr(self.ctx, "provider", None)
         token = ""
@@ -501,9 +503,42 @@ class PhraseServer:
 <tr><td><b>Раз Два подключен</b></td><td>{razdva_cell}</td></tr>
 <tr><td><b>Комнаты УДЯ</b></td><td>{rooms_cell}</td></tr>
 <tr><td><b>Плееры MA</b></td><td>{self._players_html(yandex_rooms, iot_devices)}</td></tr>
-</table>""",
+</table>{reset_note}
+<form method='POST' action='/factory_reset' style='margin-top:10px'>
+ <button class='btn'>Полный сброс данных</button>
+</form>""",
         )
         return web.Response(text=page, content_type="text/html")
+
+    async def _handle_factory_reset(self, request: web.Request) -> web.Response:
+        """POST /factory_reset — двухшаговый полный сброс данных моста
+        (dialogs: логин, cookies, привязки, кнопки, tasker →
+        provider.factory_reset). Без confirm — только предупреждение."""
+        form = await request.post()
+        provider = getattr(self.ctx, "provider", None)
+        if str(form.get("confirm") or "") != "1":
+            note = (
+                "<p style='color:#c00'><b>Сбросить все данные?</b> Будут удалены: "
+                "логин в Яндекс, cookies, привязки комнат и станций к навыку, "
+                "кнопки-действия, настройки Tasker. Плееры MA не затрагиваются."
+                "</p><form method='POST' action='/factory_reset'>"
+                "<input type='hidden' name='confirm' value='1'>"
+                "<button class='btn'>Подтвердить полный сброс</button></form>"
+            )
+            return await self._handle_root(request, reset_note=note)
+        if provider is None or not callable(getattr(provider, "factory_reset", None)):
+            note = "<p style='color:#c00'>сброс недоступен (нет провайдера)</p>"
+            return await self._handle_root(request, reset_note=note)
+        try:
+            await provider.factory_reset()
+            note = (
+                "<p style='color:green'><b>Данные сброшены.</b> Выполните "
+                "«Логин в яндекс» для повторного подключения.</p>"
+            )
+        except Exception as exc:  # noqa: BLE001
+            LOGGER.warning("factory_reset: %s", exc)
+            note = f"<p style='color:#c00'>ошибка сброса: {html_mod.escape(str(exc))}</p>"
+        return await self._handle_root(request, reset_note=note)
 
 
     async def _handle_commands(self, request: web.Request) -> web.Response:

@@ -182,6 +182,7 @@ class _FakeProvider:
         self.buttons_calls: list[tuple[str, bool]] = []
         self.toggles_calls: list[list[str]] = []
         self.ya_cookies_calls: list[str] = []
+        self.reset_calls: list[bool] = []
 
     def get_config_value(self, key: str, default=None):
         return self._token if key == "cloud_token" else default
@@ -227,6 +228,15 @@ class _FakeProvider:
         self.ya_cookies_calls.append(cookies)
         self._ya_cookies = cookies
         return cookies
+
+    async def factory_reset(self) -> None:
+        """Паритет provider.factory_reset: очистка данных моста."""
+        self.reset_calls.append(True)
+        self._token = ""
+        self._by_pid.clear()
+        self._buttons_by_pid.clear()
+        self._buttons_enabled = []
+        self._ya_cookies = ""
 
 
 class _FakeCtx:
@@ -1091,6 +1101,58 @@ def test_root_page_razdva_not_connected_hint() -> None:
     page = asyncio.run(_server(ctx)._handle_root(_FakeRequest())).text
     assert "неподключено" in page
     assert "«Что играет» или «Это комната (название комнаты)»" in page
+
+
+def test_factory_reset_two_step() -> None:
+    """POST /factory_reset: 1-й вызов — только подтверждение (данные целы),
+    2-й (confirm=1) — provider.factory_reset вызван, статусы «не подключено»."""
+    provider = _FakeProvider(token="tok", by_pid={"p1": "Гостиная"})
+    srv = _server(_FakeCtx(provider=provider, players=[]))
+    p1 = asyncio.run(srv._handle_factory_reset(_FakeRequest())).text
+    assert "Сбросить все данные?" in p1 and "Подтвердить полный сброс" in p1
+    assert "Данные сброшены" not in p1
+    assert provider.reset_calls == [], "без confirm данные не трогаем"
+    p2 = asyncio.run(srv._handle_factory_reset(_FakeRequest({"confirm": "1"}))).text
+    assert "Данные сброшены" in p2
+    assert provider.reset_calls == [True]
+    p3 = asyncio.run(srv._handle_root(_FakeRequest())).text
+    assert "Логин в яндекс" in p3, "после сброса — не залогинен"
+    assert "неподключено" in p3, "привязки станций очищены"
+
+
+def test_provider_factory_reset_clears_login_and_bindings() -> None:
+    """provider.factory_reset: entry/RAW ключи логина и привязок обнулены,
+    рантайм-uid сброшен, WS-коннектор остановлен, плееры не тронуты."""
+    provider = _provider([_FakePlayer("p1", "Душ")])
+    seed = {
+        "cloud_token": "tok", "yandex_uid": "123", "ya_cookies": "c=1",
+        "rooms": "Душ:p1", "alice_rooms": '{"a": "Гостиная"}',
+        "buttons": "Дальше", "skill_id": "x",
+        "room_p1": "Душ", "buttons_p1": "true", "ma_hidden": '["p1"]',
+        "tasker_ip": "1.2.3.4", "tasker_port": "1821",
+        "tasker_hidden": '["p1"]', "stations": "[]",
+    }
+    for k, v in seed.items():
+        provider._update_config_value(k, v, immediate=True)
+    provider.id_gen_uid = "123"
+
+    stopped: list[bool] = []
+
+    class _Conn:
+        async def stop(self) -> None:
+            stopped.append(True)
+
+    provider._connector = _Conn()
+    asyncio.run(provider.factory_reset())
+
+    store = provider.mass.config.store
+    for k in seed:
+        assert not str(store.get(k, "")).strip(), f"{k} не очищен"
+    assert provider.id_gen_uid == ""
+    assert provider._connector is None and stopped == [True]
+    assert [p.player_id for p in provider.mass.players.all_players()] == ["p1"], (
+        "плееры MA не затрагиваются"
+    )
 
 
 if __name__ == "__main__":
