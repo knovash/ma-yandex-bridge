@@ -67,7 +67,6 @@ try:
         BUTTONS_ALL,
         BUTTONS_DEFAULT,
         BUTTONS_JAVA_KEYS,
-        BUTTONS_UNSUPPORTED,
         CHANNEL_SOURCES,
         CONF_CLOUD_TOKEN,
         CONF_CLOUD_URL,
@@ -105,7 +104,6 @@ except ImportError:  # standalone-загрузка модуля по файлу 
         BUTTONS_ALL,
         BUTTONS_DEFAULT,
         BUTTONS_JAVA_KEYS,
-        BUTTONS_UNSUPPORTED,
         CHANNEL_SOURCES,
         CONF_CLOUD_TOKEN,
         CONF_CLOUD_URL,
@@ -158,7 +156,6 @@ PAGE_TABS = (
     ("/settings_buttons", "Кнопки действия"),
     ("/tasker", "Tasker"),
     ("/stations", "root Ястанции"),
-    ("/commands", "Свои команды"),
     ("/btremote", "BT remote"),
     ("/ya_cookies", "Cookies"),
     ("/razdva", "Раз Два"),
@@ -270,32 +267,6 @@ h3{{margin:4px 0 12px}} small{{color:#888}}
 </div></body></html>"""
 
 
-def _cmd_row(phrase: str, action: str, what: str) -> str:
-    """Строка таблицы «Свои команды»: фраза | action /cmd | описание."""
-    return (
-        f"<tr><td>{html_mod.escape(phrase)}</td>"
-        f"<td><code>{html_mod.escape(action)}</code></td>"
-        f"<td>{html_mod.escape(what)}</td></tr>"
-    )
-
-
-def _toggle_field(name: str, on: bool, note: str = "") -> str:
-    """Активный тумблер кнопки-действия (renderForm SettingsBase sa_client:
-    legend = имя кнопки, select name=<java-ключ ToggleButton>, серый ключ)."""
-    java_key = BUTTONS_JAVA_KEYS.get(name, name)
-    sel_on = " selected" if on else ""
-    sel_off = "" if on else " selected"
-    return (
-        "<fieldset>"
-        f"<legend><b>{html_mod.escape(name)}</b>{note}</legend>"
-        f"<select name=\"{html_mod.escape(java_key)}\">"
-        f"<option value=\"true\"{sel_on}>вкл</option>"
-        f"<option value=\"false\"{sel_off}>выкл</option></select> "
-        f"<span style=\"font-size:0.8em;color:gray;\">{html_mod.escape(java_key)}</span>"
-        "</fieldset><br>"
-    )
-
-
 class PhraseServer:
     """aiohttp-сервер /cmd внутри MA ( host-network → станции бьют напрямую)."""
 
@@ -328,7 +299,6 @@ class PhraseServer:
         app.router.add_get("/", self._handle_root)
         app.router.add_post("/factory_reset", self._handle_factory_reset)
         app.router.add_get("/command_table", self._handle_command_table)
-        app.router.add_get("/commands", self._handle_commands)
         app.router.add_get("/btremote", self._handle_btremote)
         app.router.add_get("/btreceiver", self._handle_btreceiver)
         app.router.add_post("/btremote", self._handle_btremote)
@@ -546,79 +516,6 @@ class PhraseServer:
             note = f"<p style='color:#c00'>ошибка сброса: {html_mod.escape(str(exc))}</p>"
         return await self._handle_root(request, reset_note=note)
 
-
-    async def _handle_commands(self, request: web.Request) -> web.Response:
-        """GET /commands — справочник «Свои команды Алисы» (фича localcommands
-        рутованных станций: фраза перехватывается на колонке → GET /cmd).
-        Пока только справка, без настроек."""
-        rows = "".join(
-            _cmd_row(phrase, action, what)
-            for phrase, action, what in (
-                ("«музыка»", "toggle_music", "включить/выключить музыку комнаты (тумблер)"),
-                ("«включи музыку»", "play", "играть на плеере комнаты"),
-                ("«пауза»", "pause", "пауза плеера комнаты"),
-                ("«дальше»", "next", "следующий трек плейлиста"),
-                ("«назад»", "prev", "предыдущий трек"),
-                ("«что играет»", "whats_playing_text", "голосовой ответ, что играет в комнате"),
-                ("«переключи сюда»", "switch_here", "перенести играющую музыку в комнату колонки"),
-                (
-                    "«переключи музыку в/на X»",
-                    "switch_room",
-                    "перенести музыку в комнату X (комната УДЯ или имя плеера, нечётко)",
-                ),
-                (
-                    "«(включи) спотифай X»",
-                    "spotify_artist",
-                    "включить исполнителя X на плеере комнаты («включи» необязательно)",
-                ),
-                (
-                    "«найди X»",
-                    "find_artist",
-                    "включить исполнителя X (поиск по всей библиотеке MA), «найди» можно опустить",
-                ),
-                (
-                    "«найди файл (на диске) X»",
-                    "find_file",
-                    "поиск ТОЛЬКО по файлам на подключённых локальных дисках",
-                ),
-                (
-                    "«какая громкость»",
-                    "volume_get",
-                    "текущая громкость плеера комнаты",
-                ),
-                (
-                    "«колонка Y в комнате X»",
-                    "bind_player",
-                    "привязать плеер/колонку Y к комнате станции",
-                ),
-                (
-                    "«(включи) спотифай X альбом/трек/плейлист Y»",
-                    "spotify_album / spotify_track / spotify_playlist",
-                    "поиск и включение альбома/трека/плейлиста",
-                ),
-                (
-                    "«(включи) радио X»",
-                    "radio_station",
-                    "найти в Radio станцию X и включить на плеере комнаты "
-                    "(«включи» необязательно; ответ озвучивается)",
-                ),
-                ("«избранное X»", "favorite_name", "закладка Избранного MA по названию (нечётко)"),
-            )
-        )
-        inner = (
-            "<fieldset><legend><b>Свои команды Алисы</b></legend>"
-            "<p>Фразы распознаются на самой колонке (рут-станция перехватывает локальное "
-            "распознавание) — срабатывают быстрее ответа облака и работают без подписок. "
-            "Действуют на плеер комнаты, в которой стоит колонка (как в УДЯ), ответ "
-            "озвучивается станцией.</p>"
-            "<table border=1 cellpadding=4 cellspacing=0 style=\"width:100%\">"
-            "<tr><th>Фраза (сказать Алисе)</th><th>action /cmd</th><th>Что делает</th></tr>"
-            f"{rows}</table></fieldset>"
-        )
-        return web.Response(
-            text=_page_shell("/commands", "Свои команды Алисы", inner),
-            content_type="text/html",
-        )
 
     async def _handle_command_table(self, request: web.Request) -> web.Response:
         """GET /command_table — справочник команд, 1:1 как comparison_commands.xlsx
@@ -900,25 +797,24 @@ class PhraseServer:
         «Действия» (General → колонка «Действия»).
         """
         enabled = set(self._buttons_enabled_state())
-        fields = []
-        for name in BUTTONS_ALL:
-            mark = ""
-            if name in BUTTONS_UNSUPPORTED:
-                mark = " <small style='color:#888'>(пока без исполнения: нет голосового канала / LMS-пульта)</small>"
-            fields.append(_toggle_field(name, name in enabled, mark))
+        rows = "".join(
+            f"<label style='display:block;margin:4px 0'>"
+            f"<input type='checkbox' name=\"{html_mod.escape(BUTTONS_JAVA_KEYS[name])}\" "
+            f"value=\"true\"{' checked' if name in enabled else ''}> "
+            f"{html_mod.escape(name)} — вкл/выкл</label>"
+            for name in BUTTONS_ALL
+        )
         inner = (
-            "<fieldset><legend><b>Как это работает</b></legend>"
-            "<p>Для каждой комнаты с включённой опцией <b>«Действия»</b> "
-            "(страница <a href='/'>Настройки</a>, колонка «Действия» таблицы "
-            "плееров) создаются УДЯ-устройства с именами включённых тумблеров "
-            "(«Переключи сюда», «Дальше», …). Устройство появляется в "
-            "приложении Яндекса после <b>«Обновить список устройств»</b>; "
-            "«Включи Дальше в Спальне» / нажатие кнопки в УДЯ исполняет "
-            "действие на плеере комнаты.</p></fieldset>"
+            "<fieldset><legend><b>Устройства-Действия</b></legend>"
+            "<p>Галочка = кнопка создаётся в комнатах, где у плеера включена "
+            "опция «Действия» (General, колонка «Действия»). В приложении "
+            "Яндекса устройства появляются после <b>«Обновить список "
+            "устройств»</b>; «Включи Дальше в Спальне» / нажатие кнопки в УДЯ "
+            "исполняет действие на плеере комнаты.</p>"
             "<form method='POST' action='/settings_buttons_save'>"
-            + "".join(fields)
-            + "<button type='submit' class='btn'>Сохранить все</button>"
-            "</form>"
+            + rows
+            + "<br><button type='submit' class='btn'>Сохранить все</button>"
+            "</form></fieldset>"
         )
         return web.Response(
             text=_page_shell("/settings_buttons", "Устройства-Действия", inner),

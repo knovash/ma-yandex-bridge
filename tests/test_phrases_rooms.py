@@ -613,7 +613,6 @@ def test_page_shell_tabs_on_all_pages() -> None:
     )
     pages = {
         "/": asyncio.run(srv._handle_root(_FakeRequest())).text,
-        "/commands": asyncio.run(srv._handle_commands(_FakeRequest())).text,
         "/btremote": asyncio.run(srv._handle_btremote(_FakeRequest())).text,
         "/stations": asyncio.run(srv._handle_stations(_FakeRequest())).text,
         "/tasker": asyncio.run(srv._handle_tasker(_FakeRequest())).text,
@@ -629,7 +628,6 @@ def test_page_shell_tabs_on_all_pages() -> None:
             ("/settings_buttons", "Кнопки действия"),
             ("/tasker", "Tasker"),
             ("/stations", "root Ястанции"),
-            ("/commands", "Свои команды"),
             ("/btremote", "BT remote"),
             ("/ya_cookies", "Cookies"),
             ("/razdva", "Раз Два"),
@@ -638,25 +636,6 @@ def test_page_shell_tabs_on_all_pages() -> None:
             assert f'href="{href}">{title}</a>' in page
     for href, page in pages.items():
         assert f'class="lms-tab active" href="{href}"' in page, href
-
-
-def test_commands_page_lists_localcommands() -> None:
-    """«Свои команды» — таблица localcommands: фраза / action / что делает."""
-    srv = _server(_FakeCtx(provider=None, players=[]))
-    page = asyncio.run(srv._handle_commands(_FakeRequest())).text
-    assert "<th>Фраза (сказать Алисе)</th>" in page
-    for action in (
-        "toggle_music",
-        "next",
-        "whats_playing_text",
-        "switch_here",
-        "switch_room",
-        "spotify_artist",
-        "find_artist",
-        "find_file",
-        "favorite_name",
-    ):
-        assert f"<code>{action}</code>" in page, f"action {action} в таблице команд"
 
 
 def test_btremote_page_lists_keys() -> None:
@@ -704,9 +683,9 @@ def test_tasker_page_live_settings() -> None:
 
 
 def test_buttons_page_live_toggles() -> None:
-    """«Устройства-Действия» — живые тумблеры SettingsButtons: 8 select'ов
-    с java-ключами ToggleButton, значения по умолчанию как в java-enum,
-    форма сохранения есть, заглушки/disabled больше нет."""
+    """«Устройства-Действия» — упрощённый дизайн: все 8 кнопок в ОДНОМ
+    фрейме чекбоксами «Имя — вкл/выкл» (java-ключ только в name),
+    дефолты как в java-enum, форма сохранения, без заглушек/disabled."""
     provider = _FakeProvider()
     srv = _server(_FakeCtx(provider=provider, players=[]))
     page = asyncio.run(srv._handle_buttons(_FakeRequest())).text
@@ -714,6 +693,11 @@ def test_buttons_page_live_toggles() -> None:
     assert "<button type='submit' class='btn'>Сохранить все</button>" in page
     assert "Страница-заглушка" not in page, "страница больше не заглушка"
     assert " disabled" not in page
+    for name in (
+        "Переключи сюда", "Что играет", "Дальше", "Назад",
+        "Отдельно", "Вместе", "Повтор", "Рандом",
+    ):
+        assert f"> {name} — вкл/выкл</label>" in page, name
     for java_key in (
         "TOGGLE_BUTTON_SWITCH_HERE",
         "TOGGLE_BUTTON_WHAT_PLAYS",
@@ -724,7 +708,7 @@ def test_buttons_page_live_toggles() -> None:
         "TOGGLE_BUTTON_REPEAT",
         "TOGGLE_BUTTON_SHUFFLE",
     ):
-        assert f"name=\"{java_key}\"" in page, java_key
+        assert f'name="{java_key}"' in page, java_key
     for gone in (
         "TOGGLE_BUTTON_WHERE_REMOTE",
         "TOGGLE_BUTTON_CONNECT_REMOTE",
@@ -737,17 +721,16 @@ def test_buttons_page_live_toggles() -> None:
     ):
         assert gone not in page, f"удалённая кнопка {gone} не должна рендериться"
     # дефолты: 7 вкл (java SWITCH_HERE..SHUFFLE), 1 выкл (WHAT_PLAYS)
-    assert page.count('value="true" selected') == 7
-    assert page.count('value="false" selected') == 1
-    assert "Переключи сюда" in page
+    assert page.count("checked") == 7
+    assert "вкл/выкл" in page
     assert "Обновить список устройств" in page, "подсказка как увидеть кнопки в УДЯ"
     # значения читаются из провайдера, не из константы
     provider2 = _FakeProvider(buttons_enabled=["Что играет"])
     page2 = asyncio.run(
         _server(_FakeCtx(provider=provider2, players=[]))._handle_buttons(_FakeRequest())
     ).text
-    assert page2.count('value="true" selected') == 1
-    assert page2.count('value="false" selected') == 7
+    assert page2.count("checked") == 1
+    assert "Что играет — вкл/выкл" in page2
 
 
 def test_command_table_page_matches_excel() -> None:
@@ -1043,7 +1026,8 @@ def main() -> None:
         t()
     print(
         f"OK: {len(tests)} тестов (:8888 — 9 закладок: Настройки/Кнопки действия/"
-        "Tasker/root Ястанции/Свои команды/BT remote/Cookies/История голосовых запросов) прошли"
+        "Tasker/root Ястанции/BT remote/Cookies/Раз Два/Таблица команд/"
+        "История голосовых запросов) прошли"
     )
 
 
