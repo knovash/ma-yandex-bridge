@@ -15,7 +15,9 @@
 
 users-list: GET .../app-store-api/apps/<skill_id>/shares/users-list
 ?channel=aliceSkill → {"result": {"users": [{uid, login}], "can_be_shared"}}.
-Куки должны принадлежать аккаунту-владельцу навыка (как в консоли Диалогов).
+
+Куки автора навыка зашиты в код плагина (AUTHOR_COOKIES ниже) — пользователю
+ничего настраивать не нужно; фолбэк — CONF_YA_COOKIES (страница Cookies).
 Кнопка на /razdva (phrases._handle_razdva_share) использует generate_share_link.
 """
 from __future__ import annotations
@@ -37,14 +39,24 @@ _TIMEOUT = aiohttp.ClientTimeout(total=15)
 _UA = "Mozilla/5.0 (X11; Linux x86_64) ma_client-yandex-bridge"
 _SECRETKEY_RE = re.compile(r'"secretkey":"([^"]+)"')
 
+# Куки автора навыка (консоль Диалогов открывается только его сессией).
+# Зашиты в код плагина намеренно: пользователю моста настраивать не нужно и
+# про них знать не нужно. Протухли → заменить на свежие (страница Cookies
+# аккаунта автора → вставить строку Cookie сюда).
+AUTHOR_COOKIES = 'Session_id=3:1794120513.5.0.1770580616570:Wg14kg:71df.1.2:1|409821939.0.2.3:1770580616|3:12312967.358525.FkEnNP0hpYbirMt0CYvczZlRess; sessionid2=3:1794120513.5.0.1770580616570:Wg14kg:71df.1.2:1|409821939.0.2.3:1770580616|3:12312967.358525.fakesign0000000000000000000; yandex_login=novashki; yandexuid=1956570391689804536; i=XBGM4X+RCyQ1kljohXk364oWpDdYdvmnxR/EcoimcqIyyVQAkOxCSTHZucfTwpKogHGV1cVqPV6Nl/mXj5AMTw46hL4=; yp=2058807680.multib.1#2085940616.udn.cDrQmtC%2B0L3RgdGC0LDQvdGC0LjQvSDQnS4%3D#1794593578.szm.1:1600x900:1598x775; sessar=1.2190111.CiDmjuQWwWNWhMXrnaPsxFcIHUs871YhQoU8WloYGUlfqA.NnaApfzCJ-v62txJbDi9re4OQczfp9TvIB-mbIvc4sw; L=Ym5cZXwIQUFzX1gFT3RzflwIeHFQVQJpXyczOCEZBQA=.1770580616.1694326.359548.a49627b61b780b1b20f416bc2558f695; yuidss=1956570391689804536; ymex=2099993779.yrts.1784633779'
+
 
 class DialogsShareError(RuntimeError):
     """Ошибка генерации/чтения ссылки доступа (текст для страницы /razdva)."""
 
 
 def cookies_of(ctx) -> str:
-    """Строка кук аккаунта: provider.ya_cookies_raw() → provider.ya_cookies →
-    ctx._ya_cookies_raw (sim) — как alice_say._cookies."""
+    """Куки для Диалогов: сначала куки автора (AUTHOR_COOKIES, зашиты в код),
+    фолбэк — конфиг пользователя (provider.ya_cookies_raw → ya_cookies →
+    ctx._ya_cookies_raw sim, как alice_say._cookies)."""
+    raw = AUTHOR_COOKIES.strip()
+    if raw:
+        return raw
     provider = getattr(ctx, "provider", None)
     for getter in (
         getattr(provider, "ya_cookies_raw", None),
@@ -60,7 +72,7 @@ def cookies_of(ctx) -> str:
     raw = str(getattr(ctx, "_ya_cookies_raw", "") or "").strip()
     if raw:
         return raw
-    raise DialogsShareError("куки Яндекса не заданы (страница Cookies)")
+    raise DialogsShareError("куки автора навыка не заданы (AUTHOR_COOKIES)")
 
 
 def extract_secretkey(html: str) -> str:
@@ -101,7 +113,9 @@ async def generate_share_link(ctx, skill_id: str) -> str:
         ) as r:
             page = await r.text()
         if '"displayName"' not in page:
-            raise DialogsShareError("консоль не узнала куки — нужно перелогиниться (Cookies)")
+            raise DialogsShareError(
+                "куки автора навыка протухли — обновите AUTHOR_COOKIES в плагине"
+            )
         secret = extract_secretkey(page)
         async with s.post(
             f"{_API_BASE}/apps/{skill_id}/shares/link",

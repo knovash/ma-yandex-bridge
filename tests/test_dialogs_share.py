@@ -135,11 +135,27 @@ def test_generate_share_link_no_auth() -> None:
 
 
 def test_generate_share_link_no_cookies() -> None:
+    """AUTHOR_COOKIES пуст и у пользователя кук нет → понятная ошибка."""
+    saved_author = dialogs_share.AUTHOR_COOKIES
+    dialogs_share.AUTHOR_COOKIES = ""
     try:
         asyncio.run(dialogs_share.generate_share_link(type("C", (), {})(), "x"))
         raise AssertionError("должна быть ошибка без кук")
     except dialogs_share.DialogsShareError as exc:
-        assert "куки" in str(exc)
+        assert "куки автора" in str(exc)
+    finally:
+        dialogs_share.AUTHOR_COOKIES = saved_author
+
+
+def test_author_cookies_preferred() -> None:
+    """Куки автора (AUTHOR_COOKIES) приоритетнее пользовательских."""
+    saved_author = dialogs_share.AUTHOR_COOKIES
+    dialogs_share.AUTHOR_COOKIES = "Session_id=author"
+    try:
+        ctx = type("C", (), {"_ya_cookies_raw": "Session_id=user"})()
+        assert dialogs_share.cookies_of(ctx) == "Session_id=author"
+    finally:
+        dialogs_share.AUTHOR_COOKIES = saved_author
 
 
 def test_users_list_flow() -> None:
