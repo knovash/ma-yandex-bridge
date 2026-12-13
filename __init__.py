@@ -12,6 +12,7 @@ M3 push состояний → M4 перенос комнат (Душ, Улиц�
 
 from __future__ import annotations
 
+import asyncio
 import html as html_mod
 import json
 import logging
@@ -38,6 +39,7 @@ from .config import (
     CONF_RADIO_ORDER,
     CONF_REMOTE_VOLUME_STEP,
     CONF_ROOMS,
+    CONF_SKILL_ID,
     CONF_STATIONS,
     CONF_YA_COOKIES,
     CONF_YANDEX_UID,
@@ -539,6 +541,59 @@ class YandexBridgeProvider(PluginProvider):
         self._update_config_value(CONF_STATIONS, value, immediate=True)
         LOGGER.info("stations: хранилище сохранено (%d байт)", len(value))
         return value
+
+    async def factory_reset(self) -> None:
+        """Полный сброс данных моста (кнопка /factory_reset на Настройках):
+        логин, cookies, привязки комнат и станций к навыку «раз два»,
+        кнопки-действия, tasker. WS-коннектор останавливается — восстановление
+        через новый «Логин в яндекс». Плееры MA и библиотека не затрагиваются.
+        """
+        players: list = []
+        try:
+            players = list(self.mass.players.all_players())
+        except Exception as exc:  # noqa: BLE001
+            LOGGER.warning("factory_reset: список плееров: %s", exc)
+        entry_keys = [
+            CONF_CLOUD_TOKEN,
+            CONF_YANDEX_UID,
+            CONF_YA_COOKIES,
+            CONF_ROOMS,
+            CONF_BUTTONS,
+            CONF_STATIONS,
+            CONF_SKILL_ID,
+        ]
+        entry_keys += [f"room_{p.player_id}" for p in players]
+        entry_keys += [player_buttons_key(p.player_id) for p in players]
+        raw_keys = (
+            "alice_rooms",
+            "ma_hidden",
+            "tasker_hidden",
+            "tasker_refresh",
+            "tasker_add_player_name",
+            "tasker_ip",
+            "tasker_port",
+        )
+        for key in entry_keys:
+            try:
+                self._update_config_value(key, "", immediate=True)
+            except Exception as exc:  # noqa: BLE001
+                LOGGER.warning("factory_reset: %s: %s", key, exc)
+        raw_cfg = getattr(getattr(self, "mass", None), "config", None)
+        for key in raw_keys:
+            setter = getattr(raw_cfg, "set_raw_provider_config_value", None)
+            if not callable(setter):
+                continue
+            try:
+                res = setter(self.instance_id, key, "")
+                if asyncio.iscoroutine(res):
+                    await res
+            except Exception as exc:  # noqa: BLE001
+                LOGGER.warning("factory_reset: RAW %s: %s", key, exc)
+        self.id_gen_uid = ""
+        if getattr(self, "_connector", None):
+            await self._connector.stop()
+            self._connector = None
+        LOGGER.warning("factory_reset: данные моста сброшены (логин/cookies/привязки/кнопки/tasker)")
 
     async def handle_async_init(self) -> None:
         """Асинхронная инициализация: собрать контекст и стартовать WS к облаку."""
