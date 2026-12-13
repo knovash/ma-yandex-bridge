@@ -292,9 +292,14 @@ async def _user_devices(ctx: BridgeContext, request_id: str | None = None) -> di
         len(devices), ", ".join(ctx.rooms), ", ".join(sorted(action_rooms)) or "нет",
         ", ".join(buttons) or "нет",
     )
+    # uid — РАНТАЙМ: provider.id_gen_uid обновляется «Логином в яндекс»
+    # (phrases._apply_auth) без рестарта; ctx.uid заморожен при init.
+    # Регрессия .131 2026-12-13: логин novash-test на свежем провайдере —
+    # user_id остался пустым → УДЯ «Не удалось обновить список устройств».
+    uid = getattr(getattr(ctx, "provider", None), "id_gen_uid", None) or ctx.uid
     return {
         "request_id": request_id,
-        "payload": {"user_id": str(ctx.uid), "devices": devices},
+        "payload": {"user_id": str(uid), "devices": devices},
     }
 
 
