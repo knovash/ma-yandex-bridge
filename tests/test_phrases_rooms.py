@@ -694,9 +694,8 @@ def test_tasker_page_live_settings() -> None:
 
 
 def test_buttons_page_live_toggles() -> None:
-    """«Устройства-Действия» — живые тумблеры SettingsButtons: 12 select'ов
-    (первые 10 с java-ключами ToggleButton + «Тише»/«Громче» ma_client),
-    значения по умолчанию как в java-enum (ma_client громкость — false),
+    """«Устройства-Действия» — живые тумблеры SettingsButtons: 8 select'ов
+    с java-ключами ToggleButton, значения по умолчанию как в java-enum,
     форма сохранения есть, заглушки/disabled больше нет."""
     provider = _FakeProvider()
     srv = _server(_FakeCtx(provider=provider, players=[]))
@@ -714,17 +713,23 @@ def test_buttons_page_live_toggles() -> None:
         "TOGGLE_BUTTON_TOGETHER",
         "TOGGLE_BUTTON_REPEAT",
         "TOGGLE_BUTTON_SHUFFLE",
+    ):
+        assert f"name=\"{java_key}\"" in page, java_key
+    for gone in (
         "TOGGLE_BUTTON_WHERE_REMOTE",
         "TOGGLE_BUTTON_CONNECT_REMOTE",
         "TOGGLE_BUTTON_VOLUME_DOWN",
         "TOGGLE_BUTTON_VOLUME_UP",
+        "Где пульт",
+        "Подключи пульт",
+        "Тише",
+        "Громче",
     ):
-        assert f"name=\"{java_key}\"" in page, java_key
-    # дефолты: 7 вкл (java SWITCH_HERE..SHUFFLE), 5 выкл (3 java + Тише/Громче)
+        assert gone not in page, f"удалённая кнопка {gone} не должна рендериться"
+    # дефолты: 7 вкл (java SWITCH_HERE..SHUFFLE), 1 выкл (WHAT_PLAYS)
     assert page.count('value="true" selected') == 7
-    assert page.count('value="false" selected') == 5
-    assert "Переключи сюда" in page and "Подключи пульт" in page
-    assert "Тише" in page and "Громче" in page, "ma_client-кнопки громкости"
+    assert page.count('value="false" selected') == 1
+    assert "Переключи сюда" in page
     assert "Обновить список устройств" in page, "подсказка как увидеть кнопки в УДЯ"
     # значения читаются из провайдера, не из константы
     provider2 = _FakeProvider(buttons_enabled=["Что играет"])
@@ -732,7 +737,7 @@ def test_buttons_page_live_toggles() -> None:
         _server(_FakeCtx(provider=provider2, players=[]))._handle_buttons(_FakeRequest())
     ).text
     assert page2.count('value="true" selected') == 1
-    assert page2.count('value="false" selected') == 11
+    assert page2.count('value="false" selected') == 7
 
 
 def test_post_buttons_save_calls_provider() -> None:

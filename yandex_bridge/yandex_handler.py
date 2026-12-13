@@ -15,7 +15,7 @@
 - POST /v1.0/user/devices/action → команды (volume_set, channel next/prev,
   on_off) и кнопки-действия (паритет ProviderAction.RunOtherDevice:
   Переключи сюда/Дальше/Назад/Отдельно/Вместе/Повтор/Рандом исполняются,
-  Что играет/Где пульт/Подключи пульт — NOT_SUPPORTED_IN_CURRENT_MODE)
+  Что играет — NOT_SUPPORTED_IN_CURRENT_MODE)
 - DELETE/POST /v1.0/user/unlink  → сброс состояния ma_client
 
 Структура устройства «музыка» повторяет sa_client (прод .131):

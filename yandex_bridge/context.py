@@ -18,7 +18,6 @@ try:
     from . import ma_api
     from .config import (
         BUTTONS_UNSUPPORTED,
-        BUTTONS_VOLUME_STEP,
         channel_source,
         radio_order_key,
         CONF_SEPARATES,
@@ -28,7 +27,6 @@ except ImportError:  # standalone-загрузка модуля по файлу 
     try:
         from config import (  # type: ignore[no-redef]
             BUTTONS_UNSUPPORTED,
-            BUTTONS_VOLUME_STEP,
             channel_source,
             radio_order_key,
             CONF_SEPARATES,
@@ -47,7 +45,6 @@ except ImportError:  # standalone-загрузка модуля по файлу 
         radio_order_key = _cfg_mod.radio_order_key  # type: ignore[attr-defined]
         channel_source = _cfg_mod.channel_source  # type: ignore[attr-defined]
         BUTTONS_UNSUPPORTED = _cfg_mod.BUTTONS_UNSUPPORTED  # type: ignore[attr-defined]
-        BUTTONS_VOLUME_STEP = _cfg_mod.BUTTONS_VOLUME_STEP  # type: ignore[attr-defined]
 
 if TYPE_CHECKING:
     from . import YandexBridgeProvider
@@ -406,8 +403,6 @@ class MassBridgeContext(BridgeContext):
         sa_client исполнял на любое состояние, но устройство всегда отвечало
         state=false, поэтому Яндекс фактически присылает только on=true.
         Повтор/Рандом отражают переданное состояние (stateForRun).
-        «Тише»/«Громче» — шаг громкости ±BUTTONS_VOLUME_STEP (как
-        ma_vol_up/ma_vol_dn фраз :8888).
         """
         player_id = self.resolve_player_id(room)
         if not player_id or self.mass is None:
@@ -428,14 +423,6 @@ class MassBridgeContext(BridgeContext):
                 return await ma_api.next_track(self.mass, player_id)
             if name == "Назад":
                 return await ma_api.previous_track(self.mass, player_id)
-            if name == "Тише":
-                return await ma_api.volume_step(
-                    self.mass, player_id, -BUTTONS_VOLUME_STEP
-                )
-            if name == "Громче":
-                return await ma_api.volume_step(
-                    self.mass, player_id, BUTTONS_VOLUME_STEP
-                )
             if name == "Отдельно":
                 set_separate(self, player_id, True)  # пользовательский флаг
                 if self._is_grouped(player_id):
@@ -557,16 +544,6 @@ class LocalSimContext(BridgeContext):
             self.flags.setdefault(room, {})["shuffle"] = on
             self.actions.append((room, name, on))
             LOGGER.info("SIM [%s] «Рандом» = %s", room, on)
-            return True
-        if name in ("Тише", "Громче"):
-            cur = self.volume.get(room, 0)
-            step = BUTTONS_VOLUME_STEP if name == "Громче" else -BUTTONS_VOLUME_STEP
-            self.volume[room] = max(0, min(100, cur + step))
-            self.actions.append((room, name, on))
-            LOGGER.info(
-                "SIM [%s] «%s»: громкость %s → %s",
-                room, name, cur, self.volume[room],
-            )
             return True
         if name in ("Переключи сюда", "Дальше", "Назад"):
             self.actions.append((room, name, on))

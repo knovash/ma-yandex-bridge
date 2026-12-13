@@ -277,21 +277,6 @@ def test_action_button_off_is_noop() -> None:
     assert ctx.actions == [], "off одноразовой кнопки ничего не исполняет"
 
 
-def test_action_volume_buttons_step_sim_volume() -> None:
-    """«Тише»/«Громче» — шаг громкости ±BUTTONS_VOLUME_STEP (sim меняет volume)."""
-    ctx = _ctx_actions(buttons=("Тише", "Громче"))
-    quiet = ctx.action_device_id("Душ", "Тише")
-    louder = ctx.action_device_id("Душ", "Громче")
-    cap = asyncio.run(_run_action(ctx, quiet, True))["payload"]["devices"][0]["capabilities"][0]
-    assert cap["state"]["action_result"]["status"] == "DONE"
-    assert cap["state"]["value"] is False, "одноразовая кнопка всегда «выкл»"
-    assert ctx.volume["Душ"] == 15 - context.BUTTONS_VOLUME_STEP, "«Тише» = −шаг"
-    cap = asyncio.run(_run_action(ctx, louder, True))["payload"]["devices"][0]["capabilities"][0]
-    assert cap["state"]["action_result"]["status"] == "DONE"
-    assert ctx.volume["Душ"] == 15, "«Громче» вернуло к исходной"
-    assert ctx.actions == [("Душ", "Тише", True), ("Душ", "Громче", True)]
-
-
 def test_action_button_stateful_repeat_reflects_state() -> None:
     """Повтор on=true → DONE, state=true (stateForRun); off → state=false."""
     ctx = _ctx_actions(buttons=("Повтор",))
@@ -339,7 +324,7 @@ def test_action_whats_playing_voices_alice() -> None:
 
 def test_action_whats_playing_no_station_not_supported() -> None:
     """Что играет, но к комнате не привязана станция → NOT_SUPPORTED (некому
-    озвучивать), как «Где пульт»/«Подключи пульт»."""
+    озвучивать)."""
     ctx = _ctx_actions()
     dev_id = ctx.action_device_id("Душ", "Что играет")
     cap = asyncio.run(_run_action(ctx, dev_id, True))["payload"]["devices"][0]["capabilities"][0]

@@ -61,8 +61,8 @@ def channel_source(value: str | None) -> str:
 # Паритет java sa_client SettingsButtons.ToggleButton: имя кнопки = имя
 # устройства devices.types.other в комнате; ключи-тумблеры страницы те же.
 
-# все кнопки (первые 10 — java-enum SettingsButtons, описание = имя УДЯ-устройства;
-# «Тише»/«Громче» — ma_client-добавки: шаг громкости плеера MA)
+# все кнопки — java-enum SettingsButtons (описание = имя УДЯ-устройства
+# devices.types.other в комнате)
 BUTTONS_ALL = (
     "Переключи сюда",
     "Что играет",
@@ -72,18 +72,10 @@ BUTTONS_ALL = (
     "Вместе",
     "Повтор",
     "Рандом",
-    "Где пульт",
-    "Подключи пульт",
-    "Тише",
-    "Громче",
 )
 
-# шаг «Тише»/«Громче» в % громкости (как VOL_STEP фраз ma_vol_up/ma_vol_dn :8888)
-BUTTONS_VOLUME_STEP = 10
-
 # включены по умолчанию (значения java-enum: true у SWITCH_HERE/NEXT/BACK/
-# SEPARATE/TOGETHER/REPEAT/SHUFFLE, false у WHAT_PLAYS/WHERE_REMOTE/CONNECT_REMOTE;
-# ma_client «Тише»/«Громче» — false: включаются вручную на /settings_buttons)
+# SEPARATE/TOGETHER/REPEAT/SHUFFLE, false у WHAT_PLAYS)
 BUTTONS_DEFAULT = (
     "Переключи сюда",
     "Дальше",
@@ -94,11 +86,10 @@ BUTTONS_DEFAULT = (
     "Рандом",
 )
 
-# кнопки, для которых в ma_client пока нет исполнения: «Что играет»/«Где пульт»
-# требуют голосовой канал станции (voice_say — этап 2), «Подключи пульт» —
-# LMS-пульт. Устройства создаются при включении тумблера, УДЯ-команда отвечает
-# NOT_SUPPORTED_IN_CURRENT_MODE (как кнопки не-Дальше/Назад у MA в sa_client).
-BUTTONS_UNSUPPORTED = ("Где пульт", "Подключи пульт")
+# кнопки без исполнения в ma_client. После удаления «Где пульт»/«Подключи
+# пульт» (2026-12-13) таких нет: все оставшиеся кнопки исполняются, «Что
+# играет» — через voice_say в yandex_handler (не через do_action).
+BUTTONS_UNSUPPORTED: tuple[str, ...] = ()
 
 # config-ключ со списком включённых кнопок (через запятую, имена = описания)
 CONF_BUTTONS = "buttons"
@@ -116,9 +107,7 @@ CONF_SEPARATES = "separates"
 CONF_BUTTONS_PLAYER_PREFIX = "buttons_"
 
 # шаг громкости (в %) кнопок Vol+/Vol− BT-пульта — глобально для всех пультов,
-# настройка на странице /btremote :8888 (phrases.py). Отличается от
-# BUTTONS_VOLUME_STEP: тот шаг у голосовых устройств «Тише»/«Громче» и фраз
-# ma_vol_up/ma_vol_dn, этот — у кнопок пульта.
+# настройка на странице /btremote :8888 (phrases.py).
 CONF_REMOTE_VOLUME_STEP = "remote_volume_step"
 REMOTE_VOLUME_STEP_DEFAULT = 3
 
@@ -210,11 +199,6 @@ BUTTONS_JAVA_KEYS = {
     "Вместе": "TOGGLE_BUTTON_TOGETHER",
     "Повтор": "TOGGLE_BUTTON_REPEAT",
     "Рандом": "TOGGLE_BUTTON_SHUFFLE",
-    "Где пульт": "TOGGLE_BUTTON_WHERE_REMOTE",
-    "Подключи пульт": "TOGGLE_BUTTON_CONNECT_REMOTE",
-    # ma_client-кнопки громкости (ключи в конвенции ToggleButton)
-    "Тише": "TOGGLE_BUTTON_VOLUME_DOWN",
-    "Громче": "TOGGLE_BUTTON_VOLUME_UP",
 }
 
 
