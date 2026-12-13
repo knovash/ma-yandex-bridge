@@ -801,16 +801,11 @@ class PhraseServer:
             f"<label style='display:block;margin:4px 0'>"
             f"<input type='checkbox' name=\"{html_mod.escape(BUTTONS_JAVA_KEYS[name])}\" "
             f"value=\"true\"{' checked' if name in enabled else ''}> "
-            f"{html_mod.escape(name)} — вкл/выкл</label>"
+            f"{html_mod.escape(name)}</label>"
             for name in BUTTONS_ALL
         )
         inner = (
             "<fieldset><legend><b>Устройства-Действия</b></legend>"
-            "<p>Галочка = кнопка создаётся в комнатах, где у плеера включена "
-            "опция «Действия» (General, колонка «Действия»). В приложении "
-            "Яндекса устройства появляются после <b>«Обновить список "
-            "устройств»</b>; «Включи Дальше в Спальне» / нажатие кнопки в УДЯ "
-            "исполняет действие на плеере комнаты.</p>"
             "<form method='POST' action='/settings_buttons_save'>"
             + rows
             + "<br><button type='submit' class='btn'>Сохранить все</button>"
