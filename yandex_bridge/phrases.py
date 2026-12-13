@@ -56,6 +56,7 @@ from aiohttp import web
 try:
     from . import ma_api
     from . import stations as stations_mod
+    from . import timevol as timevol_mod
     from . import ya_login
     from . import alice_say
     from . import dialogs_share
@@ -93,6 +94,7 @@ try:
 except ImportError:  # standalone-загрузка модуля по файлу (тесты, scripts/local_run.py)
     import ma_api  # type: ignore[no-redef]
     import stations as stations_mod  # type: ignore[no-redef]
+    import timevol as timevol_mod  # type: ignore[no-redef]
     import ya_login  # type: ignore[no-redef]
     import alice_say  # type: ignore[no-redef]
     import dialogs_share  # type: ignore[no-redef]
@@ -278,6 +280,9 @@ class PhraseServer:
         self._auth_tasks: set[asyncio.Task] = set()
         # менеджер root Ястанций (таймер статуса/репойнта; создаётся в start())
         self.stations_mgr: stations_mod.StationsManager | None = None
+        # цикл «Время-Громкость» (пресеты громкости по часам, раз в минуту;
+        # создаётся в start(), гасится в stop())
+        self._timevol_task: asyncio.Task | None = None
         # флоу «Войти по коду с телефона» (YandexQrLogin sa_client): куки —
         # в конфиг провайдера сразу (ya_login.CONF_YA_COOKIES через set_ya_cookies)
         self.ya_flow = ya_login.YaPhoneLogin(save_cookies=self._save_ya_cookies)
@@ -293,6 +298,8 @@ class PhraseServer:
         app.router.add_get("/jsonrpc.js", self._handle_jsonrpc)
         app.router.add_post("/buttons", self._handle_player_buttons)
         app.router.add_post("/settings_buttons_save", self._handle_buttons_save)
+        app.router.add_post("/timevol", self._handle_player_timevol)
+        app.router.add_post("/timevol_on", self._handle_timevol_on)
         app.router.add_post("/ya_qr_start", self._handle_ya_qr_start)
         app.router.add_post("/ya_qr_code", self._handle_ya_qr_code)
         app.router.add_post("/ya_cookies_save", self._handle_ya_cookies_save)
@@ -317,6 +324,11 @@ class PhraseServer:
         # менеджер станций: таймер статуса/автопривязки (5 мин) — живёт с сервером
         self.stations_mgr = stations_mod.StationsManager(self.ctx)
         self.stations_mgr.start()
+        # «Время-Громкость»: ежеминутный цикл пресетов громкости (Player.schedule
+        # sa_client); тумблер timevol_on читается на каждом тике — рестарт не нужен
+        self._timevol_task = asyncio.create_task(
+            self._timevol_loop(), name="phrase-timevol"
+        )
         try:
             await self._runner.setup()
             site = web.TCPSite(self._runner, "0.0.0.0", self.port)
@@ -333,6 +345,9 @@ class PhraseServer:
         for task in list(self._auth_tasks):
             task.cancel()
         self._auth_tasks.clear()
+        if self._timevol_task is not None:
+            self._timevol_task.cancel()
+            self._timevol_task = None
         if self.stations_mgr is not None:
             self.stations_mgr.stop()
             self.stations_mgr = None
@@ -894,6 +909,133 @@ class PhraseServer:
                     )
         raise web.HTTPFound(back)
 
+    # --- «Время-Громкость» (пресеты громкости по часам, Player.schedule) ---------
+
+    TIMEVOL_INTERVAL_S = 60
+
+    async def _timevol_loop(self) -> None:
+        """Раз в минуту применить пресеты «Время-Громкость» (если тумблер ВКЛ).
+
+        Глобальный тумблер (RAW timevol_on) читается на каждом тике: кнопка
+        вкл/выкл под таблицей General действует сразу, рестарт не нужен. Любая
+        ошибка тика не роняет цикл.
+        """
+        while True:
+            await asyncio.sleep(self.TIMEVOL_INTERVAL_S)
+            try:
+                await self._timevol_tick()
+            except asyncio.CancelledError:
+                raise
+            except Exception as exc:  # noqa: BLE001 — цикл переживает всё
+                LOGGER.warning("timevol tick failed: %s", exc)
+
+    async def _timevol_tick(self) -> None:
+        """Один тик: каждому плееру с расписанием — пресет текущего часа.
+
+        Громкость меняется только при расхождении с пресетом (valueVolumeByTime
+        sa_client: последняя граница с часом ≤ текущего). Плеер без расписания
+        / пустой тумблер / недоступный MA — не трогаются.
+        """
+        provider = getattr(self.ctx, "provider", None)
+        if provider is None:
+            return
+        enabled = getattr(provider, "timevol_enabled", None)
+        if not callable(enabled) or not enabled():
+            return
+        raw_map = getattr(provider, "player_timevol_raw", None)
+        if not callable(raw_map):
+            return
+        mass = getattr(self.ctx, "mass", None)
+        if mass is None:
+            return
+        try:
+            schedules = dict(raw_map())
+        except Exception as exc:  # noqa: BLE001
+            LOGGER.warning("timevol: расписания недоступны: %s", exc)
+            return
+        for pid, sched_str in schedules.items():
+            schedule = timevol_mod.parse_timevol(sched_str)
+            if not schedule:
+                continue
+            target = timevol_mod.expected_volume(schedule)
+            if target is None:
+                continue
+            try:
+                player = mass.players.get_player(pid)
+            except Exception:  # noqa: BLE001 — плеер исчез/MA не отвечает
+                continue
+            if player is None:
+                continue
+            cur = int(getattr(player, "volume_level", 0) or 0)
+            if cur == target:
+                continue
+            if await ma_api.volume_set(mass, pid, target):
+                LOGGER.info(
+                    "timevol: %s громкость %d→%d (пресет «%s»)",
+                    pid, cur, target, timevol_mod.timevol_string(schedule),
+                )
+
+    async def _handle_player_timevol(self, request: web.Request) -> web.Response:
+        """POST /timevol — расписание плеера «22:3,08:5» (колонка «Время-
+        Громкость» на General, паритет player_schedule_value sa_client).
+        Провайдер канонизирует строку и персистит (timevol_<player_id>)."""
+        form = await request.post()
+        player_id = str(form.get("player_id") or "").strip()
+        value = str(form.get("timevol") or "").strip()
+        back = str(form.get("back") or "/")
+        if not back.startswith("/"):
+            back = "/"
+        provider = getattr(self.ctx, "provider", None)
+        setter = getattr(provider, "set_player_timevol", None)
+        if player_id:
+            if not callable(setter):
+                LOGGER.info(
+                    "timevol (sim): POST /timevol %s → «%s» — провайдера нет",
+                    player_id, value or "(нет)",
+                )
+            else:
+                try:
+                    normalized = await setter(player_id, value)
+                    LOGGER.info(
+                        "timevol: POST /timevol %s → «%s» — сохранено в конфиг MA",
+                        player_id, normalized or "(нет)",
+                    )
+                except Exception as exc:  # noqa: BLE001
+                    LOGGER.exception("timevol: сохранение не удалось")
+                    return web.Response(
+                        text=f"ERROR save player timevol: {exc}",
+                        status=500,
+                        content_type="text/plain",
+                    )
+        raise web.HTTPFound(back)
+
+    async def _handle_timevol_on(self, request: web.Request) -> web.Response:
+        """POST /timevol_on — глобальный тумблер «Время-Громкость» (кнопка под
+        таблицей General): выкл = фича заблокирована для всех плееров сразу."""
+        form = await request.post()
+        enabled = str(form.get("enabled") or "").strip().lower() == "true"
+        back = str(form.get("back") or "/")
+        if not back.startswith("/"):
+            back = "/"
+        provider = getattr(self.ctx, "provider", None)
+        setter = getattr(provider, "set_timevol_enabled", None)
+        if not callable(setter):
+            LOGGER.info(
+                "timevol (sim): POST /timevol_on → %s — провайдера нет",
+                "ВКЛ" if enabled else "ВЫКЛ",
+            )
+        else:
+            try:
+                await setter(enabled)
+            except Exception as exc:  # noqa: BLE001
+                LOGGER.exception("timevol_on: сохранение не удалось")
+                return web.Response(
+                    text=f"ERROR save timevol toggle: {exc}",
+                    status=500,
+                    content_type="text/plain",
+                )
+        raise web.HTTPFound(back)
+
     async def _save_ya_cookies(self, cookies: str) -> None:
         """Колбэк YaPhoneLogin: сохранить куки в конфиг провайдера (сразу)."""
         provider = getattr(self.ctx, "provider", None)
@@ -1186,14 +1328,40 @@ class PhraseServer:
                 LOGGER.warning("player_buttons_raw failed: %s", exc)
         return {}
 
+    def _timevol_by_pid(self) -> dict[str, str]:
+        """RAW-строки «Время-Громкость» {player_id: «22:3,08:5»} (sim — {})."""
+        provider = getattr(self.ctx, "provider", None)
+        getter = getattr(provider, "player_timevol_raw", None)
+        if callable(getter):
+            try:
+                return dict(getter())
+            except Exception as exc:  # noqa: BLE001
+                LOGGER.warning("player_timevol_raw failed: %s", exc)
+        return {}
+
+    def _timevol_enabled_state(self) -> bool:
+        """Глобальный тумблер «Время-Громкость» (sim/нет провайдера — False)."""
+        provider = getattr(self.ctx, "provider", None)
+        getter = getattr(provider, "timevol_enabled", None)
+        if callable(getter):
+            try:
+                return bool(getter())
+            except Exception as exc:  # noqa: BLE001
+                LOGGER.warning("timevol_enabled failed: %s", exc)
+        return False
+
     def _players_html(self, yandex_rooms: list[str],
                       iot_devices: dict | None = None) -> str:
-        """Плееры MA таблицей: имя | состояние | vol | Комната УДЯ (select+ok, как
-        PageGeneral.playerRooms sa_client) | УДЯ id/external_id/room (связь с УДЯ
-        по /user/info) | Действия (кнопка-тоггл Включено/Выключено — createButtons) |
-        Tasker (Скрыть/Показать) | MA (Скрыть/Показать — из списка на странице
-        настроек MA). Пустой список комнат УДЯ (API не ответил) — варианты из
-        KNOWN_ROOMS + уже привязанные."""
+        """Плееры MA таблицей: имя | состояние | vol | Время-Громкость (input
+        «22:3,08:5», POST /timevol — пресеты громкости по часам, Player.schedule
+        sa_client) | Комната УДЯ (select+ok, как PageGeneral.playerRooms
+        sa_client) | УДЯ id/external_id/room (связь с УДЯ по /user/info) |
+        Действия (кнопка-тоггл Включено/Выключено — createButtons) | Tasker
+        (Скрыть/Показать) | MA (Скрыть/Показать — из списка на странице
+        настроек MA). Под таблицей — глобальный тумблер «Время-Громкость»
+        (POST /timevol_on: выкл = фича заблокирована для всех плееров). Пустой
+        список комнат УДЯ (API не ответил) — варианты из KNOWN_ROOMS + уже
+        привязанные."""
         mass = getattr(self.ctx, "mass", None)
         if mass is None:
             return "-"
@@ -1205,6 +1373,8 @@ class PhraseServer:
             return "-"
         bindings = self._bindings_by_pid()
         buttons_by_pid = self._buttons_by_pid_state()
+        timevol_by_pid = self._timevol_by_pid()
+        tv_on = self._timevol_enabled_state()
         devices_map = iot_devices if isinstance(iot_devices, dict) else {}
         tasker_hidden = _load_tasker_hidden(self.ctx)
         ma_hidden = _load_ma_hidden(self.ctx)
@@ -1276,6 +1446,13 @@ class PhraseServer:
                 f"<small style='color:#888'>{html_mod.escape(p.player_id)}</small></td>"
                 f"<td>{html_mod.escape(_playback_str(p))}</td>"
                 f"<td>{int(getattr(p, 'volume_level', 0) or 0)}</td>"
+                f"<td><form method='POST' action='/timevol' style='display:inline'>"
+                f"<input type='hidden' name='player_id' value='{html_mod.escape(p.player_id)}'>"
+                f"<input type='hidden' name='back' value='/'>"
+                f"<input type='text' name='timevol' size='10' "
+                f"value='{html_mod.escape(timevol_by_pid.get(p.player_id, ''))}' "
+                f"placeholder='22:3,08:5'> "
+                f"<button type='submit' class='btn-s'>ok</button></form></td>"
                 f"<td><form method='POST' action='/rooms' style='display:inline'>"
                 f"<input type='hidden' name='player_id' value='{html_mod.escape(p.player_id)}'>"
                 f"<input type='hidden' name='back' value='/'>"
@@ -1300,18 +1477,36 @@ class PhraseServer:
                 f"<button type='submit' class='btn-s'>{ma_btn}</button></form></td>"
                 f"</tr>"
             )
+        tv_label = "ВКЛ" if tv_on else "ВЫКЛ"
+        tv_next = "false" if tv_on else "true"
+        tv_btn = "Выключить" if tv_on else "Включить"
+        tv_title = (
+            "выключить пресеты громкости для всех плееров" if tv_on
+            else "включить применение пресетов громкости"
+        )
         return (
             "<table style='margin:0'><tr><th>плеер</th><th>состояние</th><th>vol</th>"
+            "<th>Время-Громкость</th>"
             f"<th>Комната УДЯ</th><th>УДЯ: id / ext / room</th><th>Действия</th>"
             f"<th>Tasker</th><th>MA</th></tr>{''.join(rows)}</table>"
+            "<div style='margin-top:8px'>"
+            f"<form method='POST' action='/timevol_on' style='display:inline' "
+            f"title='{tv_title}'>"
+            f"<input type='hidden' name='enabled' value='{tv_next}'>"
+            f"<input type='hidden' name='back' value='/'>"
+            f"<button type='submit' class='btn-s'>{tv_btn}</button></form> "
+            f"<b>Время-Громкость: {tv_label}</b></div>"
             "<p><small>Выбор комнаты = «музыка» в этой комнате отвечает на команды "
-            "УДЯ. «Действия» вкл = в комнате создаются кнопки-действия УДЯ "
-            "(<a href='/settings_buttons'>Устройства-Действия</a>). После сохранения "
-            "обнови устройства в приложении Яндекса. <b>Tasker Скрыть</b> = плеер "
-            "не показывается в ответе на рефреш виджетов "
-            "(get_refresh_json: PLAYERS_*/ROOMSPLAYERS/MODES/…). <b>MA Скрыть</b> = "
-            "плеер не показывается в списке на странице настроек провайдера в "
-            "MA.</small></p>"
+            "УДЯ. <b>Время-Громкость</b> = пресеты громкости по часам "
+            "(«22:3,08:5» = в 22:00 → 3, в 08:00 → 5), как Player.schedule "
+            "sa_client; применение раз в минуту, глобальный тумблер блокирует "
+            "фичу для всех плееров. «Действия» вкл = в комнате создаются кнопки-"
+            "действия УДЯ (<a href='/settings_buttons'>Устройства-Действия</a>). "
+            "После сохранения обнови устройства в приложении Яндекса. "
+            "<b>Tasker Скрыть</b> = плеер не показывается в ответе на рефреш "
+            "виджетов (get_refresh_json: PLAYERS_*/ROOMSPLAYERS/MODES/…). "
+            "<b>MA Скрыть</b> = плеер не показывается в списке на странице "
+            "настроек провайдера в MA.</small></p>"
         )
 
     def _current_channel_source(self) -> str:

@@ -45,6 +45,7 @@ from .config import (
     CONF_YANDEX_UID,
     DEFAULT_CLOUD_URL,
     KNOWN_ROOMS,
+    TIMEVOL_ON_RAW,
     buttons_string,
     channel_source,
     invert_rooms,
@@ -54,7 +55,9 @@ from .config import (
     player_buttons_key,
     raw_config_bool,
     rooms_string,
+    timevol_key,
 )
+from .timevol import parse_timevol, timevol_string
 
 if TYPE_CHECKING:
     from music_assistant.mass import MusicAssistant
@@ -485,6 +488,68 @@ class YandexBridgeProvider(PluginProvider):
             raw = None
         return parse_buttons_string(str(raw or ""))
 
+    # --- «Время-Громкость» (паритет Player.schedule sa_client) -------------------
+
+    def timevol_enabled(self) -> bool:
+        """Глобальный тумблер пресетов «Время-Громкость» (RAW timevol_on, дефолт выкл)."""
+        try:
+            raw = self.mass.config.get_raw_provider_config_value(
+                self.instance_id, TIMEVOL_ON_RAW
+            )
+        except Exception as exc:  # noqa: BLE001
+            LOGGER.warning("timevol_enabled: конфиг недоступен: %s", exc)
+            raw = None
+        return raw_config_bool(raw, False)
+
+    async def set_timevol_enabled(self, enabled: bool) -> bool:
+        """Сохранить глобальный тумблер (POST /timevol_on страницы :8888).
+
+        Рестарт НЕ нужен: ежеминутный цикл PhraseServer читает тумблер перед
+        каждым тиком; выкл = пресеты не применяются ни к одному плееру.
+        """
+        flag = bool(enabled)
+        raw_cfg = self.mass.config
+        setter = raw_cfg.set_raw_provider_config_value
+        res = setter(self.instance_id, TIMEVOL_ON_RAW, "true" if flag else "false")
+        if asyncio.iscoroutine(res):
+            await res
+        LOGGER.info("timevol: пресеты громкости по времени → %s", "ВКЛ" if flag else "ВЫКЛ")
+        return flag
+
+    def player_timevol_raw(self) -> dict[str, str]:
+        """RAW-строки расписаний {player_id: «22:3,08:5»} по живым плеерам.
+
+        Ключи timevol_<player_id>; отсутствие ключа = плеер без расписания
+        (цикл его громкость не трогает).
+        """
+        out: dict[str, str] = {}
+        try:
+            players = self.mass.players.all_players()
+        except Exception as exc:  # noqa: BLE001
+            LOGGER.warning("timevol raw: players listing failed: %s", exc)
+            return out
+        for p in players:
+            if getattr(p, "is_web_player", False):
+                continue
+            raw = self.mass.config.get_raw_provider_config_value(
+                self.instance_id, timevol_key(p.player_id)
+            )
+            value = str(raw or "").strip()
+            if value:
+                out[p.player_id] = value
+        return out
+
+    async def set_player_timevol(self, player_id: str, value: str) -> str:
+        """Сохранить расписание плеера (POST /timevol страницы :8888).
+
+        Строка канонизируется (parse_timevol → timevol_string, отсортировано
+        по часам); пустое = убрать расписание. Рестарт НЕ нужен.
+        """
+        normalized = timevol_string(parse_timevol(value))
+        self._update_config_value(timevol_key(player_id), normalized, immediate=True)
+        LOGGER.info("timevol: плеер %s расписание → «%s»", player_id, normalized or "(нет)")
+        return normalized
+
     async def set_buttons_toggles(self, enabled: list[str]) -> list[str]:
         """Сохранить включённые кнопки (POST /settings_buttons_save страницы :8888)."""
         normalized = buttons_string(enabled)
@@ -564,6 +629,7 @@ class YandexBridgeProvider(PluginProvider):
         ]
         entry_keys += [f"room_{p.player_id}" for p in players]
         entry_keys += [player_buttons_key(p.player_id) for p in players]
+        entry_keys += [timevol_key(p.player_id) for p in players]
         raw_keys = (
             "alice_rooms",
             "ma_hidden",
@@ -572,6 +638,7 @@ class YandexBridgeProvider(PluginProvider):
             "tasker_add_player_name",
             "tasker_ip",
             "tasker_port",
+            TIMEVOL_ON_RAW,
         )
         for key in entry_keys:
             try:

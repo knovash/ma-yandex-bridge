@@ -116,10 +116,22 @@ SKILL_ID_DEFAULT = "ec0f2607-aa1d-4a7c-82ea-92dc7d9cf1e6"
 CONF_REMOTE_VOLUME_STEP = "remote_volume_step"
 REMOTE_VOLUME_STEP_DEFAULT = 3
 
+# «Время-Громкость» (паритет Player.schedule sa_client): per-player ключ
+# timevol_<player_id> = строка «22:3,08:5» (час:громкость, пресеты по интервалам
+# времени); RAW timevol_on — глобальный тумблер (кнопка под таблицей на General:
+# выкл = фича заблокирована для всех плееров, цикл раз в минуту не применяется).
+CONF_TIMEVOL_PLAYER_PREFIX = "timevol_"
+TIMEVOL_ON_RAW = "timevol_on"
+
 
 def player_buttons_key(player_id: str) -> str:
     """config-ключ флага «Действия» плеера: buttons_<player_id>."""
     return f"{CONF_BUTTONS_PLAYER_PREFIX}{player_id}"
+
+
+def timevol_key(player_id: str) -> str:
+    """config-ключ расписания «Время-Громкость» плеера: timevol_<player_id>."""
+    return f"{CONF_TIMEVOL_PLAYER_PREFIX}{player_id}"
 
 
 def parse_buttons_string(raw: str | None) -> list[str]:
