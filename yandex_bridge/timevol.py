@@ -2,13 +2,17 @@
 
 Строка «22:3,08:5» = в 22:00 громкость 3, в 08:00 громкость 5 — ступенчатые
 пресеты по часам (sa_client valueVolumeByTime: последняя граница, час которой
-≤ текущего). Раз в минуту PhraseServer (phrase.py._timevol_loop) выравнивает
-громкость плееров с расписанием, пока включён глобальный тумблер (RAW
-timevol_on); кнопка «Время-Громкость» на General управляет тумблером.
+≤ текущего). Ставится ТОЛЬКО при включении плеера — timevol.apply_for_player
+из точек включения (УДЯ on/channel в context.do_command, фразы play/search в
+phrases.py); таймера нет. Глобальный тумблер (RAW timevol_on, кнопка на
+General) блокирует фичу для всех плееров.
 """
 from __future__ import annotations
 
+import logging
 from datetime import datetime
+
+LOGGER = logging.getLogger(__name__)
 
 
 def parse_timevol(value: str | None) -> dict[int, int]:
@@ -59,3 +63,58 @@ def expected_volume(
     if past:
         return past[max(past)]
     return schedule[max(schedule)]
+
+
+async def apply_for_player(ctx, player_id: str) -> bool:
+    """Пресет «Время-Громкость» при ВКЛЮЧЕНИИ плеера (паритет wakeAndSetVolume
+    sa_client: перед стартом воспроизведения громкость = valueVolumeByTime()).
+
+    Вызывается из точек включения — УДЯ on/channel (context.do_command) и
+    фразы play/search (phrases.py). Таймера нет: пока плеер выключен, громкость
+    никто не трогает. Тихо пропускает (возвращает False, ничего не ставит):
+    провайдера нет / тумблер timevol_on ВЫКЛ / у плеера нет расписания /
+    громкость уже на пресете / MA недоступен. True = громкость установлена.
+    """
+    provider = getattr(ctx, "provider", None)
+    if provider is None:
+        return False
+    enabled = getattr(provider, "timevol_enabled", None)
+    if not callable(enabled) or not enabled():
+        return False
+    raw_map = getattr(provider, "player_timevol_raw", None)
+    if not callable(raw_map):
+        return False
+    try:
+        sched_str = str(raw_map().get(player_id, "") or "")
+    except Exception as exc:  # noqa: BLE001 — конфиг недоступен
+        LOGGER.warning("timevol apply: расписания недоступны: %s", exc)
+        return False
+    schedule = parse_timevol(sched_str)
+    if not schedule:
+        return False
+    target = expected_volume(schedule)
+    if target is None:
+        return False
+    mass = getattr(ctx, "mass", None)
+    if mass is None:
+        return False
+    try:
+        player = mass.players.get_player(player_id)
+    except Exception:  # noqa: BLE001 — плеер исчез/MA не отвечает
+        return False
+    if player is None:
+        return False
+    cur = int(getattr(player, "volume_level", 0) or 0)
+    if cur == target:
+        return False
+    try:
+        from . import ma_api
+    except ImportError:  # standalone-загрузка модуля по файлу (тесты)
+        import ma_api  # type: ignore[no-redef]
+    if not await ma_api.volume_set(mass, player_id, target):
+        return False
+    LOGGER.info(
+        "timevol: %s громкость %d→%d при включении (пресет «%s»)",
+        player_id, cur, target, timevol_string(schedule),
+    )
+    return True

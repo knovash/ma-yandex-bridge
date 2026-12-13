@@ -4,7 +4,9 @@
 в 08:00 громкость 5 — ступенчатые пресеты по часам (valueVolumeByTime).
 UI: колонка «Время-Громкость» на General (POST /timevol) + глобальный тумблер
 под таблицей (POST /timevol_on, выкл = фича заблокирована для всех плееров).
-Цикл: раз в минуту _timevol_tick выравнивает громкость плееров с расписанием.
+Применение — ТОЛЬКО при включении плеера (apply_for_player, паритет
+wakeAndSetVolume sa_client): точки включения = УДЯ on/channel (context.do_command)
+и фразы play/search/spotify (phrases.py). Шедулера нет.
 Провайдер тестируется на реальном классе с подменой music_assistant*-модулей.
 Запуск: python3 tests/test_timevol.py  (или pytest)
 """
@@ -320,19 +322,14 @@ def test_provider_timevol_web_player_skipped() -> None:
     assert prov.player_timevol_raw() == {}, "web-плеер не цель фичи"
 
 
-# --- тик цикла (выравнивание громкости) ----------------------------------------
+# --- apply_for_player: пресет ТОЛЬКО при включении плеера (wake sa_client) -----
 
 
-def test_tick_applies_preset_only_when_differs() -> None:
-    # ожидаемый пресет зависит от текущего часа — громкости задаём от него,
-    # чтобы тест был детерминирован в любое время суток
+def test_apply_on_play_sets_preset() -> None:
+    """Включение плеера с расписанием и включённым тумблером → громкость = пресет."""
     target = expected_volume(parse_timevol("22:3,08:5"))
-    prov = _provider([
-        _FakePlayer("ap1", "HomePod2", volume=target + 7),  # расходится с пресетом
-        _FakePlayer("ap2", "JBL", volume=target),  # уже по пресету — не трогается
-    ])
+    prov = _provider([_FakePlayer("ap1", "HomePod2", volume=target + 7)])
     prov.mass.config.store["timevol_ap1"] = "22:3,08:5"
-    prov.mass.config.store["timevol_ap2"] = "22:3,08:5"
     prov.mass.config.store["timevol_on"] = "true"
     ctx = _FakeCtx(prov, prov.mass.players.all_players())
 
@@ -343,18 +340,67 @@ def test_tick_applies_preset_only_when_differs() -> None:
         mass.players.get_player(player_id).volume_level = level
         return True
 
-    srv = _server(ctx)
     import ma_api  # standalone-модуль, уже загружен харнесом
 
     ma_api.volume_set = _fake_volume_set
-    asyncio.run(srv._timevol_tick())
-    assert calls == [("ap1", target)], "ap2 уже на пресете — громкость не трогается"
+    assert asyncio.run(timevol_mod.apply_for_player(ctx, "ap1")) is True
+    assert calls == [("ap1", target)], "громкость = пресет текущего часа"
+    assert prov.mass.players.get_player("ap1").volume_level == target
 
-    # тумблер ВЫКЛ — фича заблокирована глобально, тик ничего не делает
+
+def test_apply_on_play_skips_when_disabled() -> None:
+    """Тумблер ВЫКЛ = фича заблокирована глобально — громкость не трогается."""
+    prov = _provider([_FakePlayer("ap1", "HomePod2", volume=10)])
+    prov.mass.config.store["timevol_ap1"] = "22:3,08:5"
     prov.mass.config.store["timevol_on"] = "false"
-    calls.clear()
-    asyncio.run(srv._timevol_tick())
+    ctx = _FakeCtx(prov, prov.mass.players.all_players())
+
+    calls: list[tuple[str, int]] = []
+
+    async def _fake_volume_set(mass, player_id, level):
+        calls.append((player_id, level))
+        return True
+
+    import ma_api
+
+    ma_api.volume_set = _fake_volume_set
+    assert asyncio.run(timevol_mod.apply_for_player(ctx, "ap1")) is False
+    assert calls == [], "при выключенном тумблере громкость не меняется"
+
+
+def test_apply_on_play_skips_without_schedule_or_equal() -> None:
+    """Нет расписания / громкость уже на пресете — без установки."""
+    preset = expected_volume(parse_timevol("22:3,08:5"))  # зависит от часа
+    prov = _provider([
+        _FakePlayer("ap_none", "HomePod2", volume=10),
+        _FakePlayer("ap_eq", "JBL", volume=preset),  # уже на пресете
+    ])
+    prov.mass.config.store["timevol_on"] = "true"
+    prov.mass.config.store["timevol_ap_eq"] = "22:3,08:5"
+    ctx = _FakeCtx(prov, prov.mass.players.all_players())
+
+    calls: list[tuple[str, int]] = []
+
+    async def _fake_volume_set(mass, player_id, level):
+        calls.append((player_id, level))
+        return True
+
+    import ma_api
+
+    ma_api.volume_set = _fake_volume_set
+    assert asyncio.run(timevol_mod.apply_for_player(ctx, "ap_none")) is False, (
+        "у плеера нет расписания — не трогается"
+    )
+    assert asyncio.run(timevol_mod.apply_for_player(ctx, "ap_eq")) is False, (
+        "громкость уже на пресете — не трогается"
+    )
     assert calls == []
+
+
+def test_apply_on_play_sim_provider_none() -> None:
+    """Без провайдера (sim) — тихий no-op."""
+    ctx = _FakeCtx(provider=None, players=[_FakePlayer("ap1", "HomePod2")])
+    assert asyncio.run(timevol_mod.apply_for_player(ctx, "ap1")) is False
 
 
 # --- страница General: колонка + глобальный тумблер ----------------------------

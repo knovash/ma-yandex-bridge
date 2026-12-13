@@ -280,9 +280,6 @@ class PhraseServer:
         self._auth_tasks: set[asyncio.Task] = set()
         # менеджер root Ястанций (таймер статуса/репойнта; создаётся в start())
         self.stations_mgr: stations_mod.StationsManager | None = None
-        # цикл «Время-Громкость» (пресеты громкости по часам, раз в минуту;
-        # создаётся в start(), гасится в stop())
-        self._timevol_task: asyncio.Task | None = None
         # флоу «Войти по коду с телефона» (YandexQrLogin sa_client): куки —
         # в конфиг провайдера сразу (ya_login.CONF_YA_COOKIES через set_ya_cookies)
         self.ya_flow = ya_login.YaPhoneLogin(save_cookies=self._save_ya_cookies)
@@ -324,11 +321,6 @@ class PhraseServer:
         # менеджер станций: таймер статуса/автопривязки (5 мин) — живёт с сервером
         self.stations_mgr = stations_mod.StationsManager(self.ctx)
         self.stations_mgr.start()
-        # «Время-Громкость»: ежеминутный цикл пресетов громкости (Player.schedule
-        # sa_client); тумблер timevol_on читается на каждом тике — рестарт не нужен
-        self._timevol_task = asyncio.create_task(
-            self._timevol_loop(), name="phrase-timevol"
-        )
         try:
             await self._runner.setup()
             site = web.TCPSite(self._runner, "0.0.0.0", self.port)
@@ -345,9 +337,6 @@ class PhraseServer:
         for task in list(self._auth_tasks):
             task.cancel()
         self._auth_tasks.clear()
-        if self._timevol_task is not None:
-            self._timevol_task.cancel()
-            self._timevol_task = None
         if self.stations_mgr is not None:
             self.stations_mgr.stop()
             self.stations_mgr = None
@@ -909,72 +898,6 @@ class PhraseServer:
                     )
         raise web.HTTPFound(back)
 
-    # --- «Время-Громкость» (пресеты громкости по часам, Player.schedule) ---------
-
-    TIMEVOL_INTERVAL_S = 60
-
-    async def _timevol_loop(self) -> None:
-        """Раз в минуту применить пресеты «Время-Громкость» (если тумблер ВКЛ).
-
-        Глобальный тумблер (RAW timevol_on) читается на каждом тике: кнопка
-        вкл/выкл под таблицей General действует сразу, рестарт не нужен. Любая
-        ошибка тика не роняет цикл.
-        """
-        while True:
-            await asyncio.sleep(self.TIMEVOL_INTERVAL_S)
-            try:
-                await self._timevol_tick()
-            except asyncio.CancelledError:
-                raise
-            except Exception as exc:  # noqa: BLE001 — цикл переживает всё
-                LOGGER.warning("timevol tick failed: %s", exc)
-
-    async def _timevol_tick(self) -> None:
-        """Один тик: каждому плееру с расписанием — пресет текущего часа.
-
-        Громкость меняется только при расхождении с пресетом (valueVolumeByTime
-        sa_client: последняя граница с часом ≤ текущего). Плеер без расписания
-        / пустой тумблер / недоступный MA — не трогаются.
-        """
-        provider = getattr(self.ctx, "provider", None)
-        if provider is None:
-            return
-        enabled = getattr(provider, "timevol_enabled", None)
-        if not callable(enabled) or not enabled():
-            return
-        raw_map = getattr(provider, "player_timevol_raw", None)
-        if not callable(raw_map):
-            return
-        mass = getattr(self.ctx, "mass", None)
-        if mass is None:
-            return
-        try:
-            schedules = dict(raw_map())
-        except Exception as exc:  # noqa: BLE001
-            LOGGER.warning("timevol: расписания недоступны: %s", exc)
-            return
-        for pid, sched_str in schedules.items():
-            schedule = timevol_mod.parse_timevol(sched_str)
-            if not schedule:
-                continue
-            target = timevol_mod.expected_volume(schedule)
-            if target is None:
-                continue
-            try:
-                player = mass.players.get_player(pid)
-            except Exception:  # noqa: BLE001 — плеер исчез/MA не отвечает
-                continue
-            if player is None:
-                continue
-            cur = int(getattr(player, "volume_level", 0) or 0)
-            if cur == target:
-                continue
-            if await ma_api.volume_set(mass, pid, target):
-                LOGGER.info(
-                    "timevol: %s громкость %d→%d (пресет «%s»)",
-                    pid, cur, target, timevol_mod.timevol_string(schedule),
-                )
-
     async def _handle_player_timevol(self, request: web.Request) -> web.Response:
         """POST /timevol — расписание плеера «22:3,08:5» (колонка «Время-
         Громкость» на General, паритет player_schedule_value sa_client).
@@ -1499,9 +1422,11 @@ class PhraseServer:
             "<p><small>Выбор комнаты = «музыка» в этой комнате отвечает на команды "
             "УДЯ. <b>Время-Громкость</b> = пресеты громкости по часам "
             "(«22:3,08:5» = в 22:00 → 3, в 08:00 → 5), как Player.schedule "
-            "sa_client; применение раз в минуту, глобальный тумблер блокирует "
-            "фичу для всех плееров. «Действия» вкл = в комнате создаются кнопки-"
-            "действия УДЯ (<a href='/settings_buttons'>Устройства-Действия</a>). "
+            "sa_client; ставится <b>при включении плеера</b> (wake sa_client), "
+            "пока выключен — громкость не трогается; глобальный тумблер "
+            "блокирует фичу для всех плееров. «Действия» вкл = в комнате "
+            "создаются кнопки-действия УДЯ "
+            "(<a href='/settings_buttons'>Устройства-Действия</a>). "
             "После сохранения обнови устройства в приложении Яндекса. "
             "<b>Tasker Скрыть</b> = плеер не показывается в ответе на рефреш "
             "виджетов (get_refresh_json: PLAYERS_*/ROOMSPLAYERS/MODES/…). "
@@ -1920,6 +1845,9 @@ async def _search_play_do(ctx, action: str, room: str | None, value: str | None)
     if not query:
         return "ERROR пустое value"
     mass = ctx.mass
+    # включение воспроизведения поиском: перед стартом — пресет
+    # «Время-Громкость» (wake sa_client: громкость по времени при включении)
+    await timevol_mod.apply_for_player(ctx, pid)
     if action == "spotify_artist":
         return await ma_api.artist_top_tracks_play(mass, pid, query)
     if action in ("find_artist", "find_file"):
@@ -1965,12 +1893,16 @@ async def _room_command(ctx, action: str, room: str | None, value: str | None) -
         st = ma_api.player_state(mass, pid)
         if st["playback"] == "playing":
             return "MA: пауза" if await ma_api.pause(mass, pid) else "ERROR ma pause"
+        # включение плеера: перед стартом — пресет «Время-Громкость» (wake sa_client)
+        await timevol_mod.apply_for_player(ctx, pid)
         return "MA: играем" if await ma_api.play_or_first_favorite(
             mass, pid,
             source=channel_source(getattr(ctx.provider, "channel_source", None)),
             order_by=radio_order_key(getattr(ctx.provider, "radio_order", None)),
         ) else "ERROR ma play"
     if action == "play":
+        # включение плеера: перед стартом — пресет «Время-Громкость»
+        await timevol_mod.apply_for_player(ctx, pid)
         return "MA: играем" if await ma_api.play_or_first_favorite(
             mass, pid,
             source=channel_source(getattr(ctx.provider, "channel_source", None)),
@@ -2263,6 +2195,8 @@ async def _spotify_link_text(ctx, params: dict) -> str:
     item_id = m.group(2) or m.group(4)
     uri = f"spotify:{kind}:{item_id}"
     label = _SPOTIFY_LABELS.get(kind, kind)
+    # включение воспроизведения по ссылке — пресет «Время-Громкость» (wake)
+    await timevol_mod.apply_for_player(ctx, pid)
     ok = await ma_api.play_media(ctx.mass, pid, uri)
     if not ok:
         return "ERROR ma play_media"
