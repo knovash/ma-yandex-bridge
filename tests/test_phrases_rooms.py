@@ -779,13 +779,9 @@ def test_command_table_page_matches_excel() -> None:
     # 5 пустых строк-разделителей секций + нет старых строк (громкость удалена)
     assert page.count('<td colspan="5">&nbsp;</td>') == 5
     assert "громкость сорок" not in page and "какая громкость" not in page
-    # красные пометки несоответствий коду: 4 спотифай (навык) + радио/избранное
-    # (навык) + найди-kraftwerk (2) + найди-виды 3×2 + выбери колонку (1) +
-    # лимит 70 (2) = 17 ячеек; легенда на месте
-    assert page.count('<span style="color:#c00">') == 17
-    assert "не соответствует функциям" in page
-    assert "поддерживает «спотифай …»" in page
-    assert "триггера «выбери колонку» в скрипте станции нет" in page
+    # код приведён к таблице (2026-12-13) — красных пометок нет, легенды нет
+    assert page.count('<span style="color:#c00">') == 0
+    assert "не соответствует функциям" not in page
 
 
 def test_post_buttons_save_calls_provider() -> None:

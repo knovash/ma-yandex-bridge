@@ -154,6 +154,7 @@ class _FakeMusic:
         self.albums = _FakeLibraryCtl(favorites.get("albums", []))
 
     async def search(self, search_query, media_types=None, limit=None, **kwargs):
+        self.last_search_kwargs = kwargs  # для проверки providers-шага find
         return self.search_results
 
 
@@ -404,7 +405,8 @@ def test_play_artist_top_tracks() -> None:
 
 
 def test_play_artist_find_prefix() -> None:
-    """«найди Depeche Mode» (пункт 2 бэклога) — тот же артист-флоу, что «включи X»."""
+    """«найди Depeche Mode» — единый поиск Excel: диск → фолбэк глобально,
+    bare = исполнитель; играет uri артиста (первый результат)."""
     mass = _FakeMass(
         [_FakePlayer("p1", "Душ-спикер"), _FakePlayer("p2", "Гараж-спикер")],
         search_results=_FakeResults(
@@ -418,7 +420,11 @@ def test_play_artist_find_prefix() -> None:
     asyncio.run(handle_alice(_envelope("это комната Душ"), ctx))
     resp = asyncio.run(handle_alice(_envelope("найди Depeche Mode"), ctx))
     assert resp["response"]["text"] == "Depeche Mode"
-    assert mass.player_queues.played == [("p1", ["spotify://t1", "spotify://t2"])]
+    assert mass.player_queues.played == [("p1", "spotify://artist/dm")]
+    providers = (mass.music.last_search_kwargs or {}).get("providers") or []
+    assert set(providers) == {"filesystem_local", "filesystem_smb", "filesystem_nfs"}, (
+        "шаг 1 — поиск только на дисках"
+    )
 
 
 def test_play_artist_find_empty_query() -> None:
@@ -489,6 +495,61 @@ def test_skill_radio_phrase() -> None:
     # канал навыка шлёт команду в нижнем регистре (alice_handler:206 cmd.lower())
     assert resp["response"]["text"] == "Включаю радио «Дорожное»"
     assert calls == ["дорожное"]
+
+
+def test_skill_radio_without_vkluchi() -> None:
+    """«радио X» без «включи» — работает (Excel: «(включи) радио X»)."""
+    mass = _FakeMass([_FakePlayer("ap1", "HomePod2")])
+    ctx = _ctx(mass)
+    asyncio.run(handle_alice(_envelope("это комната Душ"), ctx))
+    calls: list[str] = []
+    saved = alice_handler.ma_api.radio_search_play
+
+    async def fake_radio(_mass, _pid, query):
+        calls.append(query)
+        return "Включаю радио «Европа Плюс»"
+
+    alice_handler.ma_api.radio_search_play = fake_radio
+    try:
+        resp = asyncio.run(handle_alice(_envelope("радио Европа Плюс"), ctx))
+    finally:
+        alice_handler.ma_api.radio_search_play = saved
+    assert resp["response"]["text"] == "Включаю радио «Европа Плюс»"
+    assert calls == ["европа плюс"]
+
+
+def test_skill_favorite_without_vkluchi() -> None:
+    """«избранное X» без «включи» — работает (Excel: «(включи) избранное X»)."""
+    mass = _FakeMass([_FakePlayer("ap1", "HomePod2")])
+    ctx = _ctx(mass)
+    asyncio.run(handle_alice(_envelope("это комната Душ"), ctx))
+    calls: list[str] = []
+    saved = alice_handler.ma_api.favorite_name_play
+
+    async def fake_fav(_mass, _pid, query):
+        calls.append(query)
+        return "Включаю «Deep Space»"
+
+    alice_handler.ma_api.favorite_name_play = fake_fav
+    try:
+        resp = asyncio.run(handle_alice(_envelope("избранное deep space"), ctx))
+    finally:
+        alice_handler.ma_api.favorite_name_play = saved
+    assert resp["response"]["text"] == "Включаю «Deep Space»"
+    assert calls == ["deep space"]
+
+
+def test_volume_limit_gromkost_variant() -> None:
+    """«(установи) громкость N» — вариант «(громкости)» из Excel таблицы."""
+    mass = _mass()
+    ctx = _ctx(mass)
+    asyncio.run(handle_alice(_envelope("это комната Душ"), ctx))
+    resp = asyncio.run(handle_alice(_envelope("установи громкость 55"), ctx))
+    assert resp["response"]["text"] == "лимит громкости 55"
+    assert mass.players.volume_calls == [("p1", 55)]
+    resp = asyncio.run(handle_alice(_envelope("громкость 30"), ctx))
+    assert resp["response"]["text"] == "лимит громкости 30"
+    assert mass.players.volume_calls == [("p1", 55), ("p1", 30)]
 
 
 def test_play_find_file_on_disk() -> None:

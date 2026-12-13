@@ -142,8 +142,10 @@ class _FakeLibraryCtl:
 
 
 class _FakeMusic:
-    def __init__(self, search_results: _FakeResults, top_by_id: dict, favorites: dict) -> None:
+    def __init__(self, search_results: _FakeResults, top_by_id: dict, favorites: dict,
+                 disk_results: _FakeResults | None = None) -> None:
         self.search_results = search_results
+        self.disk_results = disk_results
         self.artists = _FakeArtists(top_by_id)
         self.playlists = _FakeLibraryCtl(favorites.get("playlists", []))
         self.radios = _FakeLibraryCtl(favorites.get("radios", []))
@@ -152,6 +154,10 @@ class _FakeMusic:
 
     async def search(self, search_query, media_types=None, limit=None, **kwargs):
         self.last_search_kwargs = kwargs
+        # find_media_play: шаг «только на диске» (providers=filesystem_*)
+        # может отдавать пусто — для теста фолбэка диск_results отдельный
+        if kwargs.get("providers") and self.disk_results is not None:
+            return self.disk_results
         return self.search_results
 
 
@@ -192,10 +198,12 @@ class _FakeQueues:
 
 class _FakeMass:
     def __init__(self, players: list[_FakePlayer], search_results=None,
-                 top_by_id=None, favorites=None, providers=None) -> None:
+                 top_by_id=None, favorites=None, providers=None,
+                 disk_results=None) -> None:
         self.players = _FakePlayers(players)
         self.music = _FakeMusic(
-            search_results or _FakeResults(), top_by_id or {}, favorites or {}
+            search_results or _FakeResults(), top_by_id or {}, favorites or {},
+            disk_results=disk_results,
         )
         self.player_queues = _FakeQueues()
         self.providers_by_id = dict(providers or {})
@@ -325,16 +333,19 @@ def test_artist_without_mappings_still_played() -> None:
 
 
 def test_find_artist_alias() -> None:
-    """«найди X» (find_artist) — алиас spotify_artist; префикс «найди» в value срезается.
-
-    Пункт 2 бэклога: «найди X» — включить исполнителя X (вся библиотека MA).
-    """
+    """«найди X» (find_artist) — единый поиск Excel «(найди | файл | диск)»:
+    шаг 1 — ТОЛЬКО диски (providers filesystem_*), bare = исполнитель,
+    играет ПЕРВЫЙ результат (uri артиста → MA играет артиста)."""
     mass, ctx = _search_ctx()
     text = asyncio.run(handle_phrase(ctx, {
         "action": "find_artist", "room": "Душ", "value": "найди Depeche Mode",
     }))
     assert text == "Depeche Mode"
-    assert mass.player_queues.played == [("p1", ["spotify://t1", "spotify://t2"])]
+    assert mass.player_queues.played == [("p1", "spotify://artist/dm")]
+    providers = (mass.music.last_search_kwargs or {}).get("providers") or []
+    assert set(providers) == {"filesystem_local", "filesystem_smb", "filesystem_nfs"}, (
+        "шаг 1 find_media_play — поиск только на дисках"
+    )
 
 
 def test_find_artist_all_dead_not_found() -> None:
@@ -391,17 +402,50 @@ def test_find_file_not_found() -> None:
     assert mass.player_queues.played == []
 
 
-def test_find_file_not_found() -> None:
-    """«найди файл»: файловых треков нет (диски не подключены) → «не нашла файл»."""
+def test_find_media_global_fallback() -> None:
+    """«найди файл X»: на дисках пусто → шаг 2 — глобальный поиск по MA."""
     mass = _FakeMass(
         [_FakePlayer("p1", "Душ-спикер"), _FakePlayer("p2", "Гараж-спикер")],
-        search_results=_FakeResults(tracks=[]),
+        search_results=_FakeResults(
+            tracks=[_FakeTrack("Global Mix", "spotify://track/g1")]
+        ),
+        disk_results=_FakeResults(tracks=[]),
     )
     text = asyncio.run(handle_phrase(_ctx(mass), {
-        "action": "find_file", "room": "Душ", "value": "demo.mp3",
+        "action": "find_file", "room": "Душ", "value": "demo mix",
     }))
-    assert text == "не нашла файл «demo.mp3»"
-    assert mass.player_queues.played == []
+    assert text == "Global Mix"
+    assert mass.player_queues.played == [("p1", "spotify://track/g1")]
+
+
+def test_find_media_kind_album() -> None:
+    """«диск альбом X» — вид разбирается (альбом, не артист)."""
+    mass = _FakeMass(
+        [_FakePlayer("p1", "Душ-спикер")],
+        search_results=_FakeResults(
+            albums=[_FakeTrack("Violator", "filesystem_local/album/1")]
+        ),
+    )
+    text = asyncio.run(handle_phrase(_ctx(mass), {
+        "action": "find_artist", "room": "Душ",
+        "value": "диск альбом depechemode violator",
+    }))
+    assert text == "Violator"
+    assert mass.player_queues.played == [("p1", "filesystem_local/album/1")]
+
+
+def test_find_media_kind_track() -> None:
+    """«найди трек X» — трек, не артист (Excel: вид после триггера)."""
+    mass = _FakeMass(
+        [_FakePlayer("p1", "Душ-спикер")],
+        search_results=_FakeResults(tracks=[_FakeTrack("Лошадка", "fs://t1")]),
+    )
+    text = asyncio.run(handle_phrase(_ctx(mass), {
+        "action": "find_artist", "room": "Душ",
+        "value": "найди трек найк борзов лошадка",
+    }))
+    assert text == "Лошадка"
+    assert mass.player_queues.played == [("p1", "fs://t1")]
 
 
 def test_cmd_repeat_shuffle_toggle() -> None:

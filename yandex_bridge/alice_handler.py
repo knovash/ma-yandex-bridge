@@ -20,13 +20,14 @@
   provider._update_config_value(..., immediate=True);
 - «выбери колонку Y» — привязка плеера к комнате
   (provider.set_player_room, как POST /rooms :8888);
-- «что играет», «какая громкость», «установи лимит/ограничение N»
+- «что играет», «(установи) лимит/ограничение/громкость N»
   (= громкость N), «какой лимит» — ответ;
-- «включи избранное/канал X» → ma_api.favorite_name_play; «включи альбом/
-  трек/плейлист X» → ma_api.search_first_play; «включи X» и «найди X» →
-  ma_api.artist_top_tracks_play (топ-треки артиста, как «спотифай X»);
-  «найди файл(ы) (на диске) X» → ma_api.find_file_play (только локальные
-  диски).
+- «(включи) избранное/канал X» → ma_api.favorite_name_play;
+  «(включи) радио X» → ma_api.radio_search_play; «включи альбом/
+  трек/плейлист X» → ma_api.search_first_play; «включи X» →
+  ma_api.artist_top_tracks_play (топ-треки артиста);
+  «(найди | файл | диск) [вид] X» → ma_api.find_media_play
+  (поиск только на дисках, фолбэк — глобальная библиотека MA).
 - без привязки комнаты: «скажите навыку: это комната и название комнаты».
 
 Имена комнат/колонок — фаззи (difflib.get_close_matches; в sa_client был
@@ -270,13 +271,14 @@ async def process_command(ctx, alice_id: str | None, command: str | None) -> str
     mass = ctx.mass
     if "что играет" in cmd:
         return _voice(await ma_api.whats_playing_text(mass, pid))
-    if cmd.startswith(("установи лимит", "установи ограничение")):
-        # «установи лимит/ограничение N» → громкость N (владелец 2026-12-12;
-        # семантика sa_client volumeLimitSet — лимит = громкость)
-        digits = re.findall(r"\d{1,3}", cmd)
-        if not digits:
-            return "скажите: установи лимит — и число"
-        level = max(1, min(100, int(digits[0])))
+    _limit_m = re.match(
+        r"^(?:установи\s+)?(?:лимит\w*|ограничени\w*|громкость\w*)\s*(\d{1,3})$",
+        cmd,
+    )
+    if _limit_m:
+        # «(установи) лимит/ограничение/громкость N» → громкость N (Excel
+        # «лимит N»: варианты «(громкости)» тоже принимаем; лимит = громкость)
+        level = max(1, min(100, int(_limit_m.group(1))))
         return (
             f"лимит громкости {level}"
             if await ma_api.volume_set(mass, pid, level)
@@ -388,6 +390,13 @@ async def process_command(ctx, alice_id: str | None, command: str | None) -> str
             return "скажите название канала"
         return _voice(await ma_api.favorite_name_play(mass, pid, query))
 
+    if cmd.startswith("избранное"):
+        # «(включи) избранное X» — «включи» необязательно (Excel таблицы команд)
+        query = re.sub(r"^избранное\s*", "", cmd, count=1).strip()
+        if not query:
+            return "скажите название канала"
+        return _voice(await ma_api.favorite_name_play(mass, pid, query))
+
     if cmd.startswith(("включи радио", "включить радио")):
         # единый набор со «Своими командами» (/cmd radio_station)
         query = re.sub(r"^(?:включи|включить)\s+радио\s*", "", cmd, count=1).strip()
@@ -395,22 +404,9 @@ async def process_command(ctx, alice_id: str | None, command: str | None) -> str
             return "скажите название радиостанции"
         return _voice(await ma_api.radio_search_play(mass, pid, query))
 
-    if cmd.startswith(("спотифай", "спотифай альбом", "спотифай трек", "спотифай плейлист")):
-        # «спотифай X» / «спотифай альбом|трек|плейлист X» — единый набор
-        # со «Своими командами» (владелец 2026-12-12)
-        tail = re.sub(r"^(?:спотифай)\s*", "", cmd, count=1).strip()
-        if not tail:
-            return "скажите название для поиска"
-        for kind, media_type in (("альбом", "album"), ("трек", "track"),
-                                 ("плейлист", "playlist")):
-            if tail.startswith(kind + " "):
-                tail = tail[len(kind) + 1:].strip()
-                return _voice(await ma_api.search_first_play(mass, pid, tail, media_type, kind))
-        return _voice(await ma_api.artist_top_tracks_play(mass, pid, tail))
-
-    if cmd.startswith(("включи радио", "включить радио")):
-        # единый набор со «Своими командами» (/cmd radio_station)
-        query = re.sub(r"^(?:включи|включить)\s+радио\s*", "", cmd, count=1).strip()
+    if cmd.startswith("радио"):
+        # «(включи) радио X» — «включи» необязательно (Excel таблицы команд)
+        query = re.sub(r"^радио\s*", "", cmd, count=1).strip()
         if not query:
             return "скажите название радиостанции"
         return _voice(await ma_api.radio_search_play(mass, pid, query))
@@ -427,25 +423,15 @@ async def process_command(ctx, alice_id: str | None, command: str | None) -> str
                 await ma_api.search_first_play(mass, pid, query, media_type, kind)
             )
 
-    if cmd.startswith(("найди файл", "найти файл")):
-        # «найди файл(ы) (на диске) X» (пункт 3 бэклога) — РАНЬШЕ generic «найди»
-        query = re.sub(
-            r"^\s*(?:найди|найти)\s+(?:файл\w*)(?:\s+(?:на\s+)?диск\w*)?(?:\s+|$)",
-            "",
-            cmd,
-            count=1,
-        ).strip()
-        if not query:
-            return "скажите, какой файл найти"
-        return _voice(await ma_api.find_file_play(mass, pid, query))
-
-    if cmd.startswith(("найди", "найти")):
-        # «найди X» / «найти X» — тот же артист-флоу, что «включи X»
-        # (поиск по всей библиотеке MA; «найди файл» разобран веткой выше)
-        query = re.sub(r"^\s*(?:найди|найти)(?:\s+|$)", "", cmd, count=1).strip()
-        if not query:
-            return "скажите, кого найти"
-        return _voice(await ma_api.artist_top_tracks_play(mass, pid, query))
+    if cmd.startswith(("найди", "найти", "файл", "диск")):
+        # «(найди | файл | диск) [вид] X» — единый поиск Excel таблицы:
+        # ТОЛЬКО на дисках, фолбэк — глобально в библиотеке MA; вид — слово
+        # «альбом/трек/плейлист», bare = исполнитель («файл …» → трек).
+        # Триггеры/вид разбирает ma_api.find_media_play (cmd идёт как есть).
+        return _voice(await ma_api.find_media_play(
+            mass, pid, cmd,
+            default_media="track" if "файл" in cmd else "artist",
+        ))
 
     if cmd.startswith(("включи", "включить")):
         query = _VKL_RE.sub("", cmd, count=1).strip()
