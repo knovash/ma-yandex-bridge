@@ -58,6 +58,7 @@ try:
     from . import stations as stations_mod
     from . import ya_login
     from . import alice_say
+    from . import dialogs_share
     from . import requests_log
     from . import device_ids as device_ids_mod
     from .context import load_separates as _ctx_load_separates
@@ -71,12 +72,14 @@ try:
         CONF_CLOUD_TOKEN,
         CONF_CLOUD_URL,
         CONF_REMOTE_VOLUME_STEP,
+        CONF_SKILL_ID,
         CONF_YANDEX_UID,
         DEFAULT_CHANNEL_SOURCE,
         radio_order_key,
         DEFAULT_CLOUD_URL,
         KNOWN_ROOMS,
         REMOTE_VOLUME_STEP_DEFAULT,
+        SKILL_ID_DEFAULT,
         channel_source,
         cloud_http_url,
         invert_rooms,
@@ -93,6 +96,7 @@ except ImportError:  # standalone-загрузка модуля по файлу 
     import stations as stations_mod  # type: ignore[no-redef]
     import ya_login  # type: ignore[no-redef]
     import alice_say  # type: ignore[no-redef]
+    import dialogs_share  # type: ignore[no-redef]
     import requests_log  # type: ignore[no-redef]
     import device_ids as device_ids_mod  # type: ignore[no-redef]
     from context import load_separates as _ctx_load_separates  # type: ignore[no-redef]
@@ -106,12 +110,14 @@ except ImportError:  # standalone-загрузка модуля по файлу 
         CONF_CLOUD_TOKEN,
         CONF_CLOUD_URL,
         CONF_REMOTE_VOLUME_STEP,
+        CONF_SKILL_ID,
         CONF_YANDEX_UID,
         DEFAULT_CHANNEL_SOURCE,
         radio_order_key,
         DEFAULT_CLOUD_URL,
         KNOWN_ROOMS,
         REMOTE_VOLUME_STEP_DEFAULT,
+        SKILL_ID_DEFAULT,
         channel_source,
         cloud_http_url,
         invert_rooms,
@@ -335,6 +341,7 @@ class PhraseServer:
         app.router.add_get("/ya_cookies", self._handle_ya_cookies)
         app.router.add_get("/requests", self._handle_requests)
         app.router.add_get("/razdva", self._handle_razdva)
+        app.router.add_post("/razdva_share", self._handle_razdva_share)
         self._runner = web.AppRunner(app)
         # менеджер станций: таймер статуса/автопривязки (5 мин) — живёт с сервером
         self.stations_mgr = stations_mod.StationsManager(self.ctx)
@@ -1065,8 +1072,13 @@ class PhraseServer:
             content_type="text/html",
         )
 
-    async def _handle_razdva(self, request: web.Request) -> web.Response:
-        """GET /razdva — описание навыка «раз два» + текущие привязки станций."""
+    async def _handle_razdva(self, request: web.Request,
+                             share_skill_id: str | None = None,
+                             share_result: str = "") -> web.Response:
+        """GET /razdva — описание навыка «раз два» + текущие привязки станций.
+
+        share_skill_id/share_result — для POST /razdva_share: значение поля
+        «ID навыка» и HTML результата генерации одноразовой ссылки."""
         provider = getattr(self.ctx, "provider", None)
         raw = None
         if provider is not None:
@@ -1089,6 +1101,25 @@ class PhraseServer:
                 for k, v in sorted(data.items())
             )
             or "<p>пока нет привязанных станций — скажите «это комната …»</p>"
+        )
+        if share_skill_id is None:
+            getter = getattr(provider, "get_config_value", None)
+            if callable(getter):
+                try:
+                    share_skill_id = str(getter(CONF_SKILL_ID) or "").strip()
+                except Exception:  # noqa: BLE001
+                    share_skill_id = ""
+        share_skill_id = share_skill_id or SKILL_ID_DEFAULT
+        share_fs = (
+            "<fieldset><legend><b>Одноразовая ссылка доступа к навыку</b></legend>"
+            "<p>Генерирует ссылку <code>dialogs.yandex.ru/share?key=…</code>: "
+            "первый переход даёт доступ к приватному навыку, потом ссылка "
+            "гаснет. Нужны куки аккаунта-владельца навыка (страница "
+            "<a href='/ya_cookies'>Cookies</a>).</p>"
+            "<form method='POST' action='/razdva_share'>"
+            f"<input name='skill_id' value=\"{html_mod.escape(share_skill_id)}\" size='44'>"
+            " <button type='submit' class='btn'>Сгенерировать ссылку</button>"
+            "</form>" + share_result + "</fieldset>"
         )
         inner = (
             "<fieldset><legend><b>Навык «раз два»</b></legend>"
@@ -1113,10 +1144,59 @@ class PhraseServer:
             "<fieldset><legend><b>Привязанные станции (aliceId → комната)</b></legend>"
             + binds
             + "</fieldset>"
+            + share_fs
         )
         return web.Response(
             text=_page_shell("/razdva", "Навык «раз два»", inner),
             content_type="text/html",
+        )
+
+    async def _handle_razdva_share(self, request: web.Request) -> web.Response:
+        """POST /razdva_share — сохранить ID навыка и сгенерировать одноразовую
+        ссылку доступа (dialogs_share.generate_share_link, куки владельца),
+        отрендерить /razdva со ссылкой и текущим списком доступа."""
+        form = await request.post()
+        skill_id = str(form.get("skill_id") or "").strip()
+        provider = getattr(self.ctx, "provider", None)
+        if provider is not None and skill_id:
+            setter = getattr(provider, "_update_config_value", None)
+            if callable(setter):
+                try:
+                    setter(CONF_SKILL_ID, skill_id, immediate=True)
+                except Exception as exc:  # noqa: BLE001
+                    LOGGER.warning("razdva_share: сохранение skill_id: %s", exc)
+        result_html = ""
+        if not skill_id:
+            result_html = "<p style='color:#c00'>укажите ID навыка</p>"
+        else:
+            try:
+                link = await dialogs_share.generate_share_link(self.ctx, skill_id)
+                info = await dialogs_share.users_list(self.ctx, skill_id)
+                users = info.get("users") or []
+                if users:
+                    items = "".join(
+                        f"<li>{html_mod.escape(u.get('login', ''))}@yandex.ru</li>"
+                        for u in users
+                    )
+                    users_html = f"<p><b>Доступ:</b></p><ul>{items}</ul>"
+                else:
+                    users_html = "<p><b>Доступ:</b> только вы</p>"
+                result_html = (
+                    "<p><b>Одноразовая ссылка</b> (гаснет после первого перехода):</p>"
+                    f"<input readonly value=\"{html_mod.escape(link)}\" "
+                    "style=\"width:100%\" onclick=\"this.select()\">"
+                    f"<p><a href=\"{html_mod.escape(link)}\">"
+                    f"{html_mod.escape(link)}</a></p>" + users_html
+                )
+            except dialogs_share.DialogsShareError as exc:
+                result_html = f"<p style='color:#c00'>{html_mod.escape(str(exc))}</p>"
+            except Exception as exc:  # noqa: BLE001
+                LOGGER.warning("razdva_share: генерация: %s", exc)
+                result_html = (
+                    f"<p style='color:#c00'>ошибка: {html_mod.escape(str(exc))}</p>"
+                )
+        return await self._handle_razdva(
+            request, share_skill_id=skill_id, share_result=result_html
         )
 
     def _bindings_by_pid(self) -> dict[str, str]:

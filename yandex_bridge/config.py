@@ -106,6 +106,11 @@ CONF_SEPARATES = "separates"
 
 CONF_BUTTONS_PLAYER_PREFIX = "buttons_"
 
+# ID приватного навыка «раз два» в Диалогах — для одноразовых ссылок доступа
+# (/razdva → /razdva_share, dialogs_share.py). Дефолт — навык владельца.
+CONF_SKILL_ID = "skill_id"
+SKILL_ID_DEFAULT = "ec0f2607-aa1d-4a7c-82ea-92dc7d9cf1e6"
+
 # шаг громкости (в %) кнопок Vol+/Vol− BT-пульта — глобально для всех пультов,
 # настройка на странице /btremote :8888 (phrases.py).
 CONF_REMOTE_VOLUME_STEP = "remote_volume_step"

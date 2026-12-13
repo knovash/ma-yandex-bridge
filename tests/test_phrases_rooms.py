@@ -1037,6 +1037,42 @@ def main() -> None:
     )
 
 
+def test_razdva_page_share_field() -> None:
+    """GET /razdva — форма одноразовой ссылки: поле skill_id с дефолтом."""
+    srv = _server(_FakeCtx(provider=_FakeProvider(), players=[]))
+    page = asyncio.run(srv._handle_razdva(_FakeRequest())).text
+    assert "<form method='POST' action='/razdva_share'>" in page
+    assert "name='skill_id'" in page
+    assert "ec0f2607-aa1d-4a7c-82ea-92dc7d9cf1e6" in page, "дефолтный ID навыка владельца"
+
+
+def test_razdva_share_link_generated() -> None:
+    """POST /razdva_share — ссылка из dialogs_share + список доступа на странице."""
+    import dialogs_share
+
+    saved_gen = dialogs_share.generate_share_link
+    saved_users = dialogs_share.users_list
+
+    async def fake_gen(_ctx, _skill_id):
+        return "https://dialogs.yandex.ru/share?key=KEY1"
+
+    async def fake_users(_ctx, _skill_id):
+        return {"users": [{"uid": "7", "login": "tester"}], "can_be_shared": True}
+
+    dialogs_share.generate_share_link = fake_gen
+    dialogs_share.users_list = fake_users
+    try:
+        srv = _server(_FakeCtx(provider=_FakeProvider(), players=[]))
+        resp = asyncio.run(srv._handle_razdva_share(_FakeRequest(
+            {"skill_id": "ec0f2607-aa1d-4a7c-82ea-92dc7d9cf1e6"})))
+    finally:
+        dialogs_share.generate_share_link = saved_gen
+        dialogs_share.users_list = saved_users
+    page = resp.text
+    assert "share?key=KEY1" in page
+    assert "tester@yandex.ru" in page
+
+
 if __name__ == "__main__":
     main()
 
