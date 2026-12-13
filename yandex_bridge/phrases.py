@@ -154,11 +154,11 @@ PAGE_TITLE = "Music Assistant Yandex Bridge"
 PAGE_TABS = (
     ("/", "Настройки"),
     ("/settings_buttons", "Кнопки действия"),
+    ("/razdva", "Раз Два"),
+    ("/ya_cookies", "Cookies"),
     ("/tasker", "Tasker"),
     ("/stations", "root Ястанции"),
     ("/btremote", "BT remote"),
-    ("/ya_cookies", "Cookies"),
-    ("/razdva", "Раз Два"),
     ("/command_table", "Таблица команд"),
     ("/requests", "История голосовых запросов"),
 )

@@ -1073,8 +1073,8 @@ def test_root_page_razdva_binds() -> None:
     assert "<span style='color:green'>connected</span>" in page
     assert "6190344B99B042FB3B8BCBCE706DDF4FA7846E1BDB4D9C310D1C4D2BD67103FB → Гостиная" in page
     assert "731F1BDB1D04264757300AF36139EA5E5C66CC2741C37CF268062791A6386E8C → Спальня" in page
-    # строка после Cookies, до Комнат УДЯ
-    assert page.index("Cookies") < page.index("Раз Два") < page.index("Комнаты УДЯ")
+    # в таблице General строка «Раз Два» — после Cookies (4-я строка статуса)
+    assert page.index("<tr><td><b>Cookies</b>") < page.index("<tr><td><b>Раз Два</b>")
 
 
 def test_root_page_razdva_not_connected_hint() -> None:
