@@ -1133,7 +1133,6 @@ class PhraseServer:
             "первый переход даёт доступ к приватному навыку, потом ссылка "
             "гаснет. Используются куки автора навыка</p>"
             "<form method='POST' action='/razdva_share'>"
-            f"<input name='skill_id' value=\"{html_mod.escape(share_skill_id)}\" size='44'>"
             " <button type='submit' class='btn'>Сгенерировать ссылку</button>"
             "</form>" + share_result + "</fieldset>"
         )
@@ -1174,7 +1173,15 @@ class PhraseServer:
         form = await request.post()
         skill_id = str(form.get("skill_id") or "").strip()
         provider = getattr(self.ctx, "provider", None)
-        if provider is not None and skill_id:
+        if not skill_id:
+            getter = getattr(provider, "get_config_value", None)
+            if callable(getter):
+                try:
+                    skill_id = str(getter(CONF_SKILL_ID) or "").strip()
+                except Exception:  # noqa: BLE001
+                    skill_id = ""
+        skill_id = skill_id or SKILL_ID_DEFAULT
+        if provider is not None:
             setter = getattr(provider, "_update_config_value", None)
             if callable(setter):
                 try:
@@ -1182,35 +1189,26 @@ class PhraseServer:
                 except Exception as exc:  # noqa: BLE001
                     LOGGER.warning("razdva_share: сохранение skill_id: %s", exc)
         result_html = ""
-        if not skill_id:
-            result_html = "<p style='color:#c00'>укажите ID навыка</p>"
-        else:
-            try:
-                link = await dialogs_share.generate_share_link(self.ctx, skill_id)
-                info = await dialogs_share.users_list(self.ctx, skill_id)
-                users = info.get("users") or []
-                if users:
-                    items = "".join(
-                        f"<li>{html_mod.escape(u.get('login', ''))}@yandex.ru</li>"
-                        for u in users
-                    )
-                    users_html = f"<p><b>Доступ:</b></p><ul>{items}</ul>"
-                else:
-                    users_html = "<p><b>Доступ:</b> только вы</p>"
-                result_html = (
-                    "<p><b>Одноразовая ссылка</b> (гаснет после первого перехода):</p>"
-                    f"<input readonly value=\"{html_mod.escape(link)}\" "
-                    "style=\"width:100%\" onclick=\"this.select()\">"
-                    f"<p><a href=\"{html_mod.escape(link)}\">"
-                    f"{html_mod.escape(link)}</a></p>" + users_html
-                )
-            except dialogs_share.DialogsShareError as exc:
-                result_html = f"<p style='color:#c00'>{html_mod.escape(str(exc))}</p>"
-            except Exception as exc:  # noqa: BLE001
-                LOGGER.warning("razdva_share: генерация: %s", exc)
-                result_html = (
-                    f"<p style='color:#c00'>ошибка: {html_mod.escape(str(exc))}</p>"
-                )
+        try:
+            link, account = await dialogs_share.share_link_with_account(
+                self.ctx, skill_id
+            )
+            result_html = (
+                "<p><b>Одноразовая ссылка</b> (гаснет после первого перехода):</p>"
+                f"<input readonly value=\"{html_mod.escape(link)}\" "
+                "style=\"width:100%\" onclick=\"this.select()\">"
+                f"<p><a href=\"{html_mod.escape(link)}\">"
+                f"{html_mod.escape(link)}</a></p>"
+                f"<p><b>Аккаунт:</b> {html_mod.escape(account)} "
+                "(куки автора навыка)</p>"
+            )
+        except dialogs_share.DialogsShareError as exc:
+            result_html = f"<p style='color:#c00'>{html_mod.escape(str(exc))}</p>"
+        except Exception as exc:  # noqa: BLE001
+            LOGGER.warning("razdva_share: генерация: %s", exc)
+            result_html = (
+                f"<p style='color:#c00'>ошибка: {html_mod.escape(str(exc))}</p>"
+            )
         return await self._handle_razdva(
             request, share_skill_id=skill_id, share_result=result_html
         )

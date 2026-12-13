@@ -1038,39 +1038,35 @@ def main() -> None:
 
 
 def test_razdva_page_share_field() -> None:
-    """GET /razdva — форма одноразовой ссылки: поле skill_id с дефолтом."""
+    """GET /razdva — форма генерации ссылки; ID навыка НА СТРАНИЦЕ НЕ ВИДЕН
+    (служебное поле автора, пользователю не показывается)."""
     srv = _server(_FakeCtx(provider=_FakeProvider(), players=[]))
     page = asyncio.run(srv._handle_razdva(_FakeRequest())).text
     assert "<form method='POST' action='/razdva_share'>" in page
-    assert "name='skill_id'" in page
-    assert "ec0f2607-aa1d-4a7c-82ea-92dc7d9cf1e6" in page, "дефолтный ID навыка владельца"
+    assert "Сгенерировать ссылку" in page
+    assert "name='skill_id'" not in page, "ID навыка не показываем пользователям"
+    assert "ec0f2607" not in page, "ID навыка не должен попадать в HTML страницы"
 
 
 def test_razdva_share_link_generated() -> None:
-    """POST /razdva_share — ссылка из dialogs_share + список доступа на странице."""
+    """POST /razdva_share — ссылка + аккаунт автора; чужих доступов в странице нет."""
     import dialogs_share
 
-    saved_gen = dialogs_share.generate_share_link
-    saved_users = dialogs_share.users_list
+    saved_fn = dialogs_share.share_link_with_account
 
-    async def fake_gen(_ctx, _skill_id):
-        return "https://dialogs.yandex.ru/share?key=KEY1"
+    async def fake_share(_ctx, _skill_id):
+        return "https://dialogs.yandex.ru/share?key=KEY1", "Константин Н."
 
-    async def fake_users(_ctx, _skill_id):
-        return {"users": [{"uid": "7", "login": "tester"}], "can_be_shared": True}
-
-    dialogs_share.generate_share_link = fake_gen
-    dialogs_share.users_list = fake_users
+    dialogs_share.share_link_with_account = fake_share
     try:
         srv = _server(_FakeCtx(provider=_FakeProvider(), players=[]))
-        resp = asyncio.run(srv._handle_razdva_share(_FakeRequest(
-            {"skill_id": "ec0f2607-aa1d-4a7c-82ea-92dc7d9cf1e6"})))
+        resp = asyncio.run(srv._handle_razdva_share(_FakeRequest({})))
     finally:
-        dialogs_share.generate_share_link = saved_gen
-        dialogs_share.users_list = saved_users
+        dialogs_share.share_link_with_account = saved_fn
     page = resp.text
     assert "share?key=KEY1" in page
-    assert "tester@yandex.ru" in page
+    assert "Аккаунт:</b> Константин Н." in page
+    assert "@yandex.ru" not in page, "список чужих доступов не показываем"
 
 
 def test_root_page_razdva_binds() -> None:

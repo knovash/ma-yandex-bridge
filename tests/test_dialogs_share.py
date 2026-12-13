@@ -101,6 +101,24 @@ def test_share_url() -> None:
     assert dialogs_share.share_url("K") == "https://dialogs.yandex.ru/share?key=K"
 
 
+def test_share_link_with_account_flow() -> None:
+    """share_link_with_account → (ссылка, displayName владельца кук)."""
+    session = _Session([
+        _Resp(200, _AUTH_PAGE),
+        _Resp(200, '{"result":"KEY123"}'),
+    ])
+    saved = dialogs_share.aiohttp.ClientSession
+    dialogs_share.aiohttp.ClientSession = lambda timeout=None: session
+    try:
+        url, account = asyncio.run(
+            dialogs_share.share_link_with_account(_Ctx(), "skill-id")
+        )
+    finally:
+        dialogs_share.aiohttp.ClientSession = saved
+    assert url == "https://dialogs.yandex.ru/share?key=KEY123"
+    assert account == "Константин Н."
+
+
 def test_generate_share_link_flow() -> None:
     """GET шела → secretkey → POST с x-csrf-token → ссылка из {"result"}."""
     session = _Session([
