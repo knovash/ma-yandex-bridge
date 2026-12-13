@@ -794,6 +794,8 @@ class PhraseServer:
         mgr = self.stations_mgr
         if mgr is None:  # phrase server остановлен (phrases_port=0)
             return web.Response(status=503, text="phrase server остановлен")
+        root = stations_mod.parse_stations_root(self.ctx.provider.stations_raw())
+        password = str(root.get("sshPassword") or "")
         out_text = ""
         if request.method == "POST":
             form = await request.post()
@@ -804,12 +806,12 @@ class PhraseServer:
             except Exception as exc:  # noqa: BLE001 — ошибка операции видна на странице
                 LOGGER.exception("stations op %s failed", op)
                 out_text = f"ОШИБКА: {exc}"
-        root = stations_mod.parse_stations_root(self.ctx.provider.stations_raw())
+        banner = stations_mod.password_problem_banner(out_text, password)
         return web.Response(
             text=_page_shell(
                 "/stations",
                 "root Ястанции",
-                stations_mod.render_page(mgr, root, out_text),
+                stations_mod.render_page(mgr, root, out_text, banner=banner),
             ),
             content_type="text/html",
         )
@@ -1854,9 +1856,17 @@ async def _room_command(ctx, action: str, room: str | None, value: str | None) -
         st = ma_api.player_state(mass, pid)
         if st["playback"] == "playing":
             return "MA: пауза" if await ma_api.pause(mass, pid) else "ERROR ma pause"
-        return "MA: играем" if await ma_api.play(mass, pid) else "ERROR ma play"
+        return "MA: играем" if await ma_api.play_or_first_favorite(
+            mass, pid,
+            source=channel_source(getattr(ctx.provider, "channel_source", None)),
+            order_by=radio_order_key(getattr(ctx.provider, "radio_order", None)),
+        ) else "ERROR ma play"
     if action == "play":
-        return "MA: играем" if await ma_api.play(mass, pid) else "ERROR ma play"
+        return "MA: играем" if await ma_api.play_or_first_favorite(
+            mass, pid,
+            source=channel_source(getattr(ctx.provider, "channel_source", None)),
+            order_by=radio_order_key(getattr(ctx.provider, "radio_order", None)),
+        ) else "ERROR ma play"
     if action == "pause":
         return "MA: пауза" if await ma_api.pause(mass, pid) else "ERROR ma pause"
     if action == "next":

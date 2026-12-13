@@ -146,6 +146,24 @@ def ssh_unavailable_message() -> str:
     )
 
 
+def password_problem_banner(out_text: str, password: str) -> str | None:
+    """Предупреждение над выводом обновления (владелец 2026-12-13):
+    ssh-пароль не задан или неверный → станции опрашиваются формально,
+    mac/sn/фичи/пульты остаются пустыми."""
+    has_pwd = bool((password or "").strip())
+    if not out_text:
+        return None
+    if "не задан ssh-пароль" in out_text:
+        return ("Задай ssh-пароль root станций (форма внизу страницы) и "
+                "повтори «обновить всё» — без пароля mac/sn/фичи/пульты "
+                "не заполняются.")
+    low = out_text.lower()
+    if has_pwd and ("permission denied" in low or "login failed" in low):
+        return ("ssh-пароль, похоже, неверный — исправь в форме внизу "
+                "страницы и повтори обновление.")
+    return None
+
+
 async def ssh_run(ip: str, port: int, password: str, script: str,
                   timeout: int = SSH_RUN_TIMEOUT) -> str:
     """Выполнить скрипт на станции (stdout+stderr, как java redirectErrorStream)."""
@@ -1065,7 +1083,8 @@ PAGE_INNER_STYLE = """
 """
 
 
-def render_page(mgr: StationsManager, root: dict, out_text: str = "") -> str:
+def render_page(mgr: StationsManager, root: dict, out_text: str = "",
+                banner: str = "") -> str:
     """Контент вкладки «root Ястанции» (каркас с закладками строит
     phrases._page_shell). Обновление — только по кнопке, автораундов нет."""
     ssh_state = (
@@ -1126,6 +1145,11 @@ def render_page(mgr: StationsManager, root: dict, out_text: str = "") -> str:
         + _sbtn("", "", "scan", "скан сети")
         + "</div>"
         + scan_html
+        + (
+            f"<p style='color:#c00;margin:8px 0'><b>{_esc(banner)}</b></p>"
+            if banner
+            else ""
+        )
         + f"<pre id='out'>{_esc(out_text)}</pre>"
         "<form method='post' action='' class='panel'>"
         f"<input type='hidden' name='op' value='pwd'>"

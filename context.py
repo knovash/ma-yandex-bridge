@@ -361,7 +361,16 @@ class MassBridgeContext(BridgeContext):
                             player_id, playing_other,
                         )
                         return await ma_api.group(self.mass, player_id, playing_other)
-                    return await ma_api.play(self.mass, player_id)
+                    # очередь ПУСТАЯ → первое из избранного (shortcuts или
+                    # favorite radios — источник каналов УДЯ 1–9); очередь
+                    # есть → обычный play (продолжит очередь). Владелец
+                    # 2026-12-13: «плейлист пустой — включать первое из
+                    # избранного».
+                    source = channel_source(getattr(self.provider, "channel_source", None))
+                    order_by = radio_order_key(getattr(self.provider, "radio_order", None))
+                    return await ma_api.play_or_first_favorite(
+                        self.mass, player_id, source=source, order_by=order_by
+                    )
                 # выключение = ПАУЗА (как sa_client): плеер остаётся в синхрогруппе,
                 # последующее включение продолжит синхронный поток группы
                 grouped_off = self._is_grouped(player_id)
