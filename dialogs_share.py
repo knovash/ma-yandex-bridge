@@ -100,8 +100,15 @@ def share_url(key: str) -> str:
     return _SHARE_URL.format(key=key)
 
 
-async def generate_share_link(ctx, skill_id: str) -> str:
-    """Одноразовая ссылка доступа к навыку (dialogs.yandex.ru/share?key=…)."""
+_ACCOUNT_RE = re.compile(r'"displayName":"([^"]+)"')
+
+
+async def share_link_with_account(ctx, skill_id: str) -> tuple[str, str]:
+    """Одноразовая ссылка + имя аккаунта (displayName владельца кук).
+
+    Имя аккаунта показываем на /razdva вместо списка чужих доступов —
+    страницу users-list (с другими пользователями) пользователь не видит.
+    """
     cookies = cookies_of(ctx)
     skill_id = (skill_id or "").strip()
     if not skill_id:
@@ -112,11 +119,13 @@ async def generate_share_link(ctx, skill_id: str) -> str:
             headers={"Cookie": cookies, "User-Agent": _UA},
         ) as r:
             page = await r.text()
-        if '"displayName"' not in page:
+        m = _ACCOUNT_RE.search(page)
+        if not m:
             raise DialogsShareError(
                 "куки автора навыка протухли — обновите AUTHOR_COOKIES в плагине"
             )
         secret = extract_secretkey(page)
+        account = m.group(1)
         async with s.post(
             f"{_API_BASE}/apps/{skill_id}/shares/link",
             params={"channel": _CHANNEL},
@@ -130,11 +139,21 @@ async def generate_share_link(ctx, skill_id: str) -> str:
             body = await r.text()
             if r.status != 200:
                 raise DialogsShareError(f"Диалоги: HTTP {r.status} на генерацию ссылки")
-    return share_url(parse_share_key(body))
+    return share_url(parse_share_key(body)), account
+
+
+async def generate_share_link(ctx, skill_id: str) -> str:
+    """Одноразовая ссылка доступа к навыку (dialogs.yandex.ru/share?key=…)."""
+    url, _ = await share_link_with_account(ctx, skill_id)
+    return url
 
 
 async def users_list(ctx, skill_id: str) -> dict:
-    """Текущий доступ к навыку: {"users": [{uid, login}], "can_be_shared": bool}."""
+    """Текущий доступ к навыку: {"users": [{uid, login}], "can_be_shared": bool}.
+
+    НА СТРАНИЦЕ /razdva НЕ ИСПОЛЬЗУЕТСЯ: список чужих доступов пользователю
+    не показываем (решение владельца 2026-12-13) — там только аккаунт автора.
+    Оставлено как клиент API (на будущее: отзыв доступа DELETE shares/users)."""
     cookies = cookies_of(ctx)
     skill_id = (skill_id or "").strip()
     if not skill_id:
