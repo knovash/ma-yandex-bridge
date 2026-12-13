@@ -1088,6 +1088,15 @@ def test_root_page_razdva_binds() -> None:
     assert page.index("Cookies") < page.index("Раз Два подключен") < page.index("Комнаты УДЯ")
 
 
+def test_root_page_razdva_not_connected_hint() -> None:
+    """Нет привязанных станций → «неподключено» + подсказка фраз подключения."""
+    ctx = _FakeCtx(provider=_FakeProvider(), players=[])
+    ctx._alice_rooms_raw = "{}"
+    page = asyncio.run(_server(ctx)._handle_root(_FakeRequest())).text
+    assert "неподключено" in page
+    assert "«Что играет» или «Это комната (название комнаты)»" in page
+
+
 if __name__ == "__main__":
     main()
 

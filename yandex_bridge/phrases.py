@@ -488,7 +488,8 @@ class PhraseServer:
                 f"{html_mod.escape(str(aid))} → {html_mod.escape(str(room))}"
                 for aid, room in sorted(binds.items())
             )
-            or "нет (<a href='/razdva'>привязать</a>: «это комната …»)"
+            or "<span style='color:red'>неподключено</span>. скажите "
+            "«Что играет» или «Это комната (название комнаты)»"
         )
         page = _page_shell(
             "/",
