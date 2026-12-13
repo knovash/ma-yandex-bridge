@@ -34,13 +34,22 @@ tar cf - --exclude='.git' --exclude='__pycache__' --exclude='*.pyc' \
   docker exec -i "$C" tar xf - -C "$DEST/yandex_bridge"
 
 echo '--- requirements из манифеста (MA ставит их только при установке провайдера — при рестартах не доустанавливает)'
-docker exec "$C" /app/venv/bin/python -c "import json;print(' '.join(json.load(open('$DEST/yandex_bridge/manifest.json')).get('requirements',[]) or []))" \
-  | while read -r REQ; do
-      [ -n "$REQ" ] || continue
-      echo "    pip install $REQ"
-      docker exec "$C" /app/venv/bin/python -m pip install --quiet --disable-pip-version-check $REQ \
-        || echo "    pip install $REQ — ошибка (продолжаю)"
-    done
+PYBIN=/app/venv/bin/python
+REQS=$(docker exec "$C" $PYBIN -c "import json;print(' '.join(json.load(open('$DEST/yandex_bridge/manifest.json')).get('requirements',[]) or []))" 2>/dev/null || true)
+if [ -n "$REQS" ]; then
+  if docker exec "$C" test -x /app/venv/bin/uv; then
+    echo "    ставлю через uv: $REQS"
+    docker exec "$C" /app/venv/bin/uv pip install --python $PYBIN $REQS \
+      || echo "    uv: ошибка (продолжаю)"
+  else
+    docker exec "$C" $PYBIN -m pip --version >/dev/null 2>&1 \
+      || docker exec "$C" $PYBIN -m ensurepip --upgrade >/dev/null 2>&1 \
+      || true
+    echo "    ставлю через pip: $REQS"
+    docker exec "$C" $PYBIN -m pip install --quiet --disable-pip-version-check $REQS \
+      || echo '    pip: ошибка (продолжаю)'
+  fi
+fi
 
 echo '--- py_compile'
 docker exec "$C" /app/venv/bin/python -m py_compile "$DEST/yandex_bridge/__init__.py"
