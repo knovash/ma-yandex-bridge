@@ -720,6 +720,11 @@ def test_buttons_page_live_toggles() -> None:
         "Громче",
     ):
         assert gone not in page, f"удалённая кнопка {gone} не должна рендериться"
+    # новые блоки: примеры команд + картинка тумблеров
+    assert "Примеры команд" in page
+    assert "Алиса, преключи музыку в спальню" in page
+    assert "device_toggles.png" in page
+    assert "Тумблеры-Действия" in page
     # дефолты: 7 вкл (java SWITCH_HERE..SHUFFLE), 1 выкл (WHAT_PLAYS)
     assert page.count("checked") == 7
     # значения читаются из провайдера, не из константы

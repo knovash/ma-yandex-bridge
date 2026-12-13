@@ -810,6 +810,24 @@ class PhraseServer:
             + rows
             + "<br><button type='submit' class='btn'>Сохранить все</button>"
             "</form></fieldset>"
+            "<fieldset><legend><b>Примеры команд</b></legend>"
+            "<p>Алиса, что играет<br>"
+            "Алиса, дальше<br>"
+            "Алиса, назад<br>"
+            "Алиса, повтор<br>"
+            "Алиса, рандом<br>"
+            "Алиса, отдельно<br>"
+            "Алиса, вместе<br>"
+            "Алиса, переключи сюда<br>"
+            "Алиса, преключи музыку в спальню</p>"
+            "</fieldset>"
+            "<fieldset><legend><b>Тумблеры-Действия</b></legend>"
+            "<p>Для прямого вызова дополнительных действий, которые не "
+            "поддерживает устройство «Музыка» в УДЯ. Для root-станций "
+            "тумблеры создавать не надо — там эти команды работают напрямую.</p>"
+            "<img src='https://raw.githubusercontent.com/knovash/ma-yandex-bridge/main/img/device_toggles.png' "
+            "style='max-width:100%' alt='Тумблеры-Действия'>"
+            "</fieldset>"
         )
         return web.Response(
             text=_page_shell("/settings_buttons", "Устройства-Действия", inner),
