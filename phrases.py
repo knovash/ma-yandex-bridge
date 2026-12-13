@@ -391,6 +391,25 @@ class PhraseServer:
             return web.Response(status=302, headers={"Location": redirect})
         return web.Response(text=text, content_type="text/plain")
 
+    def _alice_rooms_binds(self) -> dict[str, str]:
+        """RAW alice_rooms {aliceId: комната} — привязки станций к навыку
+        (provider-конфиг → фолбэк ctx._alice_rooms_raw sim)."""
+        provider = getattr(self.ctx, "provider", None)
+        raw = None
+        if provider is not None:
+            try:
+                raw = self.ctx.mass.config.get_raw_provider_config_value(
+                    provider.instance_id, "alice_rooms"
+                )
+            except Exception as exc:  # noqa: BLE001
+                LOGGER.warning("razdva: чтение alice_rooms: %s", exc)
+        if raw is None:
+            raw = getattr(self.ctx, "_alice_rooms_raw", None)
+        try:
+            return json.loads(str(raw or "") or "{}")
+        except (TypeError, ValueError):
+            return {}
+
     async def _handle_root(self, request: web.Request) -> web.Response:
         """GET / — страница статуса: Yandex-логин, облако, комнаты, плееры MA."""
         provider = getattr(self.ctx, "provider", None)
@@ -462,6 +481,15 @@ class PhraseServer:
         rooms_cell = html_mod.escape(
             ", ".join(yandex_rooms) or ", ".join(self.ctx.rooms) or "нет"
         )
+        # Раз Два подключен — станции, привязанные к навыку (alice_rooms)
+        binds = self._alice_rooms_binds()
+        razdva_cell = (
+            "<br>".join(
+                f"{html_mod.escape(str(aid))} → {html_mod.escape(str(room))}"
+                for aid, room in sorted(binds.items())
+            )
+            or "нет (<a href='/razdva'>привязать</a>: «это комната …»)"
+        )
         page = _page_shell(
             "/",
             "Настройки — статус моста",
@@ -469,6 +497,7 @@ class PhraseServer:
 <tr><td><b>Yandex</b></td><td>{yandex_cell}</td></tr>
 <tr><td><b>Облако</b></td><td>{cloud_cell}</td></tr>
 <tr><td><b>Cookies</b></td><td>{cookies_cell}</td></tr>
+<tr><td><b>Раз Два подключен</b></td><td>{razdva_cell}</td></tr>
 <tr><td><b>Комнаты УДЯ</b></td><td>{rooms_cell}</td></tr>
 <tr><td><b>Плееры MA</b></td><td>{self._players_html(yandex_rooms, iot_devices)}</td></tr>
 </table>""",
@@ -1080,20 +1109,7 @@ class PhraseServer:
         share_skill_id/share_result — для POST /razdva_share: значение поля
         «ID навыка» и HTML результата генерации одноразовой ссылки."""
         provider = getattr(self.ctx, "provider", None)
-        raw = None
-        if provider is not None:
-            try:
-                raw = self.ctx.mass.config.get_raw_provider_config_value(
-                    provider.instance_id, "alice_rooms"
-                )
-            except Exception as exc:  # noqa: BLE001
-                LOGGER.warning("razdva: чтение alice_rooms: %s", exc)
-        if raw is None:
-            raw = getattr(self.ctx, "_alice_rooms_raw", None)
-        try:
-            data = json.loads(str(raw or "") or "{}")
-        except (TypeError, ValueError):
-            data = {}
+        data = self._alice_rooms_binds()
         binds = (
             "".join(
                 f"<p style=\"margin:0\">{html_mod.escape(str(k))} → "
