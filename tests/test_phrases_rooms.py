@@ -1073,6 +1073,21 @@ def test_razdva_share_link_generated() -> None:
     assert "tester@yandex.ru" in page
 
 
+def test_root_page_razdva_binds() -> None:
+    """Настройки — 4-я строка «Раз Два подключен»: aliceId → комната."""
+    ctx = _FakeCtx(provider=_FakeProvider(), players=[])
+    ctx._alice_rooms_raw = (
+        '{"6190344B99B042FB3B8BCBCE706DDF4FA7846E1BDB4D9C310D1C4D2BD67103FB": "Гостиная",'
+        ' "731F1BDB1D04264757300AF36139EA5E5C66CC2741C37CF268062791A6386E8C": "Спальня"}'
+    )
+    page = asyncio.run(_server(ctx)._handle_root(_FakeRequest())).text
+    assert "Раз Два подключен" in page
+    assert "6190344B99B042FB3B8BCBCE706DDF4FA7846E1BDB4D9C310D1C4D2BD67103FB → Гостиная" in page
+    assert "731F1BDB1D04264757300AF36139EA5E5C66CC2741C37CF268062791A6386E8C → Спальня" in page
+    # строка 4-я: после Cookies, до Комнат УДЯ
+    assert page.index("Cookies") < page.index("Раз Два подключен") < page.index("Комнаты УДЯ")
+
+
 if __name__ == "__main__":
     main()
 
