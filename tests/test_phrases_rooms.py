@@ -684,8 +684,8 @@ def test_tasker_page_live_settings() -> None:
 
 def test_buttons_page_live_toggles() -> None:
     """«Устройства-Действия» — упрощённый дизайн: все 8 кнопок в ОДНОМ
-    фрейме чекбоксами «Имя — вкл/выкл» (java-ключ только в name),
-    дефолты как в java-enum, форма сохранения, без заглушек/disabled."""
+    фрейме чекбоксами «Имя» (java-ключ только в name), дефолты как в
+    java-enum, форма сохранения, без заглушек/disabled/пояснений."""
     provider = _FakeProvider()
     srv = _server(_FakeCtx(provider=provider, players=[]))
     page = asyncio.run(srv._handle_buttons(_FakeRequest())).text
@@ -697,7 +697,7 @@ def test_buttons_page_live_toggles() -> None:
         "Переключи сюда", "Что играет", "Дальше", "Назад",
         "Отдельно", "Вместе", "Повтор", "Рандом",
     ):
-        assert f"> {name} — вкл/выкл</label>" in page, name
+        assert f"> {name}</label>" in page, name
     for java_key in (
         "TOGGLE_BUTTON_SWITCH_HERE",
         "TOGGLE_BUTTON_WHAT_PLAYS",
@@ -722,15 +722,13 @@ def test_buttons_page_live_toggles() -> None:
         assert gone not in page, f"удалённая кнопка {gone} не должна рендериться"
     # дефолты: 7 вкл (java SWITCH_HERE..SHUFFLE), 1 выкл (WHAT_PLAYS)
     assert page.count("checked") == 7
-    assert "вкл/выкл" in page
-    assert "Обновить список устройств" in page, "подсказка как увидеть кнопки в УДЯ"
     # значения читаются из провайдера, не из константы
     provider2 = _FakeProvider(buttons_enabled=["Что играет"])
     page2 = asyncio.run(
         _server(_FakeCtx(provider=provider2, players=[]))._handle_buttons(_FakeRequest())
     ).text
     assert page2.count("checked") == 1
-    assert "Что играет — вкл/выкл" in page2
+    assert "> Что играет</label>" in page2
 
 
 def test_command_table_page_matches_excel() -> None:
