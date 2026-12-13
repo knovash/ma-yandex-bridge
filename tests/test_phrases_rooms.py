@@ -740,6 +740,47 @@ def test_buttons_page_live_toggles() -> None:
     assert page2.count('value="false" selected') == 7
 
 
+def test_command_table_page_matches_excel() -> None:
+    """GET /command_table — таблица 1:1 как comparison_commands.xlsx: те же
+    колонки (5, без «Вызов в MA»), тот же порядок строк, примеры фраз
+    дословно, 5 пустых строк-разделителей секций."""
+    srv = _server(_FakeCtx(provider=_FakeProvider(), players=[]))
+    page = asyncio.run(srv._handle_command_table(_FakeRequest())).text
+    # вкладка в шапке и заголовок
+    assert 'href="/command_table"' in page and "Таблица команд" in page
+    # заголовок таблицы — как в Excel (5 колонок)
+    for th in ("Фраза (голосом)", "Навык «Раз Два»", "«Свои» (рут /cmd)",
+               "Кнопка УДЯ", "Действие"):
+        assert f"<th>{th}</th>" in page, th
+    assert "Вызов в MA" not in page
+    # примеры фраз дословно (по одной из каждой секции Excel, по порядку)
+    for phrase in (
+        "алиса скажи раз два что играет",
+        "алиса скажи раз два переключи сюда",
+        "алиса скажи раз два преключи музыку в спальню",
+        "алиса скажи раз два включи kraftwerk",
+        "алиса скажи раз два включи альбом depechemode violator",
+        "алиса скажи раз два спотифай плейлист новогодние песни",
+        "алиса скажи раз два (включи) радио deep space",
+        "алиса скажи раз два (включи) избранное deep space",
+        "алиса скажи раз два (найди | файл | диск) kraftwerk",
+        "алиса скажи раз два это комната гостиная",
+        "алиса скажи раз два выбери колонку homepod2",
+        "алиса скажи раз два (установи) лимит(ограничение)(громкости) 70",
+        "алиса скажи раз два какой лимит(ограничение)(громкости)",
+        "алиса скажи раз два помощь",
+    ):
+        assert phrase in page, phrase
+    # порядок: «что играет» раньше «переключи сюда», «помощь» — последняя
+    assert page.index("алиса скажи раз два что играет") < page.index(
+        "алиса скажи раз два переключи сюда")
+    assert page.index("алиса скажи раз два помощь") > page.index(
+        "алиса скажи раз два (найди | файл | диск) kraftwerk")
+    # 5 пустых строк-разделителей секций + нет старых строк (громкость удалена)
+    assert page.count('<td colspan="5">&nbsp;</td>') == 5
+    assert "громкость сорок" not in page and "какая громкость" not in page
+
+
 def test_post_buttons_save_calls_provider() -> None:
     """POST /settings_buttons_save: только вкл-тумблеры → set_buttons_toggles."""
     provider = _FakeProvider()
