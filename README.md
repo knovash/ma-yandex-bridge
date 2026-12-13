@@ -26,7 +26,7 @@ MA-комнат (Душ, Улица). Работает в паре с [sa_client
   не активен в проде.
 - **Публичный README** (для GitHub) — `publish/README.md` + `publish/img/`;
   внутренний — этот файл.
-- Тесты — `tests/` (9 файлов, standalone: `python3 tests/test_<имя>.py`).
+- Тесты — `tests/` (14 файлов, standalone: `python3 tests/test_<имя>.py`).
 
 Публичный репо: https://github.com/knovash/ma-yandex-bridge (remote `github`).
 Контакт: https://t.me/yandex_bridge
@@ -49,17 +49,24 @@ WS-клиент к MA (как MaClient в sa_client) не нужен. Наруж
 
 ## Структура
 
-```
+```text
 yandex_bridge/            # папка провайдера MA (domain = yandex_bridge)
 ├── manifest.json         # манифест провайдера (type: plugin)
 ├── __init__.py           # setup() + YandexBridgeProvider (PluginProvider)
-├── config.py             # ключи config entries
+├── config.py             # ключи config entries (+ RAW-хранилища страниц моста)
+├── context.py            # MassBridgeContext: комнаты, плееры, состояния, alice_rooms
 ├── device_ids.py         # детерминированные id «музыка|uid|room» (совместимо с sa_client)
 ├── cloud.py              # WS-клиент облака sa_server (?role=ma) — M1
 ├── yandex_handler.py     # обработка УДЯ-запросов (/user/devices, query, action) — M2
-└── ma_api.py             # тонкие обёртки над API MA-сервера — M2/M3
-tests/
-└── test_device_ids.py    # id совпадают с sa_client на РЕАЛЬНЫХ данных (Спальня/Улица/...)
+├── ma_api.py             # тонкие обёртки над API MA-сервера — M2/M3
+├── phrases.py            # PhraseServer :8888 — все страницы моста + приёмник /cmd
+├── alice_handler.py      # навык «раз два» (/alice): команды, привязка комнат
+├── alice_say.py          # voice_say — озвучка голосом Алисы (облачный сценарий УДЯ)
+├── ya_login.py           # «Войти по коду с телефона» → cookies (CONF_YA_COOKIES)
+├── dialogs_share.py      # одноразовые ссылки доступа к навыку (куки автора в AUTHOR_COOKIES)
+├── stations.py           # менеджер root-станций (вкладка «root Ястанции»)
+└── requests_log.py       # журнал голосовых запросов (вкладка «История»)
+tests/                    # 14 standalone-файлов (python3 tests/test_<имя>.py)
 ```
 
 ## Статус: ПРОД — единственный УДЯ-коннектор (2026-12-10)
@@ -104,36 +111,40 @@ sa_client (Java): `UUID.nameUUIDFromBytes(("музыка|" + uid + "|" + room).g
 Каркас страницы повторяет java sa_client (PageIndex.pageOuter): тёмная шапка
 «Music Assistant Yandex Bridge», под ней ряд закладок (.lms-tabs):
 
-- **General** (`/`) — статус: Yandex, облако, комнаты УДЯ, каналы, плееры MA
-  (комната УДЯ + опция «Действия» вкл/выкл у каждого плеера);
+- **General** (`/`) — статус: Yandex, облако, Cookies, **Раз Два подключен**
+  (станции, привязанные к навыку: aliceId → комната; пусто — красное
+  «неподключено. скажите „Что играет“ или „Это комната (название комнаты)“»),
+  комнаты УДЯ, плееры MA (комната УДЯ + опция «Действия» вкл/выкл);
+- **Кнопки действия** (`/settings_buttons`) — 8 тумблеров ToggleButton
+  (java-ключи `TOGGLE_BUTTON_*`) → `POST /settings_buttons_save` →
+  `CONF_BUTTONS` провайдера; какие кнопки создавать в комнатах с
+  включёнными «Действиями» (см. ниже);
+- **Tasker** (`/tasker`) — живой: обновление виджетов (IP:Port Tasker,
+  GET /cmd get_refresh_json), колонка «Скрыть/Показать» у плеера;
+- **root Ястанции** (`/stations`) — живой менеджер root-станций (таблица,
+  скан сети, SSH-доступ, скрипты слушателя);
 - **Свои команды** (`/commands`) — справочник «Своих команд Алисы» (фича
   localcommands рутованных станций: фраза → GET /cmd → плеер комнаты);
 - **BT remote** (`/btremote`) — раскладка кнопок BT-пультов + поддерживаемые
-  пульты (как renderBtSettings sa_client);
-- **root Ястанции** (`/stations`) — заглушка в оформлении PageStations sa_client
-  (таблица станций, скан сети, SSH-доступ; кнопки disabled, логика позже);
-- **Tasker** (`/tasker`) — заглушка в оформлении SettingsTasker sa_client
-  (переключатели обновления виджетов, IP:Port Tasker; логика позже);
-- **Устройства-Действия** (`/settings_buttons`) — ЖИВАЯ логика SettingsButtons:
-  10 тумблеров ToggleButton (java-ключи `TOGGLE_BUTTON_*`) → `POST
-  /settings_buttons_save` → `CONF_BUTTONS` провайдера; какие кнопки создавать
-  в комнатах с включёнными «Действиями» (см. ниже);
-- **Голосовые уведомления** (`/settings_voice`) — заглушка SettingsVoice
-  (тумблеры LMS-озвучки, задержки; логика позже);
-- **cookies яндекс** (`/ya_cookies`) — живой «Войти по коду с телефона»
+  пульты + шаг громкости (как renderBtSettings sa_client);
+- **Cookies** (`/ya_cookies`) — живой «Войти по коду с телефона»
   (порт YandexQrLogin sa_client, `ya_login.py`): логин → POST /ya_qr_start
   (fresh-сессия паспорта, трек, пуш) → на телефоне приложение Яндекс/Yandex ID
   показывает Confirmation code → POST /ya_qr_code (check-push-code + коммит) →
   куки (Session_id, sessionid2, …) сохраняются в `CONF_YA_COOKIES` провайдера
-  сразу, без рестарта (задел под voice_say — этап 2). Ручная вставка кук —
-  пока заглушка;
-- **Голосовые запросы** (`/requests`) — заглушка PageRequests (журнал
-  запросов «включи …»; логика позже);
-- **тесты** (`/settings`) — заглушка Settings (тумблеры, лог-ротация,
-  каналы/ссылки по умолчанию; логика позже).
+  сразу, без рестарта (используются voice_say и ссылки доступа — фолбэк
+  после AUTHOR_COOKIES). Ручная вставка кук — пока заглушка;
+- **Раз Два** (`/razdva`) — описание навыка + привязанные станции +
+  **одноразовая ссылка доступа**: кнопка «Сгенерировать ссылку» (внутренний
+  API консоли Диалогов; куки автора зашиты в плагин —
+  `dialogs_share.AUTHOR_COOKIES`; ID навыка на странице не показывается,
+  рядом только аккаунт автора);
+- **Таблица команд** (`/command_table`) — справочник команд 1:1 как в Excel
+  владельца (фраза / навык «Раз Два» / рут / кнопка УДЯ / действие);
+- **История голосовых запросов** (`/requests`) — журнал поисков
+  (`requests_log`).
 
-Пока это только оформление-справка; логика настроек на остальных вкладках
-будет добавляться отдельно.
+Все вкладки живые (не-заглушки).
 
 ## Устройства-действия УДЯ (кнопки) — живая логика
 
@@ -154,18 +165,36 @@ ProviderAction.RunOtherDevice/ProviderQuery.updateOtherDevice):
   (нет играющей — play последней очереди); «Дальше»/«Назад» = next/previous
   трек; «Отдельно» = ungroup; «Вместе» = group к играющей комнате (нет —
   play); «Повтор» = `player_queues/repeat` (all/off); «Рандом» =
-  `player_queues/shuffle`. «Что играет», «Где пульт», «Подключи пульт» —
-  ERROR `NOT_SUPPORTED_IN_CURRENT_MODE` (нет голосового канала станции /
-  LMS-пульта; в java-enum у них default off).
+  `player_queues/shuffle`; «Что играет» = voice_say (озвучка голосом
+  Алисы; нет станции в комнате — `NOT_SUPPORTED_IN_CURRENT_MODE`).
 - **Состояния** (`/query`): одноразовые кнопки всегда off (ответ /action для
   них тоже state=false — как setResultDoneAndState(device, false));
   «Повтор»/«Рандом» — из очереди MA; «Отдельно»/«Вместе» — из
   синхрогруппы (`player.synced_to`).
 - **Какие кнопки создавать**: тумблеры на `/settings_buttons` (строка
   `CONF_BUTTONS`), default = java-enum (Переключи сюда, Дальше, Назад,
-  Отдельно, Вместе, Повтор, Рандом); ma_client «Тише»/«Громче» — шаг
-  громкости плеера MA ±10 (`ma_api.volume_step`, как ma_vol_up/ma_vol_dn
-  фраз :8888) — по умолчанию выкл, включаются на `/settings_buttons`.
+  Отдельно, Вместе, Повтор, Рандом). «Тише»/«Громче» и «Где пульт»/
+  «Подключи пульт» удалены (громкость — нативная Алиса УДЯ, пульт —
+  отдельная BT-история).
+
+## Одноразовые ссылки доступа к навыку (/razdva)
+
+Навык «раз два» приватный: доступ выдаётся одноразовой ссылкой
+`dialogs.yandex.ru/share?key=…` — первый переход добавляет пользователя,
+потом ссылка гаснет. Кнопка «Сгенерировать ссылку» на **Раз Два**
+(`/razdva`) делает это через внутренний API консоли Диалогов
+(`dialogs_share.py`): GET страницы навыка с куками автора → secretkey
+(CSRF) → POST `app-store-api/apps/<skill_id>/shares/link`.
+
+- Куки автора навыка **зашиты в код плагина** (`dialogs_share.
+  AUTHOR_COOKIES`) — пользователю моста ничего настраивать не нужно и
+  куки не видны; фолбэк — CONF_YA_COOKIES.
+- ID навыка на странице не показывается (хранится в конфиге провайдера,
+  дефолт — навык владельца).
+- Вместо списка чужих доступов страница показывает только аккаунт автора
+  (displayName из консоли Диалогов).
+- Протухшие куки → на странице «куки автора навыка протухли — обновите
+  AUTHOR_COOKIES в плагине».
 
 ## Выбор комнат УДЯ на статус-странице (:8888)
 
@@ -241,7 +270,7 @@ ma_client: `yandex_handler._user_devices` → `user_id = str(ctx.uid)`.
 
 ## Тесты
 
-```
-python3 tests/test_device_ids.py     # или pytest
-python3 tests/test_ya_login.py       # «код с телефона» (транспорт подменён)
-```
+14 standalone-файлов (stub, без сети; `python3 tests/test_<имя>.py` или
+pytest): device_ids, ya_login, channel_radio, player_state, cloud_watchdog,
+tasker_endpoints, provider_icon, requests_log, phrases, phrases_rooms,
+alice_handler, alice_say, yandex_handler, dialogs_share.
