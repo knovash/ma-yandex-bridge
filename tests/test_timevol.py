@@ -190,7 +190,8 @@ class _FakeProvider:
         if normalized:
             self._timevol_by_pid[player_id] = normalized
         else:
-            self._timevol_by_pid.pop(player_id, None)
+            # пустое/битое = вернуть дефолт sa_client (как реальный провайдер)
+            self._timevol_by_pid[player_id] = config_mod.TIMEVOL_DEFAULT
         return normalized
 
     def timevol_enabled(self) -> bool:
@@ -291,16 +292,20 @@ def _provider(players: list[_FakePlayer]) -> YandexBridgeProvider:
 
 def test_provider_timevol_persist_and_canonical() -> None:
     prov = _provider([_FakePlayer("ap1", "HomePod2"), _FakePlayer("ap2", "JBL")])
+    default = config_mod.TIMEVOL_DEFAULT
+    assert default == "0:10,7:15,9:20,20:15,22:5", "дефолт = поле по умолчанию sa_client"
     norm = asyncio.run(prov.set_player_timevol("ap1", "22:3,08:5"))
     assert norm == "8:5,22:3", "канонизация: сортировка по часу"
     assert prov.mass.config.store["timevol_ap1"] == "8:5,22:3"
-    assert prov.player_timevol_raw() == {"ap1": "8:5,22:3"}, "плеер без ключа не в карте"
-    # пустое значение = убрать расписание
+    assert prov.player_timevol_raw() == {"ap1": "8:5,22:3", "ap2": default}, (
+        "плеер без ключа получает дефолт sa_client"
+    )
+    # пустое значение = вернуть дефолт (расписания «нет» не бывает, как в sa)
     asyncio.run(prov.set_player_timevol("ap1", ""))
-    assert prov.player_timevol_raw() == {}
-    # битая строка тоже не сохраняется
+    assert prov.player_timevol_raw() == {"ap1": default, "ap2": default}
+    # битая строка тоже откатывает к дефолту
     asyncio.run(prov.set_player_timevol("ap1", "мусор"))
-    assert prov.player_timevol_raw() == {}
+    assert prov.player_timevol_raw() == {"ap1": default, "ap2": default}
 
 
 def test_provider_timevol_global_toggle() -> None:
@@ -319,7 +324,9 @@ def test_provider_timevol_web_player_skipped() -> None:
     web_player.is_web_player = True
     prov = _provider([web_player, _FakePlayer("ap1", "HomePod2")])
     prov.mass.config.store["timevol_web_x"] = "22:3"
-    assert prov.player_timevol_raw() == {}, "web-плеер не цель фичи"
+    assert prov.player_timevol_raw() == {"ap1": config_mod.TIMEVOL_DEFAULT}, (
+        "web-плеер не цель фичи; обычный — дефолт"
+    )
 
 
 # --- apply_for_player: пресет ТОЛЬКО при включении плеера (wake sa_client) -----
@@ -431,14 +438,35 @@ def test_apply_repeats_after_recent_window_manually_expired() -> None:
     assert calls == [("ap1", target), ("ap1", target)]
 
 
-def test_apply_on_play_skips_without_schedule_or_equal() -> None:
-    """Нет расписания / громкость уже на пресете — без установки."""
+def test_apply_default_schedule_for_player_without_key() -> None:
+    """Плеер без явного ключа получает дефолт sa_client: включение ставит
+    пресет дефолтного расписания (как поле по умолчанию Player.schedule)."""
+    timevol_mod._LAST_PLAY.clear()
+    default_target = expected_volume(parse_timevol(config_mod.TIMEVOL_DEFAULT))
+    prov = _provider([_FakePlayer("ap_d", "HomePod2", volume=default_target + 3)])
+    prov.mass.config.store["timevol_on"] = "true"
+    assert prov.player_timevol_raw() == {"ap_d": config_mod.TIMEVOL_DEFAULT}
+    ctx = _FakeCtx(prov, prov.mass.players.all_players())
+
+    calls: list[tuple[str, int]] = []
+
+    async def _fake_volume_set(mass, player_id, level):
+        calls.append((player_id, level))
+        mass.players.get_player(player_id).volume_level = level
+        return True
+
+    import ma_api
+
+    ma_api.volume_set = _fake_volume_set
+    assert asyncio.run(timevol_mod.apply_for_player(ctx, "ap_d")) is True
+    assert calls == [("ap_d", default_target)], "пресет дефолтного расписания"
+
+
+def test_apply_on_play_skips_when_equal() -> None:
+    """Громкость уже на пресете — без установки."""
     timevol_mod._LAST_PLAY.clear()
     preset = expected_volume(parse_timevol("22:3,08:5"))  # зависит от часа
-    prov = _provider([
-        _FakePlayer("ap_none", "HomePod2", volume=10),
-        _FakePlayer("ap_eq", "JBL", volume=preset),  # уже на пресете
-    ])
+    prov = _provider([_FakePlayer("ap_eq", "JBL", volume=preset)])
     prov.mass.config.store["timevol_on"] = "true"
     prov.mass.config.store["timevol_ap_eq"] = "22:3,08:5"
     ctx = _FakeCtx(prov, prov.mass.players.all_players())
@@ -452,9 +480,6 @@ def test_apply_on_play_skips_without_schedule_or_equal() -> None:
     import ma_api
 
     ma_api.volume_set = _fake_volume_set
-    assert asyncio.run(timevol_mod.apply_for_player(ctx, "ap_none")) is False, (
-        "у плеера нет расписания — не трогается"
-    )
     assert asyncio.run(timevol_mod.apply_for_player(ctx, "ap_eq")) is False, (
         "громкость уже на пресете — не трогается"
     )
@@ -541,7 +566,9 @@ def test_post_timevol_empty_clears() -> None:
     provider = _FakeProvider(by_pid={"ap1": "Душ"}, timevol_by_pid={"ap1": "8:5,22:3"})
     srv = _server(_FakeCtx(provider, [_FakePlayer("ap1", "HomePod2")]))
     _post(srv, "_handle_player_timevol", {"player_id": "ap1", "timevol": "", "back": "/x"})
-    assert provider._timevol_by_pid == {}, "пустое поле = расписание убрано"
+    assert provider._timevol_by_pid == {"ap1": config_mod.TIMEVOL_DEFAULT}, (
+        "пустое поле = вернуть дефолт sa_client"
+    )
 
 
 def test_post_timevol_on_toggles() -> None:

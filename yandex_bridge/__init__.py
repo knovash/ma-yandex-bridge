@@ -45,6 +45,7 @@ from .config import (
     CONF_YANDEX_UID,
     DEFAULT_CLOUD_URL,
     KNOWN_ROOMS,
+    TIMEVOL_DEFAULT,
     TIMEVOL_ON_RAW,
     buttons_string,
     channel_source,
@@ -519,8 +520,9 @@ class YandexBridgeProvider(PluginProvider):
     def player_timevol_raw(self) -> dict[str, str]:
         """RAW-строки расписаний {player_id: «22:3,08:5»} по живым плеерам.
 
-        Ключи timevol_<player_id>; отсутствие ключа = плеер без расписания
-        (цикл его громкость не трогает).
+        Ключи timevol_<player_id>; плеер БЕЗ ключа (или с пустым) получает
+        TIMEVOL_DEFAULT — как поле по умолчанию Player.schedule sa_client
+        ({0:10, 7:15, 9:20, 20:15, 22:5} задавалось каждому плееру из коробки).
         """
         out: dict[str, str] = {}
         try:
@@ -535,15 +537,16 @@ class YandexBridgeProvider(PluginProvider):
                 self.instance_id, timevol_key(p.player_id)
             )
             value = str(raw or "").strip()
-            if value:
-                out[p.player_id] = value
+            out[p.player_id] = value if value else TIMEVOL_DEFAULT
         return out
 
     async def set_player_timevol(self, player_id: str, value: str) -> str:
         """Сохранить расписание плеера (POST /timevol страницы :8888).
 
         Строка канонизируется (parse_timevol → timevol_string, отсортировано
-        по часам); пустое = убрать расписание. Рестарт НЕ нужен.
+        по часам); пустое/некорректное = вернуть дефолт TIMEVOL_DEFAULT
+        (расписания «нет» не бывает — как в sa_client, где дефолт задан
+        каждому плееру). Рестарт НЕ нужен.
         """
         normalized = timevol_string(parse_timevol(value))
         self._update_config_value(timevol_key(player_id), normalized, immediate=True)
