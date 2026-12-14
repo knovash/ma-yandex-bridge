@@ -5,6 +5,7 @@ MA-комнат (Душ, Улица). Работает в паре с [sa_client
 (Java, LMS-комнаты) через общее облако sa_server (см. `/home/konstantin/IdeaProjects/sa_server`).
 
 План работ: `/home/konstantin/IdeaProjects/cline/docs/plans/2026-12-10-ma-client-python-provider.md`
+Снос MA (2026-12-14) и план переустановки на .112: `docs/2026-12-14-ma-install-plan.md`
 
 ## ⭐ Схема работы с 2026-12-12: ma_client — ЕДИНСТВЕННАЯ физическая копия
 
@@ -83,6 +84,13 @@ tests/                    # 14 standalone-файлов (python3 tests/test_<им
 | — | каналы УДЯ 1–9: источник «Каналы» на :8888 — Favorite Radio stations (порядок-настройка) или Shortcuts MA (закладки, как в UI); «канал N» → станция, ±1 → листание источника | ✅ git 7bebaf4 |
 | M3 | push состояний (подписка PLAYERS_UPDATED) | TODO |
 | M5 | упаковка: свой GitHub → PR в каталог MA | TODO |
+
+Бэклог (2026-12-14): **Spotify-ветка «переключи сюда»** — перенос игрыющего
+Spotify (в т.ч. с телефона, через Spotify Web API/OAuth как `switchToHere`
+sa_client: контекст+трек → play на целевом) на целевой плеер. Нужен Spotify
+OAuth в мосте (страница «Логин в Spotify», токен в конфиг). Пока команда
+«переключи сюда» работает только с MA-плеерами (sa_client-паритет v2:
+перенос с позицией / стоп остальных / включение цели; switch_here в ma_api).
 
 M4 «перенос Душ/Улица» решён иначе: sa_client/LMS выключены, ma_client —
 единственный коннектор прода (у облака один слот WS-сессии на uid; вытеснение

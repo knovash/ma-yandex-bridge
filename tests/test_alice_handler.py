@@ -352,6 +352,17 @@ def test_select_speaker_in_room() -> None:
     assert ctx.provider.room_calls == [("p2", "Душ")]
 
 
+def test_alice_vkluchi_muzyku_bound() -> None:
+    """«включи музыку» на привязанной станции = turnOnMusic (on=True):
+    своя очередь есть → обычный play, озвучка — «включаю»."""
+    mass = _mass()
+    mass.player_queues.queue = _FakeQueue(_FakeQueueItem("Personal Jesus", "Depeche Mode"))
+    ctx = _ctx(mass)
+    asyncio.run(handle_alice(_envelope("это комната Душ"), ctx))
+    resp = asyncio.run(handle_alice(_envelope("включи музыку"), ctx))
+    assert resp["response"]["text"] == "включаю"
+
+
 def test_whats_playing() -> None:
     """«что играет» — текст из очереди, префикс «MA: » убран для Алисы."""
     mass = _mass()

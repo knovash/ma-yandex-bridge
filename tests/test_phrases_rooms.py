@@ -291,7 +291,7 @@ def test_root_renders_selects_with_rooms() -> None:
         _FakePlayer("ap_x", "HomePod3"),
     ])
     srv = _server(ctx)
-    srv._yandex_iot_info = lambda token: asyncio.sleep(0, result=ROOMS_YANDEX)
+    srv._yandex_iot_raw = lambda token: asyncio.sleep(0, result=(ROOMS_YANDEX, 200))
     resp = asyncio.run(srv._handle_root(_FakeRequest()))
     page = resp.text
     assert page.count("<select name='room'>") == 3, "select на каждой строке плеера"
@@ -350,11 +350,28 @@ def test_root_ma_column_hide_toggle() -> None:
     assert ">Скрыть<" in ma_cell
 
 
+def test_root_warns_on_udya_token_401() -> None:
+    """iot user/info 401 (OAuth-токен протух) — на Настройках строка-"
+    "предупреждение «УДЯ токен» с кнопкой «Логин в яндекс»; при 200 — нет."""
+    provider = _FakeProvider(by_pid={"ap_dush": "Душ"})
+    ctx = _FakeCtx(provider, [_FakePlayer("ap_dush", "HomePod2")])
+    srv = _server(ctx)
+    srv._yandex_iot_raw = lambda token: asyncio.sleep(0, result=({}, 401))
+    page = asyncio.run(srv._handle_root(_FakeRequest())).text
+    assert "УДЯ токен" in page and "протух (401)" in page
+    assert "href='/auth'" in page, "кнопка перелогина"
+    # токен живой (200) — предупреждения нет
+    srv2 = _server(ctx)
+    srv2._yandex_iot_raw = lambda token: asyncio.sleep(0, result=({}, 200))
+    page2 = asyncio.run(srv2._handle_root(_FakeRequest())).text
+    assert "протух (401)" not in page2
+
+
 def test_root_falls_back_to_known_rooms_when_api_dead() -> None:
     provider = _FakeProvider(by_pid={"ap_dush": "Душ"})
     ctx = _FakeCtx(provider, [_FakePlayer("ap_dush", "HomePod2")])
     srv = _server(ctx)
-    srv._yandex_iot_info = lambda token: asyncio.sleep(0, result=[])
+    srv._yandex_iot_raw = lambda token: asyncio.sleep(0, result=([], 200))
     page = asyncio.run(srv._handle_root(_FakeRequest())).text
     assert "value='Кухня'" in page, "УДЯ не ответил — варианты из KNOWN_ROOMS + привязанные"
     assert "value='Душ' selected" in page
@@ -413,7 +430,7 @@ def test_root_renders_channel_source_select() -> None:
     источника — в UI MA); POST /channels сохранён. На General селектора нет."""
     provider = _FakeProvider(channel_source="shortcuts")
     srv = _server(_FakeCtx(provider, [_FakePlayer("ap_dush", "HomePod2")]))
-    srv._yandex_iot_info = lambda token: asyncio.sleep(0, result=[])
+    srv._yandex_iot_raw = lambda token: asyncio.sleep(0, result=([], 200))
     page = asyncio.run(srv._handle_root(_FakeRequest())).text
     assert "<select name='channel_source'>" not in page, (
         "Каналы убраны с General (решение владельца 2026-12-11)"
@@ -961,14 +978,15 @@ def test_razdva_page_shows_bindings() -> None:
 
 
 def test_requests_page_stub() -> None:
-    """«Голосовые запросы» — ЖИВАЯ страница журнала (requests_log): легенда,
-    моноширинный блок, подсказка про источники фраз, без форм и кнопок."""
+    """«Голосовые запросы» — живая страница журнала (requests_log): легенда,
+    моноширинный блок, подсказка про источники фраз + журнал действий с формой
+    очистки (5ce081d: /requests больше не заглушка)."""
     srv = _server(_FakeCtx(provider=None, players=[]))
     page = asyncio.run(srv._handle_requests(_FakeRequest())).text
     assert "История запросов «включи …»" in page
     assert "monospace" in page
     assert "поисковых фраз со станций и из навыка «раз два»" in page
-    assert "<form" not in page
+    assert "/requests_clear" in page, "форма очистки журнала (5ce081d)"
 
 
 def test_iot_device_map_and_room_names() -> None:

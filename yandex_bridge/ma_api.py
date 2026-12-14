@@ -190,6 +190,28 @@ async def play(mass: MusicAssistant, player_id: str) -> bool:
         return False
 
 
+def queue_has_items(queue) -> bool:
+    """Есть ли в очереди элементы — совместимо с моделями разных версий MA.
+
+    Регрессия 2026-12-14 (прод .131, MA 2.x): PlayerQueue.items стал ЧИСЛОМ
+    элементов (music_assistant_models/player_queue.py: items: int), а старый
+    код делал list(queue.items) → TypeError «'int' object is not iterable» →
+    «включи музыку» молча не работал при НЕпустой очереди (после паузы).
+    Старые MA: items — список QueueItem. None/нет атрибута → пусто.
+    """
+    if queue is None:
+        return False
+    items = getattr(queue, "items", None)
+    if items is None:
+        return False
+    if isinstance(items, int):
+        return items > 0
+    try:
+        return len(list(items)) > 0
+    except TypeError:  # noqa: BLE001 — неизвестный тип трактуем как «пусто»
+        return False
+
+
 async def play_or_first_favorite(
     mass: MusicAssistant, player_id: str,
     source: str = "favorite_radios", order_by: str = "sort_name",
@@ -204,7 +226,7 @@ async def play_or_first_favorite(
     except Exception as exc:  # noqa: BLE001
         LOGGER.debug("get_active_queue(%s) failed: %s", player_id, exc)
         queue = None
-    if queue is not None and list(getattr(queue, "items", []) or []):
+    if queue_has_items(queue):
         return await play(mass, player_id)
     items = await channel_list(mass, source=source, order_by=order_by, limit=1)
     if not items:
@@ -221,6 +243,89 @@ async def play_or_first_favorite(
         "queue пуста → первое из избранного [%s]: %s (%s)", source, name, uri
     )
     return await play_media(mass, player_id, uri)
+
+
+async def switch_here(mass, ctx, target_room: str) -> str:
+    """«Переключи сюда» v2 — паритет switchToHere sa_client.
+
+    1) Целевой плеер ИГРАЕТ → выйти из группы (unsync-эквивалент) и
+       остановить все остальные играющие.
+    2) Целевой не играет, играет ДРУГОЙ → transfer_queue(src → цель,
+       auto_play=False — MA иначе бросает QueueEmpty на радио-очередях),
+       затем play цели; если после переноса цель пуста (радио) — играть
+       uri текущего элемента источника.
+    3) Никто не играет → play_or_first_favorite (своя очередь, пустая →
+       первое из избранного). Перед стартом цели — пресет
+       «Время-Громкость» (wake). Ответ — текст для журнала/озвучки.
+    Spotify с телефона — В БЭКЛОГЕ (не реализовано; нужен Spotify OAuth в
+    мосте, как switchToHere sa_client). Без играющих MA-плееров команда
+    просто включает целевой.
+    """
+    target_pid = ctx.resolve_player_id(target_room) if target_room else None
+    if not target_pid:
+        return f"ERROR ma transfer: комната не найдена (room={target_room})"
+    target_st = player_state(mass, target_pid)
+    if target_st["playback"] == "playing":
+        # 1) цель играет: выйти из группы (unsync-эквивалент) и стоп остальных
+        pl_self = mass.players.get_player(target_pid)
+        if pl_self is not None and getattr(pl_self, "synced_to", None):
+            await ungroup(mass, target_pid)
+        stopped = []
+        for pl in mass.players.all_players():
+            if pl.player_id == target_pid:
+                continue
+            st = player_state(mass, pl.player_id)
+            if st["playback"] == "playing" and st.get("available", True):
+                try:
+                    await mass.players.cmd_stop(pl.player_id)
+                    stopped.append(getattr(pl, "name", None) or pl.player_id)
+                except Exception:  # noqa: BLE001
+                    pass
+        return ("MA: остальные остановлены (" + ", ".join(stopped) + ")") if stopped else "MA: играет здесь"
+    # 2) играющий другой → перенос очереди сюда (с позицией воспроизведения)
+    src_room = src_pid = None
+    for room in ctx.rooms:
+        pid = ctx.resolve_player_id(room)
+        if not pid or pid == target_pid:
+            continue
+        st = player_state(mass, pid)
+        if st["playback"] == "playing" and st.get("available", True):
+            src_room, src_pid = room, pid
+            break
+    if src_pid:
+        await timevol_mod.apply_for_player(ctx, target_pid)
+        try:
+            await mass.player_queues.transfer_queue(src_pid, target_pid, False)
+        except Exception as exc:  # noqa: BLE001
+            LOGGER.warning("transfer_queue(%s → %s) failed: %s", src_pid, target_pid, exc)
+            return f"ERROR ma transfer: {exc}"
+        # радио-кейс: перенос мог оказаться пустым (радио-очередь без items) —
+        # fallback: uri текущего элемента источника
+        try:
+            tq = mass.player_queues.get_active_queue(target_pid)
+            if not queue_has_items(tq):
+                sq = mass.player_queues.get_active_queue(src_pid)
+                cur = getattr(sq, "current_item", None) if sq is not None else None
+                uri = getattr(cur, "uri", None) if cur is not None else None
+                if uri:
+                    await play_media(mass, target_pid, uri)
+        except Exception:  # noqa: BLE001
+            pass
+        await play(mass, target_pid)
+        for pl in mass.players.all_players():
+            if pl.player_id in (target_pid, src_pid):
+                continue
+            st = player_state(mass, pl.player_id)
+            if st["playback"] == "playing":
+                try:
+                    await mass.players.cmd_stop(pl.player_id)
+                except Exception:  # noqa: BLE001
+                    pass
+        return f"MA: перенёс воспроизведение из «{src_room}» в «{target_room}»"
+    # 3) никто не играет → включить целевой (время-громкость + play/favorite)
+    await timevol_mod.apply_for_player(ctx, target_pid)
+    ok = await play_or_first_favorite(mass, target_pid)
+    return "MA: играем" if ok else "ERROR ma play"
 
 
 async def pause(mass: MusicAssistant, player_id: str) -> bool:
@@ -702,6 +807,16 @@ async def find_media_play(
     return name
 
 
+async def stop(mass: MusicAssistant, player_id: str) -> bool:
+    """Стоп воспроизведения («выключи музыку», спецификация 2026-12-14)."""
+    try:
+        await mass.players.cmd_stop(player_id)
+        return True
+    except Exception as exc:  # noqa: BLE001
+        LOGGER.warning("MA stop(%s) failed: %s", player_id, exc)
+        return False
+
+
 async def radio_search_play(mass: MusicAssistant, player_id: str, query: str) -> str:
     """«(включи) радио <станция>»: MA-поиск MediaType.RADIO → первый результат → play_media.
 
@@ -773,6 +888,8 @@ async def whats_playing_text(mass: MusicAssistant, player_id: str) -> str:
 
     current_item есть в очереди и на паузе — сверяемся с playback_state:
     играет → «сейчас играет», на паузе → «на паузе», иначе «ничего не играет».
+    Участник синхрогруппы со своей ПУСТОЙ очередью играет поток лидера —
+    отвечаем по очереди лидера (иначе «что играет» на подписчике врёт).
     """
     try:
         player = mass.players.get_player(player_id)
@@ -780,20 +897,31 @@ async def whats_playing_text(mass: MusicAssistant, player_id: str) -> str:
         player = None
     if player is None or not getattr(player, "available", False):
         return "MA: плеер недоступен"
-    try:
-        # get_active_queue СИНХРОННЫЙ (controller.py: def get_active_queue)
-        queue = mass.player_queues.get_active_queue(player_id)
-    except Exception as exc:  # noqa: BLE001
-        LOGGER.warning("get_active_queue(%s) failed: %s", player_id, exc)
-        queue = None
-    item = getattr(queue, "current_item", None) if queue else None
-    name = _item_text(item) if item is not None else ""
-    if not name:
-        return "MA: сейчас ничего не играет"
     st = player_state(mass, player_id).get("playback", "idle")
+
+    def _current_item(pid: str):
+        try:
+            # get_active_queue СИНХРОННЫЙ (controller.py: def get_active_queue)
+            q = mass.player_queues.get_active_queue(pid)
+        except Exception as exc:  # noqa: BLE001
+            LOGGER.warning("get_active_queue(%s) failed: %s", pid, exc)
+            return None
+        return getattr(q, "current_item", None) if q is not None else None
+
+    item = _current_item(player_id)
+    name = _item_text(item) if item is not None else ""
+    synced_to = getattr(player, "synced_to", None)
+    if synced_to:
+        leader = mass.players.get_player(synced_to)
+        if leader is not None and player_state(mass, synced_to).get("playback") == "playing":
+            # подписчик играет поток лидера — «что играет» по очереди лидера
+            litem = _current_item(synced_to)
+            lname = _item_text(litem) if litem is not None else ""
+            if lname:
+                item, name = litem, lname
+    if not name or st not in ("playing", "paused"):
+        return "MA: сейчас ничего не играет"
     if st == "playing":
-        artist = getattr(item, "artist", None)
+        artist = getattr(item, "artist", None) if item is not None else None
         return f"MA: сейчас играет «{name}»" + (f" — {artist}" if artist else "")
-    if st == "paused":
-        return f"MA: на паузе «{name}»"
-    return "MA: сейчас ничего не играет"
+    return f"MA: на паузе «{name}»"

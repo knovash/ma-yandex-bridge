@@ -268,6 +268,16 @@ async def process_command(ctx, alice_id: str | None, command: str | None) -> str
             "на странице моста"
         )
 
+    if cmd in ("включи музыку", "включить музыку", "музыку"):
+        # паритет turnOnMusic sa_client / УДЯ on=True: группа-если-играет /
+        # время-громкость / своя очередь или первое из избранного
+        ok = await ctx.do_command(room, "on", True, False)
+        return "включаю" if ok else "не получилось включить музыку"
+    if cmd in ("выключи музыку", "выключить музыку"):
+        # выключение = СТОП (спецификация 2026-12-14)
+        ok = await ctx.do_command(room, "on", False, False)
+        return "выключаю" if ok else "не получилось выключить музыку"
+
     mass = ctx.mass
     if "что играет" in cmd:
         return _voice(await ma_api.whats_playing_text(mass, pid))
@@ -300,25 +310,6 @@ async def process_command(ctx, alice_id: str | None, command: str | None) -> str
             "предыдущий трек"
             if await ma_api.previous_track(mass, pid)
             else "не получилось"
-        )
-    if cmd == "отдельно":
-        return (
-            "отдельно"
-            if await ma_api.ungroup(mass, pid)
-            else "не получилось вывести из группы"
-        )
-    if cmd == "вместе":
-        target = None
-        for p in mass.players.all_players():
-            if p.player_id != pid and ma_api.player_state(mass, p.player_id)["playback"] == "playing":
-                target = p.player_id
-                break
-        if not target:
-            return "сейчас ничего не играет — вместе не получится"
-        return (
-            "вместе"
-            if await ma_api.group(mass, pid, target)
-            else "не получилось собрать группу"
         )
     if cmd == "повтор":
         on = not ma_api.queue_flags(mass, pid)["repeat"]

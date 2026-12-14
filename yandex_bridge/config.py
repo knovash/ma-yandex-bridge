@@ -68,20 +68,16 @@ BUTTONS_ALL = (
     "Что играет",
     "Дальше",
     "Назад",
-    "Отдельно",
-    "Вместе",
     "Повтор",
     "Рандом",
 )
 
 # включены по умолчанию (значения java-enum: true у SWITCH_HERE/NEXT/BACK/
-# SEPARATE/TOGETHER/REPEAT/SHUFFLE, false у WHAT_PLAYS)
+# REPEAT/SHUFFLE, false у WHAT_PLAYS)
 BUTTONS_DEFAULT = (
     "Переключи сюда",
     "Дальше",
     "Назад",
-    "Отдельно",
-    "Вместе",
     "Повтор",
     "Рандом",
 )
@@ -99,10 +95,11 @@ CONF_YA_COOKIES = "ya_cookies"
 
 # префикс per-player ключа «Действия вкл/выкл» (паритет createButtons у плеера
 # sa_client: кнопки создаются в комнатах, где есть плеер с включённым флагом)
-# RAW-ключ «Отдельно» per-плеер: JSON {player_id: true} — пользовательский
-# флаг «Отдельно» (SEPARATES для Tasker-refresh; паритет player.separate sa_client).
-# Дефолт false; меняется кнопками «Отдельно/Вместе» и /cmd separate_on/off.
-CONF_SEPARATES = "separates"
+# RAW-ключ «окно время-громкости» (минуты): плеер не играл дольше окна →
+# при включении применяется громкость по времени; играл недавно → текущая.
+# Глобальное поле на «Настройках» (одна цифра для всех плееров).
+CONF_TIMEVOL_WINDOW = "timevol_window_min"
+TIMEVOL_WINDOW_DEFAULT_MIN = 5
 
 CONF_BUTTONS_PLAYER_PREFIX = "buttons_"
 
@@ -229,8 +226,6 @@ BUTTONS_JAVA_KEYS = {
     "Что играет": "TOGGLE_BUTTON_WHAT_PLAYS",
     "Дальше": "TOGGLE_BUTTON_NEXT",
     "Назад": "TOGGLE_BUTTON_BACK",
-    "Отдельно": "TOGGLE_BUTTON_SEPARATE",
-    "Вместе": "TOGGLE_BUTTON_TOGETHER",
     "Повтор": "TOGGLE_BUTTON_REPEAT",
     "Рандом": "TOGGLE_BUTTON_SHUFFLE",
 }

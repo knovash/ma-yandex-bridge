@@ -43,12 +43,14 @@ class _State:
 
 class _FakePlayer:
     def __init__(self, pid: str, name: str, playback: str = "idle",
-                 available: bool = True, volume: int = 10) -> None:
+                 available: bool = True, volume: int = 10,
+                 synced_to: str | None = None) -> None:
         self.player_id = pid
         self.name = name
         self.available = available
         self.volume_level = volume
         self.playback_state = _State(playback)
+        self.synced_to = synced_to
 
 
 class _FakePlayers:
@@ -59,6 +61,7 @@ class _FakePlayers:
         self.play_pause_calls: list[str] = []
         self.pause_calls: list[str] = []
         self.play_calls: list[str] = []
+        self.stop_calls: list[str] = []
         self.volume_calls: list[tuple[str, int]] = []
 
     def all_players(self) -> list[_FakePlayer]:
@@ -81,6 +84,9 @@ class _FakePlayers:
 
     async def cmd_pause(self, pid: str) -> None:
         self.pause_calls.append(pid)
+
+    async def cmd_stop(self, pid: str) -> None:
+        self.stop_calls.append(pid)
 
     async def cmd_volume_set(self, pid: str, level: int) -> None:
         self.volume_calls.append((pid, level))
@@ -164,13 +170,15 @@ class _FakeMusic:
 class _FakeQueue:
     def __init__(self, current_item=None, items=None) -> None:
         self.current_item = current_item
-        self.items = list(items or [])
+        # MA ≥ 2026-12: items — ЧИСЛО элементов очереди (int); старые MA — список
+        self.items = items if isinstance(items, int) else list(items or [])
 
 
 class _FakeQueueItem:
-    def __init__(self, name: str, artist: str = "") -> None:
+    def __init__(self, name: str, artist: str = "", uri: str = "") -> None:
         self.name = name
         self.artist = artist
+        self.uri = uri
 
 
 class _FakeQueues:
@@ -575,6 +583,18 @@ def test_ma_vol_up_dn_step() -> None:
     assert mass.players.volume_calls == [("p1", 25), ("p1", 5)]
 
 
+def test_whats_playing_follower_reports_leader_queue() -> None:
+    """Подписчик синхрогруппы с пустой своей очередью: «что играет» по очереди
+    лидера (иначе на подписчике v2 врал «ничего не играет»)."""
+    mass = _FakeMass([
+        _FakePlayer("p1", "Душ-спикер", playback="playing"),
+        _FakePlayer("p2", "Гараж-спикер", playback="playing", synced_to="p1"),
+    ])
+    mass.player_queues.queue = _FakeQueue(current_item=_FakeQueueItem("Лошадка"))
+    text = asyncio.run(handle_phrase(_ctx(mass), {"action": "whats_playing", "room": "Гараж"}))
+    assert text == "сейчас играет «Лошадка»"
+
+
 def test_switch_room_transfers_playing() -> None:
     mass = _FakeMass([
         _FakePlayer("p1", "Душ-спикер", playback="playing"),
@@ -584,16 +604,53 @@ def test_switch_room_transfers_playing() -> None:
         "action": "switch_room", "room": "Душ", "value": "Гараж",
     }))
     assert text == "MA: перенёс воспроизведение из «Душ» в «Гараж»"
-    assert mass.player_queues.transfers == [("p1", "p2", True)]
+    assert mass.player_queues.transfers == [("p1", "p2", False)]
+    assert mass.players.play_calls == ["p2"]
+    assert mass.players.stop_calls == []
 
 
-def test_switch_transfer_without_playing_source() -> None:
+def test_switch_room_no_playing_plays_target() -> None:
+    """Никто не играет → playLast-эквивалент: включить целевую комнату."""
     mass = _FakeMass([_FakePlayer("p1", "Душ-спикер"), _FakePlayer("p2", "Гараж-спикер")])
     text = asyncio.run(handle_phrase(_ctx(mass), {
         "action": "switch_room", "room": "Душ", "value": "Гараж",
     }))
-    assert text == "ERROR ma transfer: нет играющей комнаты для переноса"
+    assert text == "MA: играем"
     assert mass.player_queues.transfers == []
+    assert mass.players.play_calls == ["p2"]
+
+
+def test_switch_here_target_playing_stops_others() -> None:
+    """Переключи сюда: цель играет → остальные играющие ОСТАНОВЛЕНЫ (v2)."""
+    mass = _FakeMass([
+        _FakePlayer("p1", "Душ-спикер", playback="playing"),
+        _FakePlayer("p2", "Гараж-спикер", playback="playing"),
+    ])
+    text = asyncio.run(handle_phrase(_ctx(mass), {
+        "action": "switch_here", "room": "Душ",
+    }))
+    assert text == "MA: остальные остановлены (Гараж-спикер)"
+    assert mass.players.stop_calls == ["p2"]
+    assert mass.player_queues.transfers == []
+
+
+def test_switch_here_radio_queue_falls_back_to_uri() -> None:
+    """Радио-кейс v2: transfer принёс пустую цель (auto_play=False, радио без
+    items) → играть uri текущего элемента источника (без QueueEmpty)."""
+    mass = _FakeMass([
+        _FakePlayer("p1", "Душ-спикер"),
+        _FakePlayer("p2", "Гараж-спикер", playback="playing"),
+    ])
+    mass.player_queues.queue = _FakeQueue(
+        current_item=_FakeQueueItem("SomaFM", uri="somafm://radio/deepspace"), items=0,
+    )
+    text = asyncio.run(handle_phrase(_ctx(mass), {
+        "action": "switch_here", "room": "Душ",
+    }))
+    assert text == "MA: перенёс воспроизведение из «Гараж» в «Душ»"
+    assert mass.player_queues.transfers == [("p2", "p1", False)]
+    assert mass.player_queues.played == [("p1", "somafm://radio/deepspace")]
+    assert mass.players.play_calls == ["p1"]
 
 
 def test_unknown_action() -> None:
@@ -628,6 +685,34 @@ def test_turn_on_queue_not_empty_just_plays() -> None:
     assert text == "MA: играем"
     assert mass.player_queues.played == [], "очередь не пуста — play_media не зовём"
     assert mass.players.play_calls == ["p1"]
+
+
+def test_turn_on_queue_items_int_regression() -> None:
+    """Регрессия 2026-12-14 (прод .131, MA 2.x): PlayerQueue.items стал int
+    (кол-во элементов) — старый list(queue.items) падал с TypeError
+    «'int' object is not iterable», и «включи музыку» после паузы молча
+    НЕ включал плеер. Непустая очередь (items=3) → обычный play."""
+    mass = _FakeMass(
+        [_FakePlayer("p1", "Душ-спикер")],
+        favorites={"radios": [_FakeTrack("Европа Плюс", "radio://europa")]},
+    )
+    mass.player_queues.queue = _FakeQueue(current_item=_FakeQueueItem("Трек"), items=3)
+    text = asyncio.run(handle_phrase(_ctx(mass), {"action": "play", "room": "Душ"}))
+    assert text == "MA: играем"
+    assert mass.player_queues.played == [], "очередь не пуста — play_media не зовём"
+    assert mass.players.play_calls == ["p1"]
+
+
+def test_turn_on_queue_items_zero_plays_first_favorite() -> None:
+    """MA 2.x: items=0 (int) = очередь пуста → первое из избранного радио."""
+    mass = _FakeMass(
+        [_FakePlayer("p1", "Душ-спикер")],
+        favorites={"radios": [_FakeTrack("Европа Плюс", "radio://europa")]},
+    )
+    mass.player_queues.queue = _FakeQueue(items=0)
+    text = asyncio.run(handle_phrase(_ctx(mass), {"action": "play", "room": "Душ"}))
+    assert text == "MA: играем"
+    assert mass.player_queues.played == [("p1", "radio://europa")]
 
 
 def test_turn_on_no_favorites_falls_back_to_play() -> None:
