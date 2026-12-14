@@ -143,15 +143,21 @@ def extract_cookies(raw: str | None) -> str:
     заголовок Cookie («имя=значение; имя2=значение2»), пары имя=значение
     по строкам — в любой последовательности. Возвращает «name=value; …»
     только из NEEDED_COOKIES (в их порядке); '' — если ни одной не найдено.
+    Явная Cookie-строка (заголовок «Cookie: …» или «n=v; n=v; …» ≥3 пар)
+    сохраняется ЦЕЛИКОМ: антифрод Quasar смотрит весь набор кук
+    (yc/ys/i/spravka/…), фильтрация до NEEDED ломает мутации (403 Forbidden).
     """
     if not raw or not raw.strip():
         return ""
     found: dict[str, str] = {}
+    all_pairs: dict[str, str] = {}
+    explicit_cookie_string = False
     for line in raw.splitlines():
         line = line.strip()
         # заголовок целиком («Cookie: имя=значение; …») → срезать имя заголовка
         if line.lower().startswith("cookie:"):
             line = line[7:].strip()
+            explicit_cookie_string = True
         if "\t" in line:  # devtools-таблица: имя TAB значение TAB…
             fields = line.split("\t")
             pairs = (
@@ -169,6 +175,8 @@ def extract_cookies(raw: str | None) -> str:
                 tokens = line.split()
                 if len(tokens) >= 2:
                     pairs = [f"{tokens[0]}={tokens[1]}"]
+            elif len(pairs) >= 3:
+                explicit_cookie_string = True  # «n=v; n=v; n=v» — явная строка
         for pair in pairs:
             eq = pair.find("=")
             if eq <= 0:
@@ -177,9 +185,14 @@ def extract_cookies(raw: str | None) -> str:
             value = pair[eq + 1 :].strip()
             if not value:
                 continue
+            if name not in all_pairs:
+                all_pairs[name] = value
             for needed in NEEDED_COOKIES:
                 if needed.lower() == name.lower() and needed not in found:
                     found[needed] = value
+    if explicit_cookie_string and len(all_pairs) >= 3:
+        # полная Cookie-строка — сохраняем весь набор (антифрод Quasar)
+        return "; ".join(f"{n}={v}" for n, v in all_pairs.items())
     return "; ".join(f"{n}={found[n]}" for n in NEEDED_COOKIES if n in found)
 
 
