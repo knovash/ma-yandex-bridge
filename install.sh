@@ -37,15 +37,17 @@ echo '--- requirements из манифеста (MA ставит их тольк�
 PYBIN=/app/venv/bin/python
 REQS=$(docker exec "$C" $PYBIN -c "import json;print(' '.join(json.load(open('$DEST/yandex_bridge/manifest.json')).get('requirements',[]) or []))" 2>/dev/null || true)
 if [ -n "$REQS" ]; then
-  if docker exec "$C" test -x /app/venv/bin/uv; then
+  # ВАЖНО: `docker exec $C test -x ...` без sh -c ломается — в venv MA есть
+  # СВОЙ console-скрипт `test`, который затеняет shell-овый test (2026-12-14).
+  if docker exec "$C" sh -c "test -x /app/venv/bin/uv"; then
     echo "    ставлю через uv: $REQS"
     docker exec "$C" /app/venv/bin/uv pip install --python $PYBIN $REQS \
       || echo "    uv: ошибка (продолжаю)"
   else
+    echo "    ставлю через pip: $REQS"
     docker exec "$C" $PYBIN -m pip --version >/dev/null 2>&1 \
       || docker exec "$C" $PYBIN -m ensurepip --upgrade >/dev/null 2>&1 \
       || true
-    echo "    ставлю через pip: $REQS"
     docker exec "$C" $PYBIN -m pip install --quiet --disable-pip-version-check $REQS \
       || echo '    pip: ошибка (продолжаю)'
   fi
