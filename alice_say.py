@@ -282,7 +282,20 @@ async def voice_say(ctx, alice: str | None, value: str | None) -> str:
         LOGGER.info("ALICE SAY ok: %s", value)
         return "ALICE ok"
     except AliceSayError as exc:
-        LOGGER.error("ALICE SAY ошибка: %s", exc)
+        # облачная озвучка недоступна (403 на мутациях Quasar и пр.) —
+        # фолбэк: локальный Piper → «PIPER <url>» (станция качает и играет)
+        try:
+            from . import piper_tts
+        except ImportError:  # standalone-загрузка модуля по файлу (тесты)
+            import piper_tts  # type: ignore[no-redef]
+        try:
+            url = await piper_tts.fallback_url(ctx, str(value))
+        except Exception as exc2:  # noqa: BLE001 — фолбэк не роняет контракт
+            LOGGER.warning("piper fallback failed: %s", exc2)
+            url = None
+        if url:
+            LOGGER.info("ALICE SAY недоступна (%s) — фолбэк Piper: %s", exc, url)
+            return f"PIPER {url}"
         return f"ERROR AliceSay: {exc}"
     except Exception as exc:  # noqa: BLE001 — релей должен переживать всё
         LOGGER.exception("ALICE SAY неожиданная ошибка")
