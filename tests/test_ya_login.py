@@ -308,6 +308,31 @@ def test_status_for_page() -> None:
     assert "логин: user" in page_status and " сек назад" in page_status
 
 
+def test_extract_keeps_full_cookie_string() -> None:
+    """Явная Cookie-строка сохраняется ЦЕЛИКОМ (yc/ys/spravka/… — антифрод-куки
+    Quasar), не только NEEDED_COOKIES; таблица devtools — как раньше (только
+    NEEDED)."""
+    raw = (
+        "Cookie: e-cookie-deprecation=1; sessar=1.2.a; Session_id=3:123.abc; "
+        "sessionid2=3:123.fakesign000; yandex_login=novashki; yandexuid=946; "
+        "yashr=964; yc=1600000000000"
+    )
+    out = ya_login.extract_cookies(raw)
+    for piece in (
+        "yc=1600000000000",
+        "sessar=1.2.a",
+        "yashr=964",
+        "Session_id=3:123.abc",
+        "sessionid2=3:123.fakesign000",
+        "yandex_login=novashki",
+    ):
+        assert piece in out, piece
+    # таблица devtools — прежнее поведение (только NEEDED_COOKIES)
+    raw2 = "Session_id\t3:tab1\nsessionid2\t3:tab2\nyandexuid\t946"
+    out2 = ya_login.extract_cookies(raw2)
+    assert out2 == "Session_id=3:tab1; sessionid2=3:tab2; yandexuid=946"
+
+
 def main() -> None:
     tests = [v for k, v in sorted(globals().items()) if k.startswith("test_")]
     for t in tests:
