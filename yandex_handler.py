@@ -392,6 +392,13 @@ async def _action(request_id: str | None, body: dict[str, Any], ctx: BridgeConte
     cmds: list = []
     action_map = ctx.action_devices()
     action_descs: list[str] = []
+    try:
+        LOGGER.info(
+            "УДЯ action payload: %s",
+            json.dumps(body.get("payload") or {}, ensure_ascii=False)[:300],
+        )
+    except Exception:  # noqa: BLE001 — диагностика не ломает УДЯ
+        pass
     for dev in (body.get("payload") or {}).get("devices") or []:
         dev_id = dev.get("id")
         room = ctx.room_by_device_id(dev_id)
@@ -483,11 +490,12 @@ async def _action(request_id: str | None, body: dict[str, Any], ctx: BridgeConte
                 }
             )
         out.append({"id": dev_id, "capabilities": caps_out})
+    LOGGER.info("УДЯ action: %d описаний", len(action_descs))
     if action_descs and _requests_log is not None:
         try:
             _requests_log.log_event("udya", "; ".join(action_descs)[:220])
         except Exception as exc:  # noqa: BLE001 — журнал не ломает УДЯ
-            LOGGER.debug("udya log failed: %s", exc)
+            LOGGER.warning("udya log failed: %s", exc)
 
     if cmds:
         # ответ УДЯ уже построен — команды выполняем после отправки (фон)
