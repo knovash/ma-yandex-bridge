@@ -54,6 +54,21 @@ CSRF_RE = re.compile(r'csrfToken2\\?":\s*\\?"([^"\\]+)')
 
 # кэш csrf-токена веб-сессии (сбрасывается на 403)
 _csrf: str | None = None
+# Set-Cookie, полученные от страниц Яндекса в течение потока озвучки
+# (браузер хранит их и шлёт в последующие мутации Quasar — антифрад-куки);
+# чистится в начале каждого say/debug
+_extra_cookies: dict[str, str] = {}
+
+
+def _cookie_header(cookies: str) -> str:
+    """Базовая строка кук + свежие Set-Cookie (приоритетнее — браузерная имитация)."""
+    parts: dict[str, str] = {}
+    for p in cookies.split(";"):
+        if "=" in p:
+            k, v = p.split("=", 1)
+            parts[k.strip()] = v.strip()
+    parts.update(_extra_cookies)
+    return "; ".join(f"{k}={v}" for k, v in parts.items())
 
 
 class AliceSayError(Exception):
@@ -138,16 +153,18 @@ def _cookies(ctx) -> str:
 
 
 def _headers(cookies: str, mutation: bool) -> dict[str, str]:
-    h = {"Cookie": cookies, "User-Agent": UA_BROWSER}
+    h = {"Cookie": _cookie_header(cookies), "User-Agent": UA_BROWSER}
     if mutation:
         h["Origin"] = BASE
         h["Referer"] = BASE + "/"
     return h
 
 
-async def _http_request(method: str, url: str, body: str | None,
-                        headers: dict[str, str]) -> tuple[int, str]:
-    """HTTP-слой (отдельная функция — тесты подменяют её)."""
+async def _http_full(method: str, url: str, body: str | None,
+                     headers: dict[str, str]) -> tuple[int, str, list]:
+    """HTTP-слой + разбор Set-Cookie (отдельная функция — тесты подменяют её).
+    Третий элемент — (name, value) из Set-Cookie: страницы Яндекса ставят
+    антифрод-куки, которые обязаны уйти в последующие мутации Quasar."""
     if aiohttp is None:
         raise AliceSayError("aiohttp не установлен")
     timeout = aiohttp.ClientTimeout(total=20)
@@ -155,27 +172,45 @@ async def _http_request(method: str, url: str, body: str | None,
         async with session.request(
             method, url, data=body, headers=headers
         ) as resp:
-            return resp.status, await resp.text()
+            set_cookies = []
+            for raw in resp.headers.getall("Set-Cookie", []):
+                first = raw.split(";", 1)[0]
+                if "=" in first:
+                    k, v = first.split("=", 1)
+                    set_cookies.append((k.strip(), v.strip()))
+            return resp.status, await resp.text(), set_cookies
+
+
+async def _http_request(method: str, url: str, body: str | None,
+                        headers: dict[str, str]) -> tuple[int, str]:
+    """Обёртка для совместимости (Set-Cookie теряются)."""
+    status, text, _ = await _http_full(method, url, body, headers)
+    return status, text
 
 
 async def _request(method: str, url: str, body: str | None,
                    cookies: str) -> tuple[int, str]:
     """Запрос с x-csrf-token на мутациях; 403 → сброс csrf, пауза 1.5с, до 3
-    попыток (как java request())."""
+    попыток (как java request()). Set-Cookie от страниц поглощается и уходит
+    в последующие запросы (браузерная имитация антифрод-кук)."""
     global _csrf
     last: tuple[int, str] = (0, "")
     for attempt in range(1, 4):
         headers = _headers(cookies, mutation=method in ("PUT", "POST"))
         if method in ("PUT", "POST"):
             if _csrf is None:
-                status, page = await _http_request(
+                status, page, sc = await _http_full(
                     "GET", "https://yandex.ru/iot", None, _headers(cookies, False)
                 )
+                for k, v in sc:
+                    _extra_cookies[k] = v
                 if status != 200:
                     raise AliceSayError(f"yandex.ru/iot HTTP {status}")
                 _csrf = parse_csrf(page)
             headers["x-csrf-token"] = _csrf
-        status, text = await _http_request(method, url, body, headers)
+        status, text, sc = await _http_full(method, url, body, headers)
+        for k, v in sc:
+            _extra_cookies[k] = v
         LOGGER.info("ALICE %s %s → %s", method, url, status)
         if status != 403:
             return status, text
@@ -197,6 +232,7 @@ def _check(status: int, body: str, what: str) -> None:
 async def _say(cookies: str, device_id: str, text: str) -> None:
     """найти → (создать) → обновить текст → запустить (java say())."""
     global _csrf
+    _extra_cookies.clear()  # свежий поток — антифрод-куки заново
     try:
         trigger = encode_uid(device_id) + "с"
     except ValueError as exc:
@@ -258,6 +294,7 @@ async def debug_report(cookies: str, alice_id: str | None = None) -> str:
     csrf с двух источников (yandex.ru/iot vs iot.quasar) и PUT-тест с телом
     ответа. Значения кук НЕ выводятся — только имена."""
     lines: list[str] = []
+    _extra_cookies.clear()
     names = sorted({p.split("=")[0].strip() for p in cookies.split(";") if "=" in p})
     lines.append(f"cookies: {len(names)} шт → {', '.join(names)}")
     missing = [c for c in ("Session_id", "sessionid2", "yandexuid") if c not in names]
@@ -278,7 +315,9 @@ async def debug_report(cookies: str, alice_id: str | None = None) -> str:
         lines.append(f"сценарий колонки: {sid or 'не найден'}")
     for src, url in (("yandex.ru/iot", "https://yandex.ru/iot"),
                      ("iot.quasar", "https://iot.quasar.yandex.ru")):
-        st, page = await _http_request("GET", url, None, _headers(cookies, False))
+        st, page, sc = await _http_full("GET", url, None, _headers(cookies, False))
+        for k, v in sc:
+            _extra_cookies[k] = v
         if st != 200:
             lines.append(f"csrf[{src}] → HTTP {st}")
             continue
@@ -301,9 +340,11 @@ async def debug_report(cookies: str, alice_id: str | None = None) -> str:
                 continue
             h = _headers(cookies, mutation=True)
             h["x-csrf-token"] = tok
-            stx, bodyx = await _http_request(
+            stx, bodyx, scx = await _http_full(
                 "PUT", f"{BASE}/m/v3/user/scenarios/{sid}", payload, h
             )
+            for k, v in scx:
+                _extra_cookies[k] = v
             lines.append(f"PUT c csrf[{label}] → {stx}: {str(bodyx)[:140]!r}")
     elif alice_id:
         lines.append("PUT-тест невозможен: сценарий колонки не найден")
