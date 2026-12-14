@@ -5,7 +5,7 @@
 сценария (два порядка ключей + «ХА»), parse_csrf (экранированные кавычки),
 флоу say (найден → PUT → actions; не найден → POST v4 → actions), 403-ретрай
 с обновлением csrf, ошибки (нет кук/пустой текст/нет alice), контракт
-"ALICE ok"/"ERROR ...". HTTP подменяется (_http_request), сети нет.
+"\"ALICE ok\"/\"ERROR ...\". HTTP подменяется (_http_full, 3-элементные ответы:\nstatus, body, set-cookies), сети нет.
 Запуск: python3 tests/test_alice_say.py  (или pytest)
 """
 
@@ -58,16 +58,19 @@ def _ctx(cookies: str = "Session_id=abc; sessionid2=def; yandexuid=1"):
 
 def _reset():
     alice_say._csrf = None
+    alice_say._extra_cookies.clear()
 
 
 def _patch_http(responses: list[tuple[int, str]]):
-    """Подмена HTTP: ответы по очереди; список вызовов — в calls."""
+    """Подмена HTTP: ответы (status, body) по очереди (+пустые Set-Cookie);
+    список вызовов — в calls."""
     queue = list(responses)
     calls: list[tuple[str, str]] = []
 
     async def fake(method, url, body, headers):
         calls.append((method, url))
-        return queue.pop(0)
+        st, text = queue.pop(0)
+        return st, text, []
 
     return calls, fake
 
@@ -149,7 +152,7 @@ def test_voice_say_happy_path_scenario_exists() -> None:
         (200, "{}"),                       # PUT v3 (обновление текста)
         (200, "{}"),                       # POST actions (запуск)
     ])
-    alice_say._http_request = fake
+    alice_say._http_full = fake
     result = asyncio.run(alice_say.voice_say(_ctx(), DEV, "проверка связи"))
     assert result == "ALICE ok"
     methods = [c[0] for c in calls]
@@ -165,7 +168,7 @@ def test_voice_say_creates_scenario_when_missing() -> None:
         (200, '{"scenario_id":"new1"}'),   # POST v4 (создание)
         (200, "{}"),                       # POST actions
     ])
-    alice_say._http_request = fake
+    alice_say._http_full = fake
     result = asyncio.run(alice_say.voice_say(_ctx(), DEV, "тест"))
     assert result == "ALICE ok"
     assert calls[2][1].endswith("/m/v4/user/scenarios")
@@ -177,7 +180,7 @@ def test_voice_say_http_error_is_error_text() -> None:
     calls, fake = _patch_http([
         (500, "boom"),
     ])
-    alice_say._http_request = fake
+    alice_say._http_full = fake
     result = asyncio.run(alice_say.voice_say(_ctx(), DEV, "тест"))
     assert result.startswith("ERROR AliceSay: список сценариев HTTP 500")
 
@@ -190,13 +193,24 @@ def test_request_retries_on_403_with_fresh_csrf() -> None:
         (403, "раз"),
         (200, "[]"),
     ])
-    alice_say._http_request = fake
+    alice_say._http_full = fake
     status, _ = asyncio.run(
         alice_say._request("GET", "https://x/scenarios", None, "c")
     )
     assert status == 200
     assert calls == [("GET", "https://x/scenarios"), ("GET", "https://x/scenarios")]
     assert alice_say._csrf is None, "после 403 csrf сброшен"
+
+
+def test_cookie_header_absorbs_set_cookies() -> None:
+    """Браузерная имитация: Set-Cookie от страниц Яндекса уходят в Cookie
+    последующих мутаций (антифрод-куки Quasar)."""
+    alice_say._extra_cookies.clear()
+    alice_say._extra_cookies["spravka"] = "s123"
+    h = alice_say._cookie_header("Session_id=abc; yandexuid=1")
+    assert "Session_id=abc" in h and "yandexuid=1" in h and "spravka=s123" in h
+    alice_say._extra_cookies.clear()
+    assert "spravka" not in alice_say._cookie_header("Session_id=abc")
 
 
 def test_request_mutation_adds_csrf_header() -> None:
@@ -207,10 +221,10 @@ def test_request_mutation_adds_csrf_header() -> None:
     async def fake(method, url, body, headers):
         seen[url] = dict(headers)
         if url == "https://yandex.ru/iot":
-            return 200, '{"csrfToken2":"tok"}'
-        return 200, "{}"
+            return 200, '{"csrfToken2":"tok"}', []
+        return 200, "{}", []
 
-    alice_say._http_request = fake
+    alice_say._http_full = fake
     status, _ = asyncio.run(
         alice_say._request("POST", "https://x/actions", "{}", "c")
     )
