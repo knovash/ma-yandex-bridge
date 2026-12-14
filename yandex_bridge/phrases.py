@@ -314,6 +314,8 @@ class PhraseServer:
         app.router.add_post("/ma_hide", self._handle_ma_hide)
         app.router.add_get("/settings_buttons", self._handle_buttons)
         app.router.add_get("/alice_debug", self._handle_alice_debug)
+        app.router.add_get("/tts/{name}", self._handle_tts_file)
+        app.router.add_post("/piper_on", self._handle_piper_on)
         app.router.add_get("/ya_cookies", self._handle_ya_cookies)
         app.router.add_get("/requests", self._handle_requests)
         app.router.add_get("/razdva", self._handle_razdva)
@@ -911,6 +913,44 @@ class PhraseServer:
             report = f"ERROR: {exc}"
         return web.Response(text=report, content_type="text/plain")
 
+    async def _handle_tts_file(self, request: web.Request) -> web.Response:
+        """GET /tts/<имя>.wav — отдача wav-файла синтеза Piper (станция качает
+        и играет; только имена файлов из каталога data/tts)."""
+        try:
+            from . import piper_tts
+        except ImportError:  # standalone-загрузка модуля по файлу (тесты)
+            import piper_tts  # type: ignore[no-redef]
+        path = piper_tts.safe_tts_file(request.match_info.get("name") or "")
+        if path is None:
+            raise web.HTTPNotFound()
+        return web.FileResponse(path)
+
+    async def _handle_piper_on(self, request: web.Request) -> web.Response:
+        """POST /piper_on — тумблер Piper-фолбэка озвучки (кнопка на General)."""
+        form = await request.post()
+        enabled = str(form.get("enabled") or "").strip().lower() == "true"
+        back = str(form.get("back") or "/")
+        if not back.startswith("/"):
+            back = "/"
+        provider = getattr(self.ctx, "provider", None)
+        setter = getattr(provider, "set_piper_enabled", None)
+        if not callable(setter):
+            LOGGER.info(
+                "piper (sim): POST /piper_on → %s — провайдера нет",
+                "ВКЛ" if enabled else "ВЫКЛ",
+            )
+        else:
+            try:
+                await setter(enabled)
+            except Exception as exc:  # noqa: BLE001
+                LOGGER.exception("piper_on: сохранение не удалось")
+                return web.Response(
+                    text=f"ERROR save piper toggle: {exc}",
+                    status=500,
+                    content_type="text/plain",
+                )
+        raise web.HTTPFound(back)
+
     async def _handle_player_timevol(self, request: web.Request) -> web.Response:
         """POST /timevol — расписание плеера «22:3,08:5» (колонка «Время-
         Громкость» на General, паритет player_schedule_value sa_client).
@@ -1286,6 +1326,17 @@ class PhraseServer:
                 LOGGER.warning("timevol_enabled failed: %s", exc)
         return False
 
+    def _piper_enabled_state(self) -> bool:
+        """Тумблер Piper-фолбэка озвучки (sim/нет провайдера — False)."""
+        provider = getattr(self.ctx, "provider", None)
+        getter = getattr(provider, "piper_enabled", None)
+        if callable(getter):
+            try:
+                return bool(getter())
+            except Exception as exc:  # noqa: BLE001
+                LOGGER.warning("piper_enabled failed: %s", exc)
+        return False
+
     def _players_html(self, yandex_rooms: list[str],
                       iot_devices: dict | None = None) -> str:
         """Плееры MA таблицей: имя | состояние | vol | Время-Громкость (input
@@ -1420,6 +1471,14 @@ class PhraseServer:
             "выключить пресеты громкости для всех плееров" if tv_on
             else "включить применение пресетов громкости"
         )
+        pp_on = self._piper_enabled_state()
+        pp_label = "ВКЛ" if pp_on else "ВЫКЛ"
+        pp_next = "false" if pp_on else "true"
+        pp_btn = "Выключить" if pp_on else "Включить"
+        pp_title = (
+            "выключить локальный синтез Piper (озвучка только облачная)" if pp_on
+            else "включить локальный синтез Piper, когда Алиса (облако) недоступна"
+        )
         return (
             "<table style='margin:0'><tr><th>плеер</th><th>состояние</th><th>vol</th>"
             "<th>Время-Громкость</th>"
@@ -1431,7 +1490,13 @@ class PhraseServer:
             f"<input type='hidden' name='enabled' value='{tv_next}'>"
             f"<input type='hidden' name='back' value='/'>"
             f"<button type='submit' class='btn-s'>{tv_btn}</button></form> "
-            f"<b>Время-Громкость: {tv_label}</b></div>"
+            f"<b>Время-Громкость: {tv_label}</b> &nbsp;·&nbsp; "
+            f"<form method='POST' action='/piper_on' style='display:inline' "
+            f"title='{pp_title}'>"
+            f"<input type='hidden' name='enabled' value='{pp_next}'>"
+            f"<input type='hidden' name='back' value='/'>"
+            f"<button type='submit' class='btn-s'>{pp_btn}</button></form> "
+            f"<b>Озвучка Piper: {pp_label}</b></div>"
             "<p><small>Выбор комнаты = «музыка» в этой комнате отвечает на команды "
             "УДЯ. <b>Время-Громкость</b> = пресеты громкости по часам "
             "(«22:3,08:5» = в 22:00 → 3, в 08:00 → 5), как Player.schedule "

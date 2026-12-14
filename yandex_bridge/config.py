@@ -132,6 +132,14 @@ TIMEVOL_DEFAULT = "0:10,7:15,9:20,20:15,22:5"
 # а границы расписания — местные (зона владельца); zoneinfo проверен в контейнере
 TIMEVOL_TZ = "Europe/Moscow"
 
+# Piper TTS — локальный синтез речи на сервере моста (фолбэк озвучки, когда
+# облачная «голосом Алисы» недоступна: fakesign-сессии Quasar блокируют мутации
+# сценариев). Синтез → data/tts/<hash>.wav → PhraseServer /tts/<файл> → станция
+# качает и играет (commandslistener: «PIPER <url>» → wget + aplay).
+PIPER_BINARY = "/opt/piper/piper/piper"
+PIPER_MODEL = "/opt/piper/voices/ru_RU-irina-medium.onnx"
+PIPER_ON_RAW = "piper_on"  # RAW-тумблер фолбэка (дефолт ВКЛ)
+
 
 def player_buttons_key(player_id: str) -> str:
     """config-ключ флага «Действия» плеера: buttons_<player_id>."""

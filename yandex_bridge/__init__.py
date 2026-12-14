@@ -47,6 +47,7 @@ from .config import (
     KNOWN_ROOMS,
     TIMEVOL_DEFAULT,
     TIMEVOL_ON_RAW,
+    PIPER_ON_RAW,
     buttons_string,
     channel_source,
     invert_rooms,
@@ -515,6 +516,30 @@ class YandexBridgeProvider(PluginProvider):
         if asyncio.iscoroutine(res):
             await res
         LOGGER.info("timevol: пресеты громкости по времени → %s", "ВКЛ" if flag else "ВЫКЛ")
+        return flag
+
+    # --- Piper TTS (локальный фолбэк озвучки) -----------------------------------
+
+    def piper_enabled(self) -> bool:
+        """Тумблер Piper-фолбэка озвучки (RAW piper_on; дефолт ВКЛ)."""
+        try:
+            raw = self.mass.config.get_raw_provider_config_value(
+                self.instance_id, PIPER_ON_RAW
+            )
+        except Exception as exc:  # noqa: BLE001
+            LOGGER.warning("piper_enabled: конфиг недоступен: %s", exc)
+            raw = None
+        return raw_config_bool(raw, True)
+
+    async def set_piper_enabled(self, enabled: bool) -> bool:
+        """Сохранить тумблер Piper-фолбэка (POST /piper_on страницы :8888)."""
+        flag = bool(enabled)
+        raw_cfg = self.mass.config
+        setter = raw_cfg.set_raw_provider_config_value
+        res = setter(self.instance_id, PIPER_ON_RAW, "true" if flag else "false")
+        if asyncio.iscoroutine(res):
+            await res
+        LOGGER.info("piper: локальный синтез озвучки → %s", "ВКЛ" if flag else "ВЫКЛ")
         return flag
 
     def player_timevol_raw(self) -> dict[str, str]:
