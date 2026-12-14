@@ -252,3 +252,60 @@ async def voice_say(ctx, alice: str | None, value: str | None) -> str:
         LOGGER.exception("ALICE SAY неожиданная ошибка")
         return f"ERROR AliceSay: {exc}"
 
+
+async def debug_report(cookies: str, alice_id: str | None = None) -> str:
+    """Диагностика 403 (страница /alice_debug): состав кук, GET сценариев,
+    csrf с двух источников (yandex.ru/iot vs iot.quasar) и PUT-тест с телом
+    ответа. Значения кук НЕ выводятся — только имена."""
+    lines: list[str] = []
+    names = sorted({p.split("=")[0].strip() for p in cookies.split(";") if "=" in p})
+    lines.append(f"cookies: {len(names)} шт → {', '.join(names)}")
+    missing = [c for c in ("Session_id", "sessionid2", "yandexuid") if c not in names]
+    lines.append(
+        "обязательные: " + ("все есть" if not missing else "НЕТ: " + ", ".join(missing))
+    )
+    status, body = await _http_request(
+        "GET", f"{BASE}/m/user/scenarios", None, _headers(cookies, False)
+    )
+    lines.append(f"GET /m/user/scenarios → {status}; сценариев: {body.count('scenario_id')}")
+    sid = None
+    csrf_iot: str | None = None
+    csrf_quasar: str | None = None
+    if alice_id:
+        sid = find_scenario_id(body, "SA voice " + alice_id) or find_scenario_id(
+            body, "ХА " + alice_id
+        )
+        lines.append(f"сценарий колонки: {sid or 'не найден'}")
+    for src, url in (("yandex.ru/iot", "https://yandex.ru/iot"),
+                     ("iot.quasar", "https://iot.quasar.yandex.ru")):
+        st, page = await _http_request("GET", url, None, _headers(cookies, False))
+        if st != 200:
+            lines.append(f"csrf[{src}] → HTTP {st}")
+            continue
+        try:
+            tok = parse_csrf(page)
+            lines.append(f"csrf[{src}] → ok (длина {len(tok)})")
+        except AliceSayError as exc:
+            lines.append(f"csrf[{src}] → {exc}")
+            tok = None
+        if src == "yandex.ru/iot":
+            csrf_iot = tok
+        else:
+            csrf_quasar = tok
+    if alice_id and sid:
+        payload = tts_scenario_payload(
+            "SA voice " + alice_id, encode_uid(alice_id) + "с", alice_id, "тест"
+        )
+        for label, tok in (("yandex.ru/iot", csrf_iot), ("iot.quasar", csrf_quasar)):
+            if not tok:
+                continue
+            h = _headers(cookies, mutation=True)
+            h["x-csrf-token"] = tok
+            stx, bodyx = await _http_request(
+                "PUT", f"{BASE}/m/v3/user/scenarios/{sid}", payload, h
+            )
+            lines.append(f"PUT c csrf[{label}] → {stx}: {str(bodyx)[:140]!r}")
+    elif alice_id:
+        lines.append("PUT-тест невозможен: сценарий колонки не найден")
+    return "\n".join(lines)
+

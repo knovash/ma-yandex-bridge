@@ -313,6 +313,7 @@ class PhraseServer:
         app.router.add_post("/tasker_hide", self._handle_tasker_hide)
         app.router.add_post("/ma_hide", self._handle_ma_hide)
         app.router.add_get("/settings_buttons", self._handle_buttons)
+        app.router.add_get("/alice_debug", self._handle_alice_debug)
         app.router.add_get("/ya_cookies", self._handle_ya_cookies)
         app.router.add_get("/requests", self._handle_requests)
         app.router.add_get("/razdva", self._handle_razdva)
@@ -897,6 +898,18 @@ class PhraseServer:
                         content_type="text/plain",
                     )
         raise web.HTTPFound(back)
+
+    async def _handle_alice_debug(self, request: web.Request) -> web.Response:
+        """GET /alice_debug[?alice=<quasar_device_id>] — диагностика озвучки
+        голосом Алисы: состав кук (только имена), GET сценариев, csrf с двух
+        источников и PUT-тест с телом ответа (причина 403)."""
+        alice = str(request.query.get("alice") or "").strip().lower() or None
+        try:
+            cookies = alice_say._cookies(self.ctx)
+            report = await alice_say.debug_report(cookies, alice)
+        except Exception as exc:  # noqa: BLE001 — страница диагностики переживает всё
+            report = f"ERROR: {exc}"
+        return web.Response(text=report, content_type="text/plain")
 
     async def _handle_player_timevol(self, request: web.Request) -> web.Response:
         """POST /timevol — расписание плеера «22:3,08:5» (колонка «Время-
