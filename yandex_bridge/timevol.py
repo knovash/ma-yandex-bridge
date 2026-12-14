@@ -13,7 +13,25 @@ import logging
 import time
 from datetime import datetime
 
+try:
+    from .config import TIMEVOL_TZ
+except ImportError:  # standalone-загрузка модуля по файлу (тесты)
+    TIMEVOL_TZ = "Europe/Moscow"  # type: ignore[no-redef]
+
 LOGGER = logging.getLogger(__name__)
+
+
+def _local_now() -> datetime:
+    """Местное время владельца (TIMEVOL_TZ): контейнер MA живёт в UTC, а границы
+    пресетов — местные. ZoneInfo недоступен (голый python без tzdata) → наивное
+    now (как раньше)."""
+    try:
+        from zoneinfo import ZoneInfo
+
+        return datetime.now(ZoneInfo(TIMEVOL_TZ))
+    except Exception as exc:  # noqa: BLE001 — нет zoneinfo/tzdata
+        LOGGER.debug("zoneinfo(%s) недоступен (%s) — системное время", TIMEVOL_TZ, exc)
+        return datetime.now()
 
 # «плеер играл N минут назад (или менее)» — пресет НЕ применяется, плеер
 # включается на текущей громкости (паритет checkLastPlayTimeExpired sa_client:
@@ -81,7 +99,7 @@ def expected_volume(
     if not schedule:
         return None
     if now is None:
-        now = datetime.now()
+        now = _local_now()  # местное время владельца (Europe/Moscow), не UTC
     past = {h: v for h, v in schedule.items() if h <= now.hour}
     if past:
         return past[max(past)]
