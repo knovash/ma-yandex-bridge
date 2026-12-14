@@ -128,6 +128,10 @@ TIMEVOL_ON_RAW = "timevol_on"
 # без явного ключа timevol_<player_id>, пустое поле на General = вернуть дефолт
 TIMEVOL_DEFAULT = "0:10,7:15,9:20,20:15,22:5"
 
+# часовой пояс для пресетов «Время-Громкость»: контейнер MA живёт в UTC,
+# а границы расписания — местные (зона владельца); zoneinfo проверен в контейнере
+TIMEVOL_TZ = "Europe/Moscow"
+
 
 def player_buttons_key(player_id: str) -> str:
     """config-ключ флага «Действия» плеера: buttons_<player_id>."""
