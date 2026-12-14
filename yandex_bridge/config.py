@@ -136,8 +136,8 @@ TIMEVOL_TZ = "Europe/Moscow"
 # облачная «голосом Алисы» недоступна: fakesign-сессии Quasar блокируют мутации
 # сценариев). Синтез → data/tts/<hash>.wav → PhraseServer /tts/<файл> → станция
 # качает и играет (commandslistener: «PIPER <url>» → wget + aplay).
-PIPER_BINARY = "/opt/piper/piper/piper"
-PIPER_MODEL = "/opt/piper/voices/ru_RU-irina-medium.onnx"
+PIPER_BINARY = "/app/piper/piper/piper"
+PIPER_MODEL = "/app/piper/voices/ru_RU-irina-medium.onnx"
 PIPER_ON_RAW = "piper_on"  # RAW-тумблер фолбэка (дефолт ВКЛ)
 
 
