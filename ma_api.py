@@ -190,6 +190,28 @@ async def play(mass: MusicAssistant, player_id: str) -> bool:
         return False
 
 
+def queue_has_items(queue) -> bool:
+    """Есть ли в очереди элементы — совместимо с моделями разных версий MA.
+
+    Регрессия 2026-12-14 (прод .131, MA 2.x): PlayerQueue.items стал ЧИСЛОМ
+    элементов (music_assistant_models/player_queue.py: items: int), а старый
+    код делал list(queue.items) → TypeError «'int' object is not iterable» →
+    «включи музыку» молча не работал при НЕпустой очереди (после паузы).
+    Старые MA: items — список QueueItem. None/нет атрибута → пусто.
+    """
+    if queue is None:
+        return False
+    items = getattr(queue, "items", None)
+    if items is None:
+        return False
+    if isinstance(items, int):
+        return items > 0
+    try:
+        return len(list(items)) > 0
+    except TypeError:  # noqa: BLE001 — неизвестный тип трактуем как «пусто»
+        return False
+
+
 async def play_or_first_favorite(
     mass: MusicAssistant, player_id: str,
     source: str = "favorite_radios", order_by: str = "sort_name",
@@ -204,7 +226,7 @@ async def play_or_first_favorite(
     except Exception as exc:  # noqa: BLE001
         LOGGER.debug("get_active_queue(%s) failed: %s", player_id, exc)
         queue = None
-    if queue is not None and list(getattr(queue, "items", []) or []):
+    if queue_has_items(queue):
         return await play(mass, player_id)
     items = await channel_list(mass, source=source, order_by=order_by, limit=1)
     if not items:

@@ -421,14 +421,17 @@ class PhraseServer:
                     "<span style='color:red'>токен не отвечает</span> "
                     "<a class=btn href='/auth' target='_blank' rel='noopener'>Логин в яндекс</a>"
                 )
-            # комнаты УДЯ для вариантов выпадающих списков (как sa_client /user/info)
-            iot = await self._yandex_iot_raw(token)
+            # комнаты УДЯ для вариантов выпадающих списков (как sa_client /user/info);
+            # iot_status — HTTP-код /user/info (401 = OAuth-токен протух →
+            # строка-предупреждение «УДЯ токен» на странице)
+            iot, iot_status = await self._yandex_iot_raw(token)
             yandex_rooms = _iot_room_names(iot)
             iot_devices = _iot_device_map(iot)
         else:
             yandex_cell = "<a class=btn href='/auth' target='_blank' rel='noopener'>Логин в яндекс</a>"
             yandex_rooms = []
             iot_devices = {}
+            iot_status = 0  # запроса не было — предупреждение про 401 не показываем
 
         connected = bool(getattr(getattr(provider, "_connector", None), "connected", False))
         cloud_cell = (
@@ -487,11 +490,20 @@ class PhraseServer:
                 "«Алиса, скажи Раз Два, Что играет» или «Алиса, скажи Раз Два, "
                 "Это комната (название комнаты)»"
             )
+        iot_warn_row = ""
+        if iot_status == 401:
+            iot_warn_row = (
+                "<tr><td><b>УДЯ токен</b></td><td>"
+                "<span style='color:red'>протух (401)</span> — root-станции "
+                "(имена/комнаты) и список устройств УДЯ не обновляются. "
+                "<a class='btn' href='/auth' target='_blank' rel='noopener'>"
+                "Логин в яндекс</a></td></tr>"
+            )
         page = _page_shell(
             "/",
             "Настройки — статус моста",
             f"""<table>
-<tr><td><b>Yandex</b></td><td>{yandex_cell}</td></tr>
+{iot_warn_row}<tr><td><b>Yandex</b></td><td>{yandex_cell}</td></tr>
 <tr><td><b>Облако</b></td><td>{cloud_cell}</td></tr>
 <tr><td><b>Cookies</b></td><td>{cookies_cell}</td></tr>
 <tr><td><b>Раз Два</b></td><td>{razdva_cell}</td></tr>
@@ -1692,14 +1704,16 @@ class PhraseServer:
             LOGGER.debug("yandex token check failed: %s", exc)
             return None
 
-    async def _yandex_iot_raw(self, token: str) -> dict:
+    async def _yandex_iot_raw(self, token: str) -> tuple[dict, int]:
         """Полный /user/info (Authorization: OAuth, как Yandex.java sa_client):
-        комнаты (id/name/devices) + устройства (id/external_id/room) — по ним
-        строятся варианты комнат и колонка связи плеера с УДЯ. Любая
-        ошибка/таймаут → {}: страница деградирует на KNOWN_ROOMS и «—».
+        (данные, HTTP-статус). Данные — комнаты (id/name/devices) + устройства
+        (id/external_id/room) — по ним строятся варианты комнат и колонка связи
+        плеера с УДЯ. status 401 = OAuth-токен протух (строка-предупреждение на
+        «Настройках»), 0 = запроса не было (нет токена/сеть упала). Любая
+        ошибка/таймаут → ({}, 0): страница деградирует на KNOWN_ROOMS и «—».
         """
         if not token:
-            return {}
+            return {}, 0
         try:
             timeout = aiohttp.ClientTimeout(total=5)
             async with aiohttp.ClientSession(timeout=timeout) as session:
@@ -1709,18 +1723,18 @@ class PhraseServer:
                 ) as resp:
                     if resp.status != 200:
                         LOGGER.warning("iot user/info: HTTP %s — данные УДЯ недоступны", resp.status)
-                        return {}
+                        return {}, resp.status
                     data = await resp.json()
             if not isinstance(data, dict):
-                return {}
+                return {}, resp.status
             LOGGER.info(
                 "iot user/info: комнат %d, устройств %d",
                 len(data.get("rooms") or []), len(data.get("devices") or []),
             )
-            return data
+            return data, resp.status
         except Exception as exc:  # noqa: BLE001 — страница статуса переживает всё
             LOGGER.warning("iot user/info failed: %s — варианты комнат: KNOWN_ROOMS", exc)
-            return {}
+            return {}, 0
 
     async def _handle_room_set(self, request: web.Request) -> web.Response:
         """POST /rooms — выбор комнаты в списке плеера (форма на строку, как sa_client).
@@ -2476,19 +2490,31 @@ _BTRECEIVER_PAGE = (
 )
 
 
-def _iot_room_names(iot: dict) -> list[str]:
-    """Имена комнат УДЯ из /user/info (варианты выпадающих списков)."""
+def _iot_room_names(iot: dict | list) -> list[str]:
+    """Имена комнат УДЯ из /user/info (варианты выпадающих списков).
+
+    Терпит упрощённые ответы: dict /user/info → имена комнат; готовый список
+    имён (тестовые фейки) → как есть; пусто/неизвестное → [] (фолбэк
+    KNOWN_ROOMS на странице).
+    """
+    if isinstance(iot, list):
+        return [str(r).strip() for r in iot if str(r).strip()]
+    if not isinstance(iot, dict):
+        return []
     rooms = [str(r.get("name") or "").strip() for r in (iot.get("rooms") or [])]
     return [r for r in rooms if r]
 
 
-def _iot_device_map(iot: dict) -> dict[str, dict]:
+def _iot_device_map(iot: dict | list) -> dict[str, dict]:
     """Карта устройств УДЯ по external_id: {ext: {"id", "room", "room_name"}}.
 
     Устройства «музыка» нашего скилла тоже приходят в /user/info (см. живой
     ответ владельца 2026-12-13: skill_id брокера, external_id = uuid3 от
     «музыка|uid|комната») — по ней строится колонка связи плеера с УДЯ.
+    Не-dict (упрощённые/пустые ответы) → {}.
     """
+    if not isinstance(iot, dict):
+        return {}
     room_names = {
         str(r.get("id") or ""): str(r.get("name") or "").strip()
         for r in (iot.get("rooms") or [])
