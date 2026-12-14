@@ -489,6 +489,8 @@ async def _action(request_id: str | None, body: dict[str, Any], ctx: BridgeConte
                     },
                 }
             )
+        if cap_descs:
+            action_descs.append(f"{dev_label}: " + "; ".join(cap_descs))
         out.append({"id": dev_id, "capabilities": caps_out})
     LOGGER.info("УДЯ action: %d описаний", len(action_descs))
     if action_descs and _requests_log is not None:
