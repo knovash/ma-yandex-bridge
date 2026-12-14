@@ -96,6 +96,15 @@ except ImportError:  # standalone-загрузка по файлу
 
 LOGGER = logging.getLogger(__name__)
 
+# журнал действий (УДЯ-события); харнессы без sys.path — None
+try:
+    from . import requests_log as _requests_log
+except ImportError:
+    try:
+        import requests_log as _requests_log  # type: ignore[no-redef]
+    except ImportError:
+        _requests_log = None  # type: ignore[no-redef]
+
 
 def _alice_id_for_room(ctx, room: str) -> str | None:
     """alice-id станции, привязанной к комнате (RAW-ключ alice_rooms — карта
@@ -382,6 +391,7 @@ async def _action(request_id: str | None, body: dict[str, Any], ctx: BridgeConte
     out: list[dict[str, Any]] = []
     cmds: list = []
     action_map = ctx.action_devices()
+    action_descs: list[str] = []
     for dev in (body.get("payload") or {}).get("devices") or []:
         dev_id = dev.get("id")
         room = ctx.room_by_device_id(dev_id)
@@ -390,6 +400,8 @@ async def _action(request_id: str | None, body: dict[str, Any], ctx: BridgeConte
             hit = action_map.get(dev_id)
             if hit is not None:
                 room, button = hit
+        dev_label = room or (f"кнопка «{button}»" if button else (dev_id or "?"))
+        cap_descs: list[str] = []
         caps_out = []
         for cap in dev.get("capabilities") or []:
             cap_type = cap.get("type")
@@ -430,6 +442,11 @@ async def _action(request_id: str | None, body: dict[str, Any], ctx: BridgeConte
                 cmds.append(ctx.do_command(room, "pause", value, relative))
             else:
                 unsupported = True
+            cap_descs.append(
+                f"{button or (instance or cap_type)}="
+                + ("-" if value is None else str(value))
+                + (" (не поддержано)" if unsupported else "")
+            )
 
             if unsupported:
                 # как sa_client для неподдерживаемого: NOT_SUPPORTED_IN_CURRENT_MODE
@@ -466,6 +483,12 @@ async def _action(request_id: str | None, body: dict[str, Any], ctx: BridgeConte
                 }
             )
         out.append({"id": dev_id, "capabilities": caps_out})
+    if action_descs and _requests_log is not None:
+        try:
+            _requests_log.log_event("udya", "; ".join(action_descs)[:220])
+        except Exception as exc:  # noqa: BLE001 — журнал не ломает УДЯ
+            LOGGER.debug("udya log failed: %s", exc)
+
     if cmds:
         # ответ УДЯ уже построен — команды выполняем после отправки (фон)
         task = asyncio.create_task(_run_deferred(ctx, cmds))
