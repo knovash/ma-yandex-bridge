@@ -472,6 +472,11 @@ async def handle_alice(envelope: dict[str, Any], ctx) -> dict[str, Any]:
         text = FALLBACK_TEXT
     if want_log:
         requests_log.log_result(text)
+    room = _load_alice_rooms(ctx).get(str(alice_id or ""), "—")
+    try:
+        requests_log.log_event("razdva", f"[{room}] {cmd_l}", text)
+    except Exception:  # noqa: BLE001 — журнал не ломает навык
+        pass
     LOGGER.info("alice ANSWER: %s", text)
     return {
         "correlationId": correlation_id,

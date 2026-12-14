@@ -52,6 +52,69 @@ def read_lines() -> list[str]:
         return []
 
 
+# --- журнал действий (все входящие события с меткой источника) ----------------
+
+FILE_EVENTS = Path(__file__).resolve().parent / "data" / "actions_log.txt"
+EVENT_KEEP_LINES = 600
+EVENT_TRIM_AT = 1500
+
+# источник → (значок, подпись); значки разного цвета — как просил владелец
+SOURCES: dict[str, tuple[str, str]] = {
+    "root": ("🔴", "root (станция)"),
+    "razdva": ("🔵", "Раз Два"),
+    "udya": ("🟢", "УДЯ"),
+    "tasker": ("🟠", "Tasker"),
+    "bt": ("🟡", "BT-пульт"),
+}
+UNKNOWN_SOURCE = ("⚪", "источник?")
+
+
+def log_event(source: str, text: str, result: str = "") -> None:
+    """Записать входящее действие: значок источника + описание → результат."""
+    emoji, label = SOURCES.get(str(source or ""), UNKNOWN_SOURCE)
+    line = f"{emoji} [{label}] {str(text or '').strip()}"
+    res = str(result or "").strip().replace("\n", " ")
+    if res:
+        line += f" → {res[:160]}"
+    try:
+        FILE_EVENTS.parent.mkdir(parents=True, exist_ok=True)
+        with FILE_EVENTS.open("a", encoding="utf-8") as f:
+            f.write(datetime.now().strftime(TIME_FMT) + " " + line + "\n")
+        _trim_events()
+    except Exception as exc:  # noqa: BLE001 — журнал не ломает команду
+        LOGGER.warning("actions_log write failed: %s", exc)
+
+
+def read_events(limit: int = 200) -> list[str]:
+    """Последние limit строк журнала действий (новые сверху)."""
+    try:
+        lines = [
+            ln for ln in FILE_EVENTS.read_text(encoding="utf-8").splitlines() if ln.strip()
+        ]
+    except OSError:
+        return []
+    return list(reversed(lines[-limit:]))
+
+
+def clear_events() -> None:
+    """Очистить журнал действий (кнопка на /requests)."""
+    try:
+        FILE_EVENTS.unlink(missing_ok=True)
+    except OSError as exc:
+        LOGGER.warning("actions_log clear failed: %s", exc)
+
+
+def _trim_events() -> None:
+    try:
+        lines = FILE_EVENTS.read_text(encoding="utf-8").splitlines()
+        if len(lines) > EVENT_TRIM_AT:
+            FILE_EVENTS.write_text(
+                "\n".join(lines[-EVENT_KEEP_LINES:]) + "\n", encoding="utf-8"
+            )
+    except OSError as exc:
+        LOGGER.warning("actions_log trim failed: %s", exc)
+
+
 def _trim() -> None:
     try:
         lines = FILE.read_text(encoding="utf-8").splitlines()

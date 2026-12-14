@@ -318,6 +318,7 @@ class PhraseServer:
         app.router.add_post("/piper_on", self._handle_piper_on)
         app.router.add_get("/ya_cookies", self._handle_ya_cookies)
         app.router.add_get("/requests", self._handle_requests)
+        app.router.add_post("/requests_clear", self._handle_requests_clear)
         app.router.add_get("/razdva", self._handle_razdva)
         app.router.add_post("/razdva_share", self._handle_razdva_share)
         self._runner = web.AppRunner(app)
@@ -358,6 +359,16 @@ class PhraseServer:
             LOGGER.exception("phrase /cmd failed")
             text = f"ERROR phrase handler: {exc}"
         LOGGER.info("/cmd %s → %s", request.query_string, text.splitlines()[0][:120])
+        action = (params.get("action") or "").strip()
+        if action:
+            try:
+                requests_log.log_event(
+                    self._cmd_source(action, request.remote),
+                    f"/cmd {action} {params.get('room') or ''}".strip(),
+                    text.splitlines()[0][:160] if text else "",
+                )
+            except Exception as exc:  # noqa: BLE001 — журнал не ломает команду
+                LOGGER.debug("action log failed: %s", exc)
         if not text.startswith("ERROR"):
             # колбэк Tasker на обновление виджетов (SettingsTasker: после
             # каждого действия); ошибка/таймаут Tasker не влияет на ответ
@@ -913,6 +924,36 @@ class PhraseServer:
             report = f"ERROR: {exc}"
         return web.Response(text=report, content_type="text/plain")
 
+    def _cmd_source(self, action: str, peer: str | None) -> str:
+        """Источник /cmd для журнала действий: root (станция) / bt (пульт) /
+        tasker (RAW tasker_ip) / other. next/prev со станции помечаются root —
+        URL лок.команд и BT-пульта неотличим."""
+        if not action:
+            return "other"
+        peer = (peer or "").strip()
+        provider = getattr(self.ctx, "provider", None)
+        station_ips: set[str] = set()
+        try:
+            root = stations_mod.parse_stations_root(
+                self.ctx.provider.stations_raw()
+            )
+            for st in root.get("stations") or []:
+                if st.get("ip"):
+                    station_ips.add(str(st["ip"]))
+        except Exception:  # noqa: BLE001 — хранилище недоступно
+            station_ips = set()
+        if peer in station_ips:
+            return "bt" if action in BT_REMOTE_ACTIONS else "root"
+        try:
+            raw_ip = str(self.ctx.mass.config.get_raw_provider_config_value(
+                provider.instance_id, "tasker_ip"
+            ) or "").strip()
+            if peer and peer == raw_ip:
+                return "tasker"
+        except Exception:  # noqa: BLE001
+            pass
+        return "other"
+
     async def _handle_tts_file(self, request: web.Request) -> web.Response:
         """GET /tts/<имя>.wav — отдача wav-файла синтеза Piper (станция качает
         и играет; только имена файлов из каталога data/tts)."""
@@ -1151,25 +1192,47 @@ class PhraseServer:
         )
 
     async def _handle_requests(self, request: web.Request) -> web.Response:
-        """GET /requests — «Голосовые запросы»: журнал поисковых фраз
-        «включи …» (порт PageRequests sa_client; data/search_requests.txt)."""
+        """GET /requests — журнал всех входящих действий (значки источников)
+        + история поисковых фраз «включи …» (PageRequests sa_client)."""
+        events = requests_log.read_events(200)
+        ev_rows = "".join(
+            f"<p style=\"margin:0\">{html_mod.escape(ln)}</p>" for ln in events
+        )
         lines = requests_log.read_lines()
         rows = "".join(
             f"<p style=\"margin:0\">{html_mod.escape(ln)}</p>" for ln in lines
         )
+        legend = (
+            "🔴 root (станция) · 🔵 Раз Два (навык) · 🟢 УДЯ · 🟠 Tasker · "
+            "🟡 BT-пульт · ⚪ не опознано"
+        )
         inner = (
+            "<fieldset><legend><b>Журнал действий (все входящие)</b></legend>"
+            f"<p style=\"margin:0\"><small>{legend}</small></p>"
+            "<div style=\"font-family:monospace\">"
+            + (ev_rows or "— пока пусто —")
+            + "</div>"
+            "<form method='POST' action='/requests_clear' style='margin-top:6px'>"
+            "<button class='btn-s'>Очистить журнал действий</button></form>"
+            "</fieldset>"
             "<fieldset><legend><b>История запросов «включи …»</b></legend>"
             "<div style=\"font-family:monospace\">"
             + (rows or "— пока пусто —")
             + "</div></fieldset>"
             "<p><small>Журнал поисковых фраз со станций и из навыка «раз два»: "
             "«спотифай …», «включи альбом/трек/плейлист/радио …», «избранное …». "
-            "Файл: data/search_requests.txt (последние 300 строк).</small></p>"
+            "Файлы: data/actions_log.txt (действия, 600 строк), "
+            "data/search_requests.txt (запросы, 300 строк).</small></p>"
         )
         return web.Response(
-            text=_page_shell("/requests", "Голосовые запросы", inner),
+            text=_page_shell("/requests", "Журнал действий", inner),
             content_type="text/html",
         )
+
+    async def _handle_requests_clear(self, request: web.Request) -> web.Response:
+        """POST /requests_clear — очистить журнал действий."""
+        requests_log.clear_events()
+        raise web.HTTPFound("/requests")
 
     async def _handle_razdva(self, request: web.Request,
                              share_skill_id: str | None = None,
@@ -2286,6 +2349,9 @@ async def _spotify_link_text(ctx, params: dict) -> str:
 
 # --- Tasker: настройки виджетов и колбэк обновления (порт SettingsTasker +
 # Tasker.sendRequestToTaskerRunRefreshAsync sa_client) ------------------------
+
+# действия, которые шлёт BT-пульт (btrcv) — отличить от лок.команд станции
+BT_REMOTE_ACTIONS: tuple[str, ...] = ("play_pause", "vol_up", "vol_dn")
 
 TASKER_DEFAULTS = {
     "tasker_refresh": "true",           # TASKER_TOGGLE_REFRESH (в java по умолчанию вкл)
