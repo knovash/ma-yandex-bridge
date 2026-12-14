@@ -54,6 +54,16 @@ fi
 echo '--- py_compile'
 docker exec "$C" /app/venv/bin/python -m py_compile "$DEST/yandex_bridge/__init__.py"
 
+# Piper TTS (локальный синтез озвучки): если на хосте есть /opt/piper
+# (бинарник + voices/*.onnx) — копируем в контейнер (/app/piper), чтобы мост
+# видел их изнутри. Отсутствует — фолбэк Piper просто не активен.
+if [ -x /opt/piper/piper/piper ] && [ -f /opt/piper/voices/ru_RU-irina-medium.onnx ]; then
+  docker exec "$C" mkdir -p /app/piper/voices
+  tar -C /opt/piper -cf - piper voices 2>/dev/null | \
+    docker exec -i "$C" tar xf - -C /app/piper
+  echo "Piper: /opt/piper → $C:/app/piper скопирован"
+fi
+
 if [ "${1:-}" != "--no-restart" ]; then
   echo '--- рестарт'
   docker restart "$C"
