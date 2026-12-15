@@ -563,7 +563,7 @@ def test_switch_source_idle_player_queue_playing() -> None:
     q.state = "playing"
     mass.player_queues.queue = q
     text = asyncio.run(handle_phrase(ctx, {"action": "switch_here", "room": "Душ"}))
-    assert text == "MA: перенёс воспроизведение из «Веранда» в «Душ»"
+    assert text == "MA: перенёс воспроизведение из «Radiotechnika» в «Душ»"
     assert mass.player_queues.transfers == [("p3", "p1", None)]
 
 
@@ -579,7 +579,7 @@ def test_switch_source_stuck_idle_with_queue() -> None:
     ctx.provider._collect_rooms = lambda: {"Душ": "p1", "Веранда": "p3"}
     mass.player_queues.queue = _FakeQueue(_FakeQueueItem("Кино", uri="file://kino"))
     text = asyncio.run(handle_phrase(ctx, {"action": "switch_here", "room": "Душ"}))
-    assert text == "MA: перенёс воспроизведение из «Веранда» в «Душ»"
+    assert text == "MA: перенёс воспроизведение из «Smart TV Pro» в «Душ»"
     assert mass.player_queues.transfers == [("p3", "p1", None)]
     assert mass.players.play_calls == ["p1"]
 
@@ -650,7 +650,7 @@ def test_switch_room_transfers_playing() -> None:
     text = asyncio.run(handle_phrase(_ctx(mass), {
         "action": "switch_room", "room": "Душ", "value": "Гараж",
     }))
-    assert text == "MA: перенёс воспроизведение из «Душ» в «Гараж»"
+    assert text == "MA: перенёс воспроизведение из «Душ-спикер» в «Гараж»"
     assert mass.player_queues.transfers == [("p1", "p2", None)]
 
 
@@ -673,7 +673,7 @@ def test_switch_here_transfers_from_playing_other() -> None:
     text = asyncio.run(handle_phrase(_ctx(mass), {
         "action": "switch_here", "room": "Душ",
     }))
-    assert text == "MA: перенёс воспроизведение из «Гараж» в «Душ»"
+    assert text == "MA: перенёс воспроизведение из «Гараж-спикер» в «Душ»"
     assert mass.player_queues.transfers == [("p2", "p1", None)]
 
 
@@ -690,7 +690,7 @@ def test_switch_here_radio_queue_transfer_no_queueempty() -> None:
     text = asyncio.run(handle_phrase(_ctx(mass), {
         "action": "switch_here", "room": "Душ",
     }))
-    assert text == "MA: перенёс воспроизведение из «Гараж» в «Душ»"
+    assert text == "MA: перенёс воспроизведение из «Гараж-спикер» в «Душ»"
     assert mass.player_queues.transfers == [("p2", "p1", None)]
 
 

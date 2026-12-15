@@ -274,22 +274,26 @@ async def switch_here(mass, ctx, target_room: str) -> str:
         return f"ERROR ma transfer: комната не найдена (room={target_room})"
     src_room = src_pid = None
     src_stopped: tuple[str, str] | None = None
-    # источник с очередью, но БЕЗ состояния playing: UPnP/WiiM-плееры
-    # (Smart TV Pro, Radiotechnika) застревают в playback_state=idle и
-    # queue.state=idle, хотя аудио реально идёт (кейс владельца 15.12)
+    # источник ищется по ВСЕМ доступным плеерам, а не только по комнатам:
+    # Smart TV Pro без привязки к комнате (кейс владельца 15.12) выпадал
+    # из скана. UPnP/WiiM застревают в idle+idle — при наличии current_item
+    # в очереди такой плеер тоже источник (аудио реально идёт).
     parts = []
-    for room in ctx.rooms:
-        pid = ctx.resolve_player_id(room)
-        if not pid:
-            parts.append(f"{room}=no-pid")
-            continue
+    seen_names: set[str] = set()
+    for pl in mass.players.all_players():
+        pid = str(pl.player_id)
+        pname = str(getattr(pl, "name", "") or pid)
         if pid == target_pid:
-            parts.append(f"{room}={pid}:target")
+            parts.append(f"{pname}={pid}:target")
             continue
+        if not getattr(pl, "available", True):
+            parts.append(f"{pname}={pid}:unavailable")
+            continue
+        name_key = pname.strip().lower()
+        if name_key in seen_names:
+            continue  # дубль того же устройства (основной + протокол spb_)
+        seen_names.add(name_key)
         st = player_state(mass, pid)
-        if not st.get("available", True):
-            parts.append(f"{room}={pid}:unavailable")
-            continue
         eff = _is_effectively_playing(mass, pid)
         has_cur = False
         try:
@@ -298,15 +302,15 @@ async def switch_here(mass, ctx, target_room: str) -> str:
         except Exception:  # noqa: BLE001
             pass
         parts.append(
-            f"{room}={pid}:{'PLAYING*' if eff else st.get('playback', 'idle')}"
+            f"{pname}={pid}:{'PLAYING*' if eff else st.get('playback', 'idle')}"
             f"{'+q' if has_cur and not eff else ''}"
         )
         if eff and src_pid is None:
-            src_room, src_pid = room, pid
+            src_room, src_pid = pname, pid
         elif has_cur and src_stopped is None:
-            src_stopped = (room, pid)
+            src_stopped = (pname, pid)
     LOGGER.info(
-        "switch_here scan: target=%r -> %s; rooms: %s",
+        "switch_here scan: target=%r -> %s; players: %s",
         target_room,
         target_pid,
         "; ".join(parts),
