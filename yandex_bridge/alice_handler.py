@@ -74,6 +74,9 @@ FALLBACK_TEXT = "произошла ошибка, попробуйте позж�
 # невпопад). Ответ уходит сразу, поиск/включение — фоновой задачей (владелец:
 # «давай сразу отдавать короткий ответ „включаю Spotify“, не дожидаясь»).
 BG_SEARCH_TEXT = "включаю Spotify"
+# диск/найди/файл — поиск по файлам на дисках: свой мгновенный ответ
+# (владелец 15.12: «ответ должен быть „включаю файлы с диска“»)
+BG_FIND_TEXT = "включаю файлы с диска"
 
 
 def _spawn_bg_search(coro) -> None:
@@ -415,7 +418,7 @@ async def process_command(ctx, alice_id: str | None, command: str | None) -> str
             mass, pid, cmd,
             default_media="track" if "файл" in cmd else "artist",
         ))
-        return BG_SEARCH_TEXT
+        return BG_FIND_TEXT
 
     if cmd.startswith(("включи", "включить")):
         query = _VKL_RE.sub("", cmd, count=1).strip()

@@ -469,7 +469,9 @@ def test_play_artist_find_prefix() -> None:
     ctx = _ctx(mass)
     asyncio.run(handle_alice(_envelope("это комната Душ"), ctx))
     resp = _run_with_bg(handle_alice(_envelope("найди Depeche Mode"), ctx))
-    assert resp["response"]["text"] == "включаю Spotify"
+    assert resp["response"]["text"] == "включаю файлы с диска", (
+        "найди/диск — поиск по файлам: свой мгновенный ответ"
+    )
     assert mass.player_queues.played == [("p1", "spotify://artist/dm")]
     providers = (mass.music.last_search_kwargs or {}).get("providers") or []
     assert set(providers) == {"filesystem_local", "filesystem_smb", "filesystem_nfs"}, (
@@ -616,7 +618,7 @@ def test_play_find_file_on_disk() -> None:
     ctx = _ctx(mass)
     asyncio.run(handle_alice(_envelope("это комната Душ"), ctx))
     resp = _run_with_bg(handle_alice(_envelope("найди файл на диске demo.mp3"), ctx))
-    assert resp["response"]["text"] == "включаю Spotify"
+    assert resp["response"]["text"] == "включаю файлы с диска"
     assert mass.player_queues.played == [("p1", "filesystem_local/track/1")]
 
 
