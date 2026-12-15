@@ -281,6 +281,16 @@ async def switch_here(mass, ctx, target_room: str) -> str:
         if st["playback"] == "playing" and st.get("available", True):
             src_room, src_pid = room, pid
             break
+    LOGGER.info(
+        "switch_here scan: target=%r -> %s; rooms: %s",
+        target_room,
+        target_pid,
+        "; ".join(
+            f"{room}={ctx.resolve_player_id(room)}:"
+            f"{player_state(mass, ctx.resolve_player_id(room)).get('playback') if ctx.resolve_player_id(room) else 'no-pid'}"
+            for room in ctx.rooms
+        ),
+    )
     if src_pid is None:
         return "MA: сейчас ничего не играет — переключать нечего"
     await timevol_mod.apply_for_player(ctx, target_pid)
