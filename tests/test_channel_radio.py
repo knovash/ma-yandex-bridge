@@ -475,7 +475,9 @@ class _FakeShortcutsMusic(_FakeServerMusic):
 
 class _FakeFavAuthUser:
     role_value = "admin"
-    preferences = {"sidebar.shortcuts": ["library://radio/1", "library://radio/2"]}
+    # 11 закладок: целевая станция ЗА пределами лимита каналов 1..9
+    # (кейс владельца 15.12: deep space = #11, не находилась при limit=9)
+    preferences = {"sidebar.shortcuts": [f"library://radio/{i}" for i in range(1, 12)]}
 
     @property
     def role(self):
@@ -497,8 +499,9 @@ def test_favorite_name_play_shortcuts_source() -> None:
     Избранном пусто — без ветки shortcuts ответ был «не найдено»)."""
     _install_models_stub()
     items = {
-        "library://radio/1": _FakeRadio("SomaFM: Groove Salad", "somafm://radio/groovesalad"),
-        "library://radio/2": _FakeRadio("SomaFM: Deep Space One", "somafm://radio/deepspaceone"),
+        **{f"library://radio/{i}": _FakeRadio(f"Filler {i}", f"somafm://radio/filler{i}")
+           for i in range(1, 11)},
+        "library://radio/11": _FakeRadio("SomaFM: Deep Space One", "somafm://radio/deepspaceone"),
     }
     mass = _FakeMass({"p1": _FakePlayer("p1")}, [])
     mass.music = _FakeShortcutsMusic(items)

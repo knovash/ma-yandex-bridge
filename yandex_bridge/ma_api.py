@@ -862,7 +862,9 @@ async def favorite_name_play(
         return "ERROR ma favorites: пустой запрос"
     if source == "shortcuts":
         try:
-            for it in await sidebar_shortcuts(mass, limit=9):
+            # НЕ limit=9 (это лимит каналов УДЯ): в закладках пользователя
+            # может быть 15+ станций, «deep space» была #11 и не находилась
+            for it in await sidebar_shortcuts(mass, limit=99):
                 if it is None:
                     continue  # дыра от несолвшегося URI
                 nm = _item_text(it)
