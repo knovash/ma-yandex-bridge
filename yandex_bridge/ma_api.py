@@ -17,6 +17,7 @@ self.mass.players.* (вместо WS-клиента MaClient из sa_client).
 from __future__ import annotations
 
 import asyncio
+import difflib
 import logging
 import re
 from typing import TYPE_CHECKING
@@ -846,6 +847,48 @@ async def radio_search_play(mass: MusicAssistant, player_id: str, query: str) ->
     return f"Включаю радио «{name}»"
 
 
+# транслит RU→EN для матчинга имён («дабстеп» → dubstep)
+_RU_TRANS = str.maketrans({
+    "а": "a", "б": "b", "в": "v", "г": "g", "д": "d", "е": "e", "ё": "e",
+    "ж": "zh", "з": "z", "и": "i", "й": "y", "к": "k", "л": "l", "м": "m",
+    "н": "n", "о": "o", "п": "p", "р": "r", "с": "s", "т": "t", "у": "u",
+    "ф": "f", "х": "h", "ц": "ts", "ч": "ch", "ш": "sh", "щ": "sch",
+    "ъ": "", "ы": "y", "ь": "", "э": "e", "ю": "yu", "я": "ya",
+})
+
+
+def _fav_squeeze(s: str) -> str:
+    """lower + транслит + только латинские буквы/цифры («SF 10-33» → sf1033)."""
+    return re.sub(r"[^a-z0-9]", "", s.lower().translate(_RU_TRANS))
+
+
+def _fav_match(query: str, name: str) -> bool:
+    """Матч запроса с именем избранного (владелец 15.12: не по всем названиям).
+
+    1) точная подстрока нормализованных строк (пробелы/дефисы выброшены,
+       кириллица транслитом): «vapor waves»→vaporwaves, «10 33»→1033 ⊂ sf1033;
+    2) иначе фаззи: скользящее окно ±1 символ по имени, difflib ≥0.8 —
+       оговорки («groovy salad» → groove salad; «дабстеп» → dub step).
+    Короткие запросы (<5 симв.) — только подстрока, без фаззи.
+    """
+    sq, sn = _fav_squeeze(query), _fav_squeeze(name)
+    if not sq:
+        return False
+    if sq in sn:
+        return True
+    if len(sq) < 5:
+        return False
+    best = 0.0
+    for w in (len(sq) - 1, len(sq), len(sq) + 1):
+        if w < 5:
+            continue
+        for i in range(max(1, len(sn) - w + 1)):
+            r = difflib.SequenceMatcher(None, sq, sn[i:i + w]).ratio()
+            if r > best:
+                best = r
+    return best >= 0.8
+
+
 def _bg_play_media(mass: MusicAssistant, player_id: str, uri: str, nm: str) -> None:
     """Включение в фоне: ответ (имя из избранного) уходит СРАЗУ, не дожидаясь
     старта потока — AirPlay-старт занимает 5..9 с, Яндекс/навык не ждут
@@ -884,11 +927,11 @@ async def favorite_name_play(
                 if it is None:
                     continue  # дыра от несолвшегося URI
                 nm = _item_text(it)
-                if nm and q in nm.lower():
+                if nm and _fav_match(query, nm):
                     uri = getattr(it, "uri", "") or ""
                     if not uri:
                         continue
-                        LOGGER.info(
+                    LOGGER.info(
                         "MA favorites[shortcuts]: «%s» → %s (%s) — включаю в фоне",
                         query, nm, uri,
                     )
@@ -918,7 +961,7 @@ async def favorite_name_play(
             continue
         for it in items:
             nm = _item_text(it)
-            if nm and q in nm.lower():
+            if nm and _fav_match(query, nm):
                 uri = getattr(it, "uri", "") or ""
                 if not uri:
                     continue

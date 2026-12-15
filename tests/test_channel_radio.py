@@ -527,7 +527,49 @@ def test_favorite_name_play_shortcuts_source() -> None:
     assert mass.player_queues.played == [("p1", "somafm://radio/deepspaceone")]
 
 
+def test_favorite_name_play_fuzzy_matching() -> None:
+    """Матчинг избранного (кейсы владельца 15.12, все 4 промаха): слитное имя
+    («vapor waves»→Vaporwaves), дефис («10 33»→SF 10-33), оговорка
+    («groovy salad»→Groove Salad, фаззи), кириллица («дабстеп»→Dub Step
+    Beyond, транслит+фаззи). Плюс анти-кейс без ложного срабатывания."""
+    _install_models_stub()
+    items = {
+        "library://radio/1": _FakeRadio("SomaFM: Vaporwaves", "somafm://radio/vaporwaves"),
+        "library://radio/2": _FakeRadio("SomaFM: SF 10-33", "somafm://radio/sf1033"),
+        "library://radio/3": _FakeRadio("SomaFM: Groove Salad", "somafm://radio/groovesalad"),
+        "library://radio/4": _FakeRadio("SomaFM: Dub Step Beyond", "somafm://radio/dubstep"),
+    }
+    for query, expected_name, expected_uri in (
+        ("vapor waves", "SomaFM: Vaporwaves", "somafm://radio/vaporwaves"),
+        ("10 33", "SomaFM: SF 10-33", "somafm://radio/sf1033"),
+        ("groovy salad", "SomaFM: Groove Salad", "somafm://radio/groovesalad"),
+        ("дабстеп", "SomaFM: Dub Step Beyond", "somafm://radio/dubstep"),
+    ):
+        mass = _FakeMass({"p1": _FakePlayer("p1")}, [])
+        mass.music = _FakeShortcutsMusic(items)
+        mass.webserver = _FakeFavWebserver()
+
+        async def _flow(q=query):
+            text = await ma_api.favorite_name_play(mass, "p1", q, source="shortcuts")
+            pending = [t for t in asyncio.all_tasks() if t is not asyncio.current_task()]
+            if pending:
+                await asyncio.gather(*pending)
+            return text
+
+        assert asyncio.run(_flow()) == expected_name, query
+        assert mass.player_queues.played == [("p1", expected_uri)], query
+
+    # анти-кейс: нерелевантный запрос — ничего не играет
+    mass = _FakeMass({"p1": _FakePlayer("p1")}, [])
+    mass.music = _FakeShortcutsMusic(items)
+    mass.webserver = _FakeFavWebserver()
+    text = asyncio.run(ma_api.favorite_name_play(mass, "p1", "свари суп", source="shortcuts"))
+    assert "не найдено" in text
+    assert mass.player_queues.played == []
+
+
 if __name__ == "__main__":
+    test_favorite_name_play_fuzzy_matching()
     test_favorite_name_play_shortcuts_source()
     test_favorite_name_play_radio_server_mode()
     test_channel_plays_nth_favorite()
