@@ -257,16 +257,17 @@ async def switch_here(mass, ctx, target_room: str) -> str:
     """
     target_pid = ctx.resolve_player_id(target_room) if target_room else None
     if not target_pid:
-        # Y может быть именем плеера (колонки) или неточной комнатой
-        wanted = (target_room or "").strip().lower()
+        # Y может быть именем плеера (колонки) или неточной комнатой —
+        # матчинг как в избранном: транслит + без пунктуации + фаззи
+        wanted = (target_room or "").strip()
         if wanted:
             for room in ctx.rooms:
-                if wanted in room.lower() or room.lower() in wanted:
+                if _fav_match(wanted, room):
                     target_pid = ctx.rooms[room]
                     break
         if not target_pid:
             for pl in mass.players.all_players():
-                if getattr(pl, "available", True) and wanted in (pl.name or "").strip().lower():
+                if getattr(pl, "available", True) and _fav_match(wanted, pl.name or ""):
                     target_pid = pl.player_id
                     break
     if not target_pid:

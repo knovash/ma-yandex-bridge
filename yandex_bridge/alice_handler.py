@@ -119,15 +119,44 @@ def _find_value(node: Any, key: str) -> str | None:
 
 
 def _nearest(target: str | None, candidates: list[str], cutoff: float = 0.55) -> str | None:
-    """Ближайшее имя без учёта регистра (difflib; в sa_client — Levenstein)."""
-    wanted = (target or "").strip().strip('"').lower()
+    """Ближайшее имя: транслит RU→EN + без пунктуации + подстрока/фаззи.
+
+    Как матчинг избранного в ma_api (владелец 15.12: «радиотехника» не
+    находила плеер Radiotechnika — кириллица против латиницы). Скор:
+    подстрока = 1.0, иначе лучшее скользящее окно difflib; порог 0.8.
+    cutoff сохранён в сигнатуре для совместимости, не используется.
+    """
+    wanted = (target or "").strip().strip('"')
     if not wanted:
         return None
-    by_lower: dict[str, str] = {}
+    sq = ma_api._fav_squeeze(wanted)
+    if not sq:
+        return None
+    best_name, best_score = None, 0.0
+    seen: set[str] = set()
     for candidate in candidates:
-        by_lower.setdefault(str(candidate).strip().lower(), str(candidate).strip())
-    match = difflib.get_close_matches(wanted, list(by_lower), n=1, cutoff=cutoff)
-    return by_lower[match[0]] if match else None
+        cand = str(candidate).strip()
+        key = cand.lower()
+        if key in seen:
+            continue
+        seen.add(key)
+        sn = ma_api._fav_squeeze(cand)
+        if not sn:
+            continue
+        score = 1.0 if sq in sn else 0.0
+        if score < 1.0 and len(sq) >= 5:
+            best = 0.0
+            for w in (len(sq) - 1, len(sq), len(sq) + 1):
+                if w < 5:
+                    continue
+                for i in range(max(1, len(sn) - w + 1)):
+                    r = difflib.SequenceMatcher(None, sq, sn[i:i + w]).ratio()
+                    if r > best:
+                        best = r
+            score = best
+        if score > best_score:
+            best_name, best_score = cand, score
+    return best_name if best_score >= 0.8 else None
 
 
 def _player_rows(ctx) -> list[tuple[str, str]]:

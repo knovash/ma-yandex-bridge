@@ -352,6 +352,20 @@ def test_select_speaker_in_room() -> None:
     assert ctx.provider.room_calls == [("p2", "Душ")]
 
 
+def test_select_speaker_translit() -> None:
+    """«выбери колонку радиотехника» → плеер Radiotechnika: кириллица против
+    латиницы (транслит + фаззи; кейс владельца 15.12 — было «нет такой
+    колонки», хотя плеер в MA есть)."""
+    mass = _FakeMass(
+        [_FakePlayer("p1", "Душ-спикер"), _FakePlayer("p2", "Radiotechnika")]
+    )
+    ctx = _ctx(mass)
+    asyncio.run(handle_alice(_envelope("это комната Душ"), ctx))
+    resp = asyncio.run(handle_alice(_envelope("выбери колонку радиотехника"), ctx))
+    assert resp["response"]["text"] == "в комнате Душ выбрана колонка Radiotechnika"
+    assert ctx.provider.room_calls == [("p2", "Душ")]
+
+
 def test_alice_vkluchi_muzyku_bound() -> None:
     """«включи музыку» на привязанной станции = turnOnMusic (on=True):
     своя очередь есть → обычный play, озвучка — «включаю»."""
