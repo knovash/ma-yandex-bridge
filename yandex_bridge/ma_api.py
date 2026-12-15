@@ -246,43 +246,29 @@ async def play_or_first_favorite(
 
 
 async def switch_here(mass, ctx, target_room: str) -> str:
-    """«Переключи сюда» v2 — паритет switchToHere sa_client.
-
-    1) Целевой плеер ИГРАЕТ → выйти из группы (unsync-эквивалент) и
-       остановить все остальные играющие.
-    2) Целевой не играет, играет ДРУГОЙ → transfer_queue(src → цель,
-       auto_play=False — MA иначе бросает QueueEmpty на радио-очередях),
-       затем play цели; если после переноса цель пуста (радио) — играть
-       uri текущего элемента источника.
-    3) Никто не играет → play_or_first_favorite (своя очередь, пустая →
-       первое из избранного). Перед стартом цели — пресет
-       «Время-Громкость» (wake). Ответ — текст для журнала/озвучки.
-    Spotify с телефона — В БЭКЛОГЕ (не реализовано; нужен Spotify OAuth в
-    мосте, как switchToHere sa_client). Без играющих MA-плееров команда
-    просто включает целевой.
+    """«Переключи сюда»/«переключи музыку в X» v3 (спецификация 2026-12-14):
+    ПРОСТО transfer_queue(играющий источник → цель, auto_play=None) —
+    MA сам решает: источник играл → продолжить на цели. Время-громкость
+    цели применяется перед переносом (окно из настроек). Нет играющего
+    источника → «сейчас ничего не играет — переключать нечего».
+    target_room — комната ИЛИ имя плеера (колонки).
     """
     target_pid = ctx.resolve_player_id(target_room) if target_room else None
     if not target_pid:
+        # Y может быть именем плеера (колонки) или неточной комнатой
+        wanted = (target_room or "").strip().lower()
+        if wanted:
+            for room in ctx.rooms:
+                if wanted in room.lower() or room.lower() in wanted:
+                    target_pid = ctx.rooms[room]
+                    break
+        if not target_pid:
+            for pl in mass.players.all_players():
+                if getattr(pl, "available", True) and wanted in (pl.name or "").strip().lower():
+                    target_pid = pl.player_id
+                    break
+    if not target_pid:
         return f"ERROR ma transfer: комната не найдена (room={target_room})"
-    target_st = player_state(mass, target_pid)
-    if target_st["playback"] == "playing":
-        # 1) цель играет: выйти из группы (unsync-эквивалент) и стоп остальных
-        pl_self = mass.players.get_player(target_pid)
-        if pl_self is not None and getattr(pl_self, "synced_to", None):
-            await ungroup(mass, target_pid)
-        stopped = []
-        for pl in mass.players.all_players():
-            if pl.player_id == target_pid:
-                continue
-            st = player_state(mass, pl.player_id)
-            if st["playback"] == "playing" and st.get("available", True):
-                try:
-                    await mass.players.cmd_stop(pl.player_id)
-                    stopped.append(getattr(pl, "name", None) or pl.player_id)
-                except Exception:  # noqa: BLE001
-                    pass
-        return ("MA: остальные остановлены (" + ", ".join(stopped) + ")") if stopped else "MA: играет здесь"
-    # 2) играющий другой → перенос очереди сюда (с позицией воспроизведения)
     src_room = src_pid = None
     for room in ctx.rooms:
         pid = ctx.resolve_player_id(room)
@@ -292,40 +278,11 @@ async def switch_here(mass, ctx, target_room: str) -> str:
         if st["playback"] == "playing" and st.get("available", True):
             src_room, src_pid = room, pid
             break
-    if src_pid:
-        await timevol_mod.apply_for_player(ctx, target_pid)
-        try:
-            await mass.player_queues.transfer_queue(src_pid, target_pid, False)
-        except Exception as exc:  # noqa: BLE001
-            LOGGER.warning("transfer_queue(%s → %s) failed: %s", src_pid, target_pid, exc)
-            return f"ERROR ma transfer: {exc}"
-        # радио-кейс: перенос мог оказаться пустым (радио-очередь без items) —
-        # fallback: uri текущего элемента источника
-        try:
-            tq = mass.player_queues.get_active_queue(target_pid)
-            if not queue_has_items(tq):
-                sq = mass.player_queues.get_active_queue(src_pid)
-                cur = getattr(sq, "current_item", None) if sq is not None else None
-                uri = getattr(cur, "uri", None) if cur is not None else None
-                if uri:
-                    await play_media(mass, target_pid, uri)
-        except Exception:  # noqa: BLE001
-            pass
-        await play(mass, target_pid)
-        for pl in mass.players.all_players():
-            if pl.player_id in (target_pid, src_pid):
-                continue
-            st = player_state(mass, pl.player_id)
-            if st["playback"] == "playing":
-                try:
-                    await mass.players.cmd_stop(pl.player_id)
-                except Exception:  # noqa: BLE001
-                    pass
-        return f"MA: перенёс воспроизведение из «{src_room}» в «{target_room}»"
-    # 3) никто не играет → включить целевой (время-громкость + play/favorite)
+    if src_pid is None:
+        return "MA: сейчас ничего не играет — переключать нечего"
     await timevol_mod.apply_for_player(ctx, target_pid)
-    ok = await play_or_first_favorite(mass, target_pid)
-    return "MA: играем" if ok else "ERROR ma play"
+    await mass.player_queues.transfer_queue(src_pid, target_pid, None)
+    return f"MA: перенёс воспроизведение из «{src_room}» в «{target_room}»"
 
 
 async def pause(mass: MusicAssistant, player_id: str) -> bool:

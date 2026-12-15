@@ -414,8 +414,8 @@ def test_separates_default_false() -> None:
 
 
 def test_separate_on_off_flow() -> None:
-    """«отдельно» → флаг p1=true (persist) + SEPARATES true,false;
-    «вместе» → флаг false. Отдельно также разгруппировывает."""
+    """«Отдельно/Вместе» удалены (2026-12-14): /cmd separate_on/off больше
+    не поддерживаются — команда отвечает «ERROR unknown action»."""
     mass = _FakeMass([
         _FakePlayer("p1", "Душ-спикер", playback="playing"),
         _FakePlayer("p2", "Гараж-спикер", playback="paused"),
@@ -423,29 +423,27 @@ def test_separate_on_off_flow() -> None:
     provider = _FakeProvider(channel_source=None, store=mass.config.store)
     ctx = _FakeCtx(mass)
     ctx.provider = provider
-    asyncio.run(handle_phrase(ctx, {"action": "separate_on", "player": "Душ"}))
-    assert json.loads(mass.config.store["separates"]) == {"p1": True}
-    raw = asyncio.run(handle_phrase(ctx, {
-        "action": "get_refresh_json", "player": "Душ", "value": "10",
-    }))
-    assert json.loads(raw)["SEPARATES"] == "true,false"
-    asyncio.run(handle_phrase(ctx, {"action": "separate_off", "player": "Душ"}))
-    raw = asyncio.run(handle_phrase(ctx, {
-        "action": "get_refresh_json", "player": "Душ", "value": "10",
-    }))
-    assert json.loads(raw)["SEPARATES"] == "false,false"
+    assert asyncio.run(handle_phrase(ctx, {"action": "separate_on", "player": "Душ"})) == (
+        "ERROR unknown action: separate_on"
+    )
+    assert asyncio.run(handle_phrase(ctx, {"action": "separate_off", "player": "Душ"})) == (
+        "ERROR unknown action: separate_off"
+    )
 
 
 def test_separate_on_by_room_and_persist_shape() -> None:
-    """room= тоже резолвится; в хранилище только имя RAW-ключа separates."""
+    """«Отдельно/Вместе» удалены (2026-12-14): /cmd separate_on по room= тоже
+    больше не поддерживается — «ERROR unknown action», persist не пишется."""
     mass = _FakeMass([
         _FakePlayer("p1", "Душ-спикер"), _FakePlayer("p2", "Гараж-спикер"),
     ])
     provider = _FakeProvider(channel_source=None, store=mass.config.store)
     ctx = _FakeCtx(mass)
     ctx.provider = provider
-    asyncio.run(handle_phrase(ctx, {"action": "separate_on", "room": "Гараж"}))
-    assert json.loads(mass.config.store["separates"]) == {"p2": True}
+    assert asyncio.run(handle_phrase(ctx, {"action": "separate_on", "room": "Гараж"})) == (
+        "ERROR unknown action: separate_on"
+    )
+    assert "separates" not in mass.config.store
 
 
 # --- страница /tasker и настройки (SettingsTasker) ---------------------------

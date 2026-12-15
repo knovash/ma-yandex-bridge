@@ -193,7 +193,7 @@ class _FakeQueues:
         self.played.append((queue_id, media))
 
     async def transfer_queue(self, source: str, target: str, auto_play=None) -> None:
-        self.transfers.append((source, target, bool(auto_play)))
+        self.transfers.append((source, target, auto_play))
 
     async def set_repeat(self, player_id: str, mode) -> None:
         self.repeats[player_id] = str(mode)
@@ -604,39 +604,35 @@ def test_switch_room_transfers_playing() -> None:
         "action": "switch_room", "room": "Душ", "value": "Гараж",
     }))
     assert text == "MA: перенёс воспроизведение из «Душ» в «Гараж»"
-    assert mass.player_queues.transfers == [("p1", "p2", False)]
-    assert mass.players.play_calls == ["p2"]
-    assert mass.players.stop_calls == []
+    assert mass.player_queues.transfers == [("p1", "p2", None)]
 
 
-def test_switch_room_no_playing_plays_target() -> None:
-    """Никто не играет → playLast-эквивалент: включить целевую комнату."""
+def test_switch_room_no_playing_noop() -> None:
+    """Никто не играет → переключать нечего (спецификация 2026-12-14)."""
     mass = _FakeMass([_FakePlayer("p1", "Душ-спикер"), _FakePlayer("p2", "Гараж-спикер")])
     text = asyncio.run(handle_phrase(_ctx(mass), {
         "action": "switch_room", "room": "Душ", "value": "Гараж",
     }))
-    assert text == "MA: играем"
+    assert text == "MA: сейчас ничего не играет — переключать нечего"
     assert mass.player_queues.transfers == []
-    assert mass.players.play_calls == ["p2"]
 
 
-def test_switch_here_target_playing_stops_others() -> None:
-    """Переключи сюда: цель играет → остальные играющие ОСТАНОВЛЕНЫ (v2)."""
+def test_switch_here_transfers_from_playing_other() -> None:
+    """Переключи сюда v3: источник = другой играющий → transfer(auto_play=None)."""
     mass = _FakeMass([
-        _FakePlayer("p1", "Душ-спикер", playback="playing"),
+        _FakePlayer("p1", "Душ-спикер"),
         _FakePlayer("p2", "Гараж-спикер", playback="playing"),
     ])
     text = asyncio.run(handle_phrase(_ctx(mass), {
         "action": "switch_here", "room": "Душ",
     }))
-    assert text == "MA: остальные остановлены (Гараж-спикер)"
-    assert mass.players.stop_calls == ["p2"]
-    assert mass.player_queues.transfers == []
+    assert text == "MA: перенёс воспроизведение из «Гараж» в «Душ»"
+    assert mass.player_queues.transfers == [("p2", "p1", None)]
 
 
-def test_switch_here_radio_queue_falls_back_to_uri() -> None:
-    """Радио-кейс v2: transfer принёс пустую цель (auto_play=False, радио без
-    items) → играть uri текущего элемента источника (без QueueEmpty)."""
+def test_switch_here_radio_queue_transfer_no_queueempty() -> None:
+    """Радио-кейс v3: transfer_queue c auto_play=None НЕ бросает QueueEmpty
+    (регрессия 14.12: «Resume queue requested but queue … is empty»)."""
     mass = _FakeMass([
         _FakePlayer("p1", "Душ-спикер"),
         _FakePlayer("p2", "Гараж-спикер", playback="playing"),
@@ -648,9 +644,7 @@ def test_switch_here_radio_queue_falls_back_to_uri() -> None:
         "action": "switch_here", "room": "Душ",
     }))
     assert text == "MA: перенёс воспроизведение из «Гараж» в «Душ»"
-    assert mass.player_queues.transfers == [("p2", "p1", False)]
-    assert mass.player_queues.played == [("p1", "somafm://radio/deepspace")]
-    assert mass.players.play_calls == ["p1"]
+    assert mass.player_queues.transfers == [("p2", "p1", None)]
 
 
 def test_unknown_action() -> None:

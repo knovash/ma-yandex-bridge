@@ -712,7 +712,7 @@ def test_buttons_page_live_toggles() -> None:
     assert " disabled" not in page
     for name in (
         "Переключи сюда", "Что играет", "Дальше", "Назад",
-        "Отдельно", "Вместе", "Повтор", "Рандом",
+        "Повтор", "Рандом",
     ):
         assert f"> {name}</label>" in page, name
     for java_key in (
@@ -720,8 +720,6 @@ def test_buttons_page_live_toggles() -> None:
         "TOGGLE_BUTTON_WHAT_PLAYS",
         "TOGGLE_BUTTON_NEXT",
         "TOGGLE_BUTTON_BACK",
-        "TOGGLE_BUTTON_SEPARATE",
-        "TOGGLE_BUTTON_TOGETHER",
         "TOGGLE_BUTTON_REPEAT",
         "TOGGLE_BUTTON_SHUFFLE",
     ):
@@ -744,7 +742,7 @@ def test_buttons_page_live_toggles() -> None:
     assert "device_toggles.png" in page
     assert "Тумблеры-Действия" in page
     # дефолты: 7 вкл (java SWITCH_HERE..SHUFFLE), 1 выкл (WHAT_PLAYS)
-    assert page.count("checked") == 7
+    assert page.count("checked") == 5
     # значения читаются из провайдера, не из константы
     provider2 = _FakeProvider(buttons_enabled=["Что играет"])
     page2 = asyncio.run(

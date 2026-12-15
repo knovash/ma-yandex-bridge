@@ -207,6 +207,11 @@ async def process_command(ctx, alice_id: str | None, command: str | None) -> str
         # поля command нет вообще (мусорное тело) — java: command == null
         return "я не поняла команду"
     cmd = str(command).strip().lower()
+    # слитное произношение: Яндекс кладёт активацию в текст команды
+    # («скажи раз 2 переключи музыку в душ») — срезаем префикс навыка
+    stripped = re.sub(r"^(?:скажи\s+)?раз\s*(?:2|два|две)\s+", "", cmd).strip()
+    if stripped:
+        cmd = stripped
     LOGGER.info("alice COMMAND: %r alice_id=%r", cmd, alice_id)
 
     if not cmd:
@@ -320,54 +325,12 @@ async def process_command(ctx, alice_id: str | None, command: str | None) -> str
         await ma_api.shuffle_set(mass, pid, on)
         return "рандом включён" if on else "рандом выключен"
     if cmd in ("переключи сюда", "переключи музыку сюда"):
-        source = None
-        for p in mass.players.all_players():
-            if p.player_id != pid and ma_api.player_state(mass, p.player_id)["playback"] == "playing":
-                source = p.player_id
-                break
-        if not source:
-            return "сейчас ничего не играет — переключать нечего"
-        await mass.player_queues.transfer_queue(source, pid, True)
-        # остановить другие играющие плееры (правила Excel)
-        for p in mass.players.all_players():
-            if p.player_id == pid:
-                continue
-            try:
-                await mass.players.cmd_stop(p.player_id)
-            except Exception:  # noqa: BLE001
-                pass
-        return "переключаю сюда"
+        return _voice(await ma_api.switch_here(mass, ctx, room))
     if cmd.startswith(("переключи музыку в", "переключи музыку на")):
         tail = re.sub(r"^переключи музыку\s+(?:в|на)?\s*", "", cmd, count=1).strip()
         if not tail:
             return "скажите: переключи музыку в — и название комнаты"
-        target = None
-        room2 = _nearest(tail, list(ctx.rooms.keys()))
-        if room2:
-            target = ctx.resolve_player_id(room2)
-        if not target:
-            for p in mass.players.all_players():
-                if tail in (p.name or "").lower():
-                    target = p.player_id
-                    break
-        if not target:
-            return f"нет такой комнаты или колонки ({tail})"
-        source = None
-        for p in mass.players.all_players():
-            if p.player_id != target and ma_api.player_state(mass, p.player_id)["playback"] == "playing":
-                source = p.player_id
-                break
-        if not source:
-            return "сейчас ничего не играет — переносить нечего"
-        await mass.player_queues.transfer_queue(source, target, True)
-        # остановить другие играющие плееры (правила Excel)
-        for p in mass.players.all_players():
-            if p.player_id != target:
-                try:
-                    await mass.players.cmd_stop(p.player_id)
-                except Exception:  # noqa: BLE001
-                    pass
-        return f"переключаю музыку в {tail}"
+        return _voice(await ma_api.switch_here(mass, ctx, tail))
 
     if cmd.startswith(("включи избранное", "включить избранное",
                        "включи канал", "включить канал")):
@@ -471,6 +434,9 @@ async def handle_alice(envelope: dict[str, Any], ctx) -> dict[str, Any]:
     LOGGER.info("alice ANSWER: %s", text)
     return {
         "correlationId": correlation_id,
+        # владелец 2026-12-14: удержание диалога НЕ требуется — сессия
+        # закрывается после каждой команды (end_session всегда true);
+        # каждая команда заново: «Алиса, скажи раз два, …»
         "response": {"text": text, "end_session": True},
         "version": "1.0",
     }

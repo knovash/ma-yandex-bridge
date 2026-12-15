@@ -181,7 +181,7 @@ class _FakeQueues:
         self.played.append((queue_id, media))
 
     async def transfer_queue(self, source: str, target: str, auto_play=None) -> None:
-        self.transfers.append((source, target, bool(auto_play)))
+        self.transfers.append((source, target, auto_play))
 
     async def set_repeat(self, player_id: str, mode) -> None:
         self.repeats[player_id] = str(mode)
@@ -363,6 +363,25 @@ def test_alice_vkluchi_muzyku_bound() -> None:
     assert resp["response"]["text"] == "включаю"
 
 
+def test_alice_prefix_skaz_raz_stripped() -> None:
+    """Слитное произношение: «скажи раз 2 …» — префикс активации срезается,
+    команда выполняется (кейс владельца 15.12: «скажи раз 2 переключи
+    музыку в душ» → «я не поняла команду»)."""
+    mass = _mass()
+    mass.players._players = {
+        "p1": _FakePlayer("p1", "Душ-спикер", playback="playing"),
+        "p2": _FakePlayer("p2", "Гараж-спикер"),
+    }
+    mass.player_queues.queue = _FakeQueue(_FakeQueueItem("Personal Jesus", "Depeche Mode"))
+    ctx = _ctx(mass)
+    asyncio.run(handle_alice(_envelope("это комната Душ"), ctx))
+    resp = asyncio.run(handle_alice(_envelope("скажи раз 2 что играет"), ctx))
+    assert resp["response"]["text"] == "сейчас играет «Personal Jesus» — Depeche Mode"
+    resp = asyncio.run(handle_alice(_envelope("скажи раз два переключи музыку в гараж"), ctx))
+    assert resp["response"]["text"] == "перенёс воспроизведение из «Душ» в «гараж»"
+    assert mass.player_queues.transfers == [("p1", "p2", None)]
+
+
 def test_whats_playing() -> None:
     """«что играет» — текст из очереди, префикс «MA: » убран для Алисы."""
     mass = _mass()
@@ -453,7 +472,9 @@ def test_play_artist_find_empty_query() -> None:
 
 def test_skill_transport_matches_local() -> None:
     """Единый набор со «Своими командами» (владелец 2026-12-12): дальше/назад/
-    отдельно/вместе/повтор/рандом/переключи — те же ma_api-вызовы."""
+    повтор/рандом/переключи — те же ma_api-вызовы. «Отдельно/Вместе» удалены
+    (спецификация 2026-12-14) — навык отвечает «я не поняла команду»;
+    «переключи сюда/в X» = ma_api.switch_here (transfer, auto_play=None)."""
     mass = _FakeMass([
         _FakePlayer("ap1", "HomePod2", playback="playing"),
         _FakePlayer("ap2", "JBL white", playback="playing"),
@@ -464,25 +485,25 @@ def test_skill_transport_matches_local() -> None:
     checks = (
         ("дальше", "следующий трек"),
         ("назад", "предыдущий трек"),
-        ("отдельно", "отдельно"),
-        ("вместе", "вместе"),
+        ("отдельно", "я не поняла команду"),
+        ("вместе", "я не поняла команду"),
         ("повтор", "повтор включён"),
         ("рандом", "рандом включён"),
-        ("переключи сюда", "переключаю сюда"),
-        ("переключи музыку в гараж", "переключаю музыку в гараж"),
+        ("переключи сюда", "перенёс воспроизведение из «Гараж» в «Душ»"),
+        ("переключи музыку в гараж", "перенёс воспроизведение из «Душ» в «гараж»"),
     )
     for phrase, expected in checks:
         resp = asyncio.run(handle_alice(_envelope(phrase), ctx))
         assert resp["response"]["text"] == expected, phrase
     assert mass.players.next_calls == ["ap1"]
     assert mass.players.prev_calls == ["ap1"]
-    assert mass.players.ungroup_calls == ["ap1"]
-    assert mass.players.group_calls == [("ap1", "ap2")]
+    assert mass.players.ungroup_calls == []
+    assert mass.players.group_calls == []
     assert mass.player_queues.repeats == {"ap1": "all"}
     assert mass.player_queues.shuffles == {"ap1": True}
     assert mass.player_queues.transfers == [
-        ("ap2", "ap1", True),   # переключи сюда
-        ("ap1", "ap2", True),   # переключи музыку в гараж
+        ("ap2", "ap1", None),   # переключи сюда
+        ("ap1", "ap2", None),   # переключи музыку в гараж
     ]
 
 
