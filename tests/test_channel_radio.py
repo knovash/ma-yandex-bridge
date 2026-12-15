@@ -78,11 +78,14 @@ class _FakeRadios:
 
 class _FakeQueues:
     def __init__(self) -> None:
+        self.cleared: list[str] = []
         self.played: list[tuple[str, str]] = []
 
     async def play_media(self, queue_id: str, media, option=None) -> None:
         self.played.append((queue_id, str(media)))
 
+    def clear(self, queue_id: str, skip_stop: bool = False) -> None:
+        self.cleared.append(queue_id)
 
 class _FakeMusic:
     def __init__(self, radios: _FakeRadios) -> None:
@@ -568,7 +571,40 @@ def test_favorite_name_play_fuzzy_matching() -> None:
     assert mass.player_queues.played == []
 
 
+def test_play_media_clears_queue_toggle() -> None:
+    """Тогл «Чистить очередь перед включением» (дефолт ВКЛ): play_media
+    сначала чистит очередь плеера, потом включает новое; ВЫКЛ — не чистит;
+    «включи музыку» (resume через cmd_play) чистки не делает вообще."""
+    # ВКЛ (дефолт)
+    mass = _FakeMass({"p1": _FakePlayer("p1")}, [])
+    assert asyncio.run(ma_api.play_media(mass, "p1", "spotify://x")) is True
+    assert mass.player_queues.cleared == ["p1"]
+    assert mass.player_queues.played == [("p1", "spotify://x")]
+    # ВЫКЛ
+    ma_api.CLEAR_QUEUE_ENABLED = False
+    try:
+        mass = _FakeMass({"p1": _FakePlayer("p1")}, [])
+        assert asyncio.run(ma_api.play_media(mass, "p1", "spotify://y")) is True
+        assert mass.player_queues.cleared == []
+        assert mass.player_queues.played == [("p1", "spotify://y")]
+    finally:
+        ma_api.CLEAR_QUEUE_ENABLED = True
+
+
+def test_clear_queue_config_parsing() -> None:
+    """RAW-нормализатор тогла: пустое/неизвестное → дефолт ВКЛ."""
+    config = _load("config")
+    assert config.clear_queue_enabled(None) is True
+    assert config.clear_queue_enabled("") is True
+    assert config.clear_queue_enabled("on") is True
+    assert config.clear_queue_enabled("true") is True
+    assert config.clear_queue_enabled("false") is False
+    assert config.clear_queue_enabled("0") is False
+
+
 if __name__ == "__main__":
+    test_play_media_clears_queue_toggle()
+    test_clear_queue_config_parsing()
     test_favorite_name_play_fuzzy_matching()
     test_favorite_name_play_shortcuts_source()
     test_favorite_name_play_radio_server_mode()

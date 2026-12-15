@@ -122,6 +122,7 @@ class _FakeWebserver:
 
 class _FakeQueues:
     def __init__(self, items=None, current=None) -> None:
+        self.cleared: list[str] = []
         self.items = items or []
         self.current_item = current
         self.played: list[tuple[str, object]] = []
@@ -132,6 +133,8 @@ class _FakeQueues:
     def get_active_queue(self, player_id: str):  # СИНХРОННЫЙ (MA)
         return self
 
+    def clear(self, queue_id: str, skip_stop: bool = False) -> None:
+        self.cleared.append(queue_id)
 
 class _FakeMass:
     def __init__(self, players: list[_FakePlayer], radios: list = None,

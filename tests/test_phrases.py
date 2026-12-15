@@ -183,6 +183,7 @@ class _FakeQueueItem:
 
 class _FakeQueues:
     def __init__(self) -> None:
+        self.cleared: list[str] = []
         self.played: list[tuple[str, object]] = []
         self.transfers: list[tuple[str, str, bool]] = []
         self.queue: _FakeQueue | None = None
@@ -204,6 +205,8 @@ class _FakeQueues:
     def get_active_queue(self, player_id: str):  # СИНХРОННЫЙ, как в MA
         return self.queue
 
+    def clear(self, queue_id: str, skip_stop: bool = False) -> None:
+        self.cleared.append(queue_id)
 
 class _FakeMass:
     def __init__(self, players: list[_FakePlayer], search_results=None,

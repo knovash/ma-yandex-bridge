@@ -171,6 +171,7 @@ class _FakeQueueItem:
 
 class _FakeQueues:
     def __init__(self) -> None:
+        self.cleared: list[str] = []
         self.played: list[tuple[str, object]] = []
         self.transfers: list[tuple[str, str, bool]] = []
         self.queue: _FakeQueue | None = None
@@ -192,6 +193,8 @@ class _FakeQueues:
     def get_active_queue(self, player_id: str):  # СИНХРОННЫЙ, как в MA
         return self.queue
 
+    def clear(self, queue_id: str, skip_stop: bool = False) -> None:
+        self.cleared.append(queue_id)
 
 class _FakeConfig:
     """mass.config: RAW-чтение alice_rooms (как ya_cookies/stations)."""
@@ -375,6 +378,9 @@ def test_alice_vkluchi_muzyku_bound() -> None:
     asyncio.run(handle_alice(_envelope("это комната Душ"), ctx))
     resp = asyncio.run(handle_alice(_envelope("включи музыку"), ctx))
     assert resp["response"]["text"] == "включаю"
+    assert mass.player_queues.cleared == [], (
+        "простое «включи музыку» очередь НЕ чистит (resume)"
+    )
 
 
 def test_alice_prefix_skaz_raz_stripped() -> None:

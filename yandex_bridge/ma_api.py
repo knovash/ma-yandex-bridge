@@ -348,12 +348,35 @@ async def radio_favorites(mass: MusicAssistant, limit: int = 9, order_by: str = 
         return []
 
 
+# Тогл «Чистить очередь перед включением» (глобальный, дефолт ВКЛ; страница
+# «Настройки» :8888 → POST /clear_queue). Синхронизируется из phrases (start
+# + сохранение тогла): RAW-ключ CONF_CLEAR_QUEUE провайдера.
+CLEAR_QUEUE_ENABLED = True
+
+
+def clear_queue_before(mass: MusicAssistant, player_id: str) -> None:
+    """Очистить очередь плеера, если тогл включён (владелец 15.12).
+
+    QueueController.clear в MA 2.10.16 — СИНХРОННЫЙ метод (не await).
+    «Включи музыку» с непустой очередью сюда НЕ попадает (там cmd_play) —
+    очередь при простом включении сохраняется по спецификации.
+    """
+    if not CLEAR_QUEUE_ENABLED:
+        return
+    try:
+        mass.player_queues.clear(player_id)
+    except Exception as exc:  # noqa: BLE001 — чистка не должна ронять включение
+        LOGGER.warning("MA clear queue(%s) failed: %s", player_id, exc)
+
+
 async def play_media(mass: MusicAssistant, player_id: str, uri: str | list[str]) -> bool:
     """Играть медиа по uri на плеере (queue_id плеера == player_id).
 
     uri может быть списком — player_queues/play_media принимает массив:
     очередь заменяется целиком, воспроизведение стартует с первого
     (используется «спотифай <артист>» → все топ-треки, как в java-версии).
+    Перед включением НОВОЙ музыки очередь очищается, если включён тогл
+    «Чистить очередь перед включением» (глобальный, дефолт ВКЛ).
     """
     try:
         try:
@@ -362,6 +385,7 @@ async def play_media(mass: MusicAssistant, player_id: str, uri: str | list[str])
             option = QueueOption.PLAY
         except ImportError:  # standalone-загрузка вне MA (тесты)
             option = "play"
+        clear_queue_before(mass, player_id)
         await mass.player_queues.play_media(player_id, uri, option)
         _note_playing(player_id)
         return True

@@ -101,6 +101,21 @@ CONF_YA_COOKIES = "ya_cookies"
 CONF_TIMEVOL_WINDOW = "timevol_window_min"
 TIMEVOL_WINDOW_DEFAULT_MIN = 5
 
+# RAW-ключ «Чистить очередь перед включением» (глобальный тогл на «Настройках»,
+# дефолт ВКЛ): перед включением НОВОЙ музыки (артист/альбом/избранное/радио/диск)
+# очередь плеера очищается. Просто «включи музыку» с непустой очередью очередь
+# СОХРАНЯЕТ (там resume, play_media не вызывается).
+CONF_CLEAR_QUEUE = "clear_queue"
+CLEAR_QUEUE_DEFAULT = True
+
+
+def clear_queue_enabled(value) -> bool:
+    """Нормализовать RAW-значение тогла «чистить очередь» (неизвестное → дефолт ВКЛ)."""
+    raw = ("" if value is None else str(value)).strip().lower()
+    if not raw:
+        return CLEAR_QUEUE_DEFAULT
+    return raw in ("1", "true", "yes", "on", "да", "вкл", "включено", "включен")
+
 CONF_BUTTONS_PLAYER_PREFIX = "buttons_"
 
 # ID приватного навыка «раз два» в Диалогах — для одноразовых ссылок доступа
