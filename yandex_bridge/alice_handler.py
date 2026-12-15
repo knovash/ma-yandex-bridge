@@ -385,8 +385,12 @@ async def process_command(ctx, alice_id: str | None, command: str | None) -> str
         # Spotify, владелец 15.12): отвечаем сразу, переключение в фоне
         _spawn_bg_search(ma_api.switch_here(mass, ctx, room))
         return "Переключаю"
-    if cmd.startswith(("переключи музыку в", "переключи музыку на")):
-        tail = re.sub(r"^переключи музыку\s+(?:в|на)?\s*", "", cmd, count=1).strip()
+    # «переключи музыку в/на X» + алиасы «переключи в/на X» (без слова
+    # «музыку»: Яндекс часто забирает «переключи музыку» своим встроенным
+    # интентом next-трека и НЕ запускает навык — владелец 15.12)
+    m_sw = re.match(r"^переключи(?:\s+музыку)?\s+(?:в|на)\s+(.+)$", cmd)
+    if m_sw:
+        tail = m_sw.group(1).strip()
         if not tail:
             return "скажите: переключи музыку в — и название комнаты"
         _spawn_bg_search(ma_api.switch_here(mass, ctx, tail))

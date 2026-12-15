@@ -533,6 +533,8 @@ def test_skill_transport_matches_local() -> None:
         ("рандом", "рандом включён"),
         ("переключи сюда", "Переключаю"),
         ("переключи музыку в гараж", "Переключаю"),
+        ("переключи в гараж", "Переключаю"),
+        ("переключи на гараж", "Переключаю"),
     )
     for phrase, expected in checks:
         resp = _run_with_bg(handle_alice(_envelope(phrase), ctx))
@@ -546,6 +548,8 @@ def test_skill_transport_matches_local() -> None:
     assert mass.player_queues.transfers == [
         ("ap2", "ap1", None),   # переключи сюда
         ("ap1", "ap2", None),   # переключи музыку в гараж
+        ("ap1", "ap2", None),   # переключи в гараж (алиас)
+        ("ap1", "ap2", None),   # переключи на гараж (алиас)
     ]
 
 
