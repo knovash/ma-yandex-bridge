@@ -71,8 +71,12 @@ try:
         CONF_CLOUD_URL,
         CONF_REMOTE_VOLUME_STEP,
         CONF_SKILL_ID,
+        CONF_SKILL_ID,
+        CONF_CLEAR_QUEUE,
+        CLEAR_QUEUE_DEFAULT,
         CONF_TIMEVOL_WINDOW,
         TIMEVOL_WINDOW_DEFAULT_MIN,
+        clear_queue_enabled,
         CONF_YANDEX_UID,
         DEFAULT_CHANNEL_SOURCE,
         radio_order_key,
@@ -109,6 +113,7 @@ except ImportError:  # standalone-загрузка модуля по файлу 
         CONF_CLOUD_URL,
         CONF_REMOTE_VOLUME_STEP,
         CONF_SKILL_ID,
+        CONF_CLEAR_QUEUE,
         CONF_TIMEVOL_WINDOW,
         CONF_YANDEX_UID,
         DEFAULT_CHANNEL_SOURCE,
@@ -118,7 +123,9 @@ except ImportError:  # standalone-загрузка модуля по файлу 
         REMOTE_VOLUME_STEP_DEFAULT,
         SKILL_ID_DEFAULT,
         TIMEVOL_WINDOW_DEFAULT_MIN,
+        CLEAR_QUEUE_DEFAULT,
         channel_source,
+        clear_queue_enabled,
         cloud_http_url,
         invert_rooms,
         remote_volume_step,
@@ -289,6 +296,7 @@ class PhraseServer:
         app.router.add_get("/auth", self._handle_auth)
         app.router.add_post("/rooms", self._handle_room_set)
         app.router.add_post("/timevol_window", self._timevol_window_save)
+        app.router.add_post("/clear_queue", self._clear_queue_save)
         app.router.add_post("/channels", self._handle_channel_set)
         app.router.add_post("/jsonrpc.js", self._handle_jsonrpc)
         app.router.add_get("/jsonrpc.js", self._handle_jsonrpc)
@@ -432,6 +440,7 @@ class PhraseServer:
             iot_devices = {}
             iot_status = 0  # запроса не было — предупреждение про 401 не показываем
         window_min = self._timevol_window_min()
+        clear_q = self._clear_queue_enabled()
 
         connected = bool(getattr(getattr(provider, "_connector", None), "connected", False))
         cloud_cell = (
@@ -510,6 +519,7 @@ class PhraseServer:
 <tr><td><b>Комнаты УДЯ</b></td><td>{rooms_cell}</td></tr>
 <tr><td><b>Плееры MA</b></td><td>{self._players_html(yandex_rooms, iot_devices)}</td></tr>
 <tr><td><b>Время-громкость: окно, мин</b></td><td><form method='POST' action='/timevol_window' style='display:inline'><input name='window' type='number' min='1' max='120' value='{window_min}' style='width:4em'> <button class='btn'>Сохранить</button></form><small> если плеер молчал дольше этого окна — при «включи музыку» ставится громкость по времени</small></td></tr>
+<tr><td><b>Чистить очередь перед включением</b></td><td><form method='POST' action='/clear_queue' style='display:inline'><input type='hidden' name='present' value='1'><label><input type='checkbox' name='enabled' value='1'{' checked' if clear_q else ''}> чистить очередь плеера перед включением новой музыки</label> <button class='btn'>Сохранить</button></form><small> артист/альбом/избранное/радио/диск — очередь заменяется; просто «включи музыку» очередь сохраняет</small></td></tr>
 </table>{reset_note}
 <form method='POST' action='/factory_reset' style='margin-top:10px'>
  <button class='btn'>Полный сброс данных</button>
@@ -548,6 +558,33 @@ class PhraseServer:
                                 content_type="text/plain")
         setter(CONF_TIMEVOL_WINDOW, str(window), immediate=True)
         LOGGER.info("timevol_window: сохранено %s мин", window)
+        raise web.HTTPFound("/")
+
+    def _clear_queue_enabled(self) -> bool:
+        """Тогл «чистить очередь перед включением» — RAW CONF_CLEAR_QUEUE."""
+        provider = getattr(self.ctx, "provider", None)
+        if provider is None:
+            return CLEAR_QUEUE_DEFAULT
+        try:
+            raw = self.ctx.mass.config.get_raw_provider_config_value(
+                provider.instance_id, CONF_CLEAR_QUEUE
+            )
+        except Exception:  # noqa: BLE001
+            return CLEAR_QUEUE_DEFAULT
+        return clear_queue_enabled(raw)
+
+    async def _clear_queue_save(self, request: web.Request) -> web.Response:
+        """POST /clear_queue — тогл «чистить очередь перед включением»."""
+        form = await request.post()
+        enabled = "enabled" in form  # unchecked чекбокс в POST не приходит
+        provider = getattr(self.ctx, "provider", None)
+        setter = getattr(provider, "_update_config_value", None)
+        if not callable(setter):
+            return web.Response(text="провайдера нет — тогл не сохранён (sim)",
+                                content_type="text/plain")
+        setter(CONF_CLEAR_QUEUE, str(enabled), immediate=True)
+        ma_api.CLEAR_QUEUE_ENABLED = enabled
+        LOGGER.info("clear_queue: сохранено %s", enabled)
         raise web.HTTPFound("/")
 
     async def _handle_factory_reset(self, request: web.Request) -> web.Response:
