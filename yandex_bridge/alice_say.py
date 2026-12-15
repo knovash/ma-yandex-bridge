@@ -272,9 +272,19 @@ async def _say(cookies: str, device_id: str, text: str) -> None:
     except ValueError as exc:
         raise AliceSayError(str(exc)) from exc
     payload = tts_scenario_payload("SA voice " + device_id, trigger, device_id, text)
+    LOGGER.info(
+        "ALICE создание сценария: device_id=%r trigger=%r payload=%s",
+        device_id, trigger, payload[:400],
+    )
     sid: str | None = None
     status, body = await _request("GET", f"{BASE}/m/user/scenarios", None, cookies)
     _check(status, body, "список сценариев")
+    names = re.findall(r'"name":"([^"]{0,60})"', body)
+    LOGGER.info(
+        "ALICE scenarios: body=%s симв; имён=%s; ищем %r",
+        len(body), len(names), "SA voice " + device_id,
+    )
+    LOGGER.info("ALICE scenarios имена: %s", names[:25])
     sid = find_scenario_id(body, "SA voice " + device_id) or find_scenario_id(
         body, "ХА " + device_id
     )
