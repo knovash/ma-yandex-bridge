@@ -16,6 +16,7 @@ self.mass.players.* (вместо WS-клиента MaClient из sa_client).
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import re
 from typing import TYPE_CHECKING
@@ -845,6 +846,21 @@ async def radio_search_play(mass: MusicAssistant, player_id: str, query: str) ->
     return f"Включаю радио «{name}»"
 
 
+def _bg_play_media(mass: MusicAssistant, player_id: str, uri: str, nm: str) -> None:
+    """Включение в фоне: ответ (имя из избранного) уходит СРАЗУ, не дожидаясь
+    старта потока — AirPlay-старт занимает 5..9 с, Яндекс/навык не ждут
+    (владелец 2026-12-15, кейс «избранное deep space»)."""
+
+    async def _run() -> None:
+        try:
+            ok = await play_media(mass, player_id, uri)
+            LOGGER.info("MA favorites bg play: %s ok=%s", nm, ok)
+        except Exception as exc:  # noqa: BLE001 — фоновая задача всё логирует
+            LOGGER.warning("MA favorites bg play failed: %s", exc)
+
+    asyncio.create_task(_run(), name="ma_favorites_bg_play")
+
+
 async def favorite_name_play(
     mass: MusicAssistant, player_id: str, query: str, source: str = "favorite_radios"
 ) -> str:
@@ -872,10 +888,11 @@ async def favorite_name_play(
                     uri = getattr(it, "uri", "") or ""
                     if not uri:
                         continue
-                    ok = await play_media(mass, player_id, uri)
-                    LOGGER.info("MA favorites[shortcuts]: «%s» → %s (%s)", query, nm, uri)
-                    if not ok:
-                        return "ERROR ma play_media (MA недоступен)"
+                        LOGGER.info(
+                        "MA favorites[shortcuts]: «%s» → %s (%s) — включаю в фоне",
+                        query, nm, uri,
+                    )
+                    _bg_play_media(mass, player_id, uri, nm)
                     return nm
         except Exception as exc:  # noqa: BLE001
             LOGGER.warning("ma favorites shortcuts failed: %s", exc)
@@ -905,10 +922,8 @@ async def favorite_name_play(
                 uri = getattr(it, "uri", "") or ""
                 if not uri:
                     continue
-                ok = await play_media(mass, player_id, uri)
-                LOGGER.info("MA favorites: «%s» → %s (%s)", query, nm, uri)
-                if not ok:
-                    return "ERROR ma play_media (MA недоступен)"
+                LOGGER.info("MA favorites: «%s» → %s (%s) — включаю в фоне", query, nm, uri)
+                _bg_play_media(mass, player_id, uri, nm)
                 # короткий ответ (владелец 2026-12-13); альбом — «исполнитель — название»
                 artist = _artist_names(it)
                 if label == "альбом" and artist and artist != nm:

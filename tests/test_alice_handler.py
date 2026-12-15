@@ -694,7 +694,7 @@ def test_play_favorite_channel() -> None:
     )
     ctx = _ctx(mass)
     asyncio.run(handle_alice(_envelope("это комната Душ"), ctx))
-    resp = asyncio.run(handle_alice(_envelope("включи канал Европа"), ctx))
+    resp = _run_with_bg(handle_alice(_envelope("включи канал Европа"), ctx))
     assert resp["response"]["text"] == "Европа Плюс", "радио: только название"
     assert mass.player_queues.played == [("p1", "radio://europa")]
 

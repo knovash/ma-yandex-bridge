@@ -457,7 +457,15 @@ def test_favorite_name_play_radio_server_mode() -> None:
     ]
     mass = _FakeMass({"p1": _FakePlayer("p1")}, [])
     mass.music = _FakeServerMusic(_FakeRadios(favorites))
-    text = asyncio.run(ma_api.favorite_name_play(mass, "p1", "deep space"))
+
+    async def _flow():
+        text = await ma_api.favorite_name_play(mass, "p1", "deep space")
+        pending = [t for t in asyncio.all_tasks() if t is not asyncio.current_task()]
+        if pending:
+            await asyncio.gather(*pending)  # фоновое включение (ответ уже ушёл)
+        return text
+
+    text = asyncio.run(_flow())
     assert text == "SomaFM: Deep Space One"
     assert mass.player_queues.played == [("p1", "somafm://radio/deepspaceone")]
 
@@ -506,7 +514,15 @@ def test_favorite_name_play_shortcuts_source() -> None:
     mass = _FakeMass({"p1": _FakePlayer("p1")}, [])
     mass.music = _FakeShortcutsMusic(items)
     mass.webserver = _FakeFavWebserver()
-    text = asyncio.run(ma_api.favorite_name_play(mass, "p1", "deep space", source="shortcuts"))
+
+    async def _flow_sc():
+        text = await ma_api.favorite_name_play(mass, "p1", "deep space", source="shortcuts")
+        pending = [t for t in asyncio.all_tasks() if t is not asyncio.current_task()]
+        if pending:
+            await asyncio.gather(*pending)
+        return text
+
+    text = asyncio.run(_flow_sc())
     assert text == "SomaFM: Deep Space One"
     assert mass.player_queues.played == [("p1", "somafm://radio/deepspaceone")]
 
