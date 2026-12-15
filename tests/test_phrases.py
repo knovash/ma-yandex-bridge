@@ -550,6 +550,33 @@ def test_whats_playing_nothing() -> None:
     assert text == "сейчас ничего не играет"
 
 
+def test_switch_source_idle_player_queue_playing() -> None:
+    """DLNA/WiiM-кейс владельца (15.12): Radiotechnika/Smart TV реально играют,
+    но playback_state=idle — источник находится по состоянию очереди."""
+    mass = _FakeMass([
+        _FakePlayer("p1", "Душ-спикер"),
+        _FakePlayer("p3", "Radiotechnika"),
+    ])
+    ctx = _ctx(mass)
+    ctx.provider._collect_rooms = lambda: {"Душ": "p1", "Веранда": "p3"}
+    q = _FakeQueue(_FakeQueueItem("Radio Paradise", uri="file://rp"))
+    q.state = "playing"
+    mass.player_queues.queue = q
+    text = asyncio.run(handle_phrase(ctx, {"action": "switch_here", "room": "Душ"}))
+    assert text == "MA: перенёс воспроизведение из «Веранда» в «Душ»"
+    assert mass.player_queues.transfers == [("p3", "p1", None)]
+
+
+def test_whats_playing_queue_state_playing() -> None:
+    """«что играет» на DLNA-плеере: playback idle, очередь PLAYING → играет."""
+    mass = _FakeMass([_FakePlayer("p1", "Radiotechnika")])
+    q = _FakeQueue(_FakeQueueItem("Radio Paradise", uri="file://rp"))
+    q.state = "playing"
+    mass.player_queues.queue = q
+    text = asyncio.run(handle_phrase(_ctx(mass), {"action": "whats_playing", "room": "Душ"}))
+    assert text == "сейчас играет «Radio Paradise»"
+
+
 def test_whats_playing_paused_queue() -> None:
     """current_item в очереди есть, но плеер на паузе → «на паузе», не «играет»."""
     mass = _FakeMass([_FakePlayer("p1", "Душ-спикер", playback="paused")])

@@ -278,18 +278,24 @@ async def switch_here(mass, ctx, target_room: str) -> str:
         if not pid or pid == target_pid:
             continue
         st = player_state(mass, pid)
-        if st["playback"] == "playing" and st.get("available", True):
+        if _is_effectively_playing(mass, pid) and st.get("available", True):
             src_room, src_pid = room, pid
             break
+    parts = []
+    for room in ctx.rooms:
+        rpid = ctx.resolve_player_id(room)
+        if not rpid:
+            parts.append(f"{room}=no-pid")
+            continue
+        st_play = player_state(mass, rpid).get("playback", "idle")
+        parts.append(
+            f"{room}={rpid}:{'PLAYING*' if _is_effectively_playing(mass, rpid) else st_play}"
+        )
     LOGGER.info(
         "switch_here scan: target=%r -> %s; rooms: %s",
         target_room,
         target_pid,
-        "; ".join(
-            f"{room}={ctx.resolve_player_id(room)}:"
-            f"{player_state(mass, ctx.resolve_player_id(room)).get('playback') if ctx.resolve_player_id(room) else 'no-pid'}"
-            for room in ctx.rooms
-        ),
+        "; ".join(parts),
     )
     if src_pid is None:
         return "MA: сейчас ничего не играет — переключать нечего"
@@ -937,6 +943,31 @@ def _fav_match(query: str, name: str) -> bool:
     return best >= 0.8
 
 
+def _queue_state(mass: MusicAssistant, player_id: str) -> str:
+    """Состояние активной очереди плеера ('playing'/'paused'/'idle', '')."""
+    try:
+        q = mass.player_queues.get_active_queue(player_id)
+        qs = getattr(q, "state", None)
+        return str(getattr(qs, "value", qs) or "").lower()
+    except Exception:  # noqa: BLE001 — standalone/тесты
+        return ""
+
+
+def _is_effectively_playing(mass: MusicAssistant, player_id: str) -> bool:
+    """Играет ли плеер РЕАЛЬНО: playback_state ИЛИ состояние очереди.
+
+    DLNA/UPnP/WiiM (Radiotechnika, Smart TV Pro) при реальном стриме
+    держат playback_state=idle (кейс владельца 15.12: музыка играла,
+    все плееры idle) — состояние активной очереди надёжнее.
+    """
+    try:
+        if player_state(mass, player_id).get("playback") == "playing":
+            return True
+    except Exception:  # noqa: BLE001
+        pass
+    return _queue_state(mass, player_id) == "playing"
+
+
 def _bg_play_media(mass: MusicAssistant, player_id: str, uri: str, nm: str) -> None:
     """Включение в фоне: ответ (имя из избранного) уходит СРАЗУ, не дожидаясь
     старта потока — AirPlay-старт занимает 5..9 с, Яндекс/навык не ждут
@@ -1038,6 +1069,8 @@ async def whats_playing_text(mass: MusicAssistant, player_id: str) -> str:
     if player is None or not getattr(player, "available", False):
         return "MA: плеер недоступен"
     st = player_state(mass, player_id).get("playback", "idle")
+    eff = _is_effectively_playing(mass, player_id)
+    q_state = _queue_state(mass, player_id)
 
     def _current_item(pid: str):
         try:
@@ -1053,15 +1086,15 @@ async def whats_playing_text(mass: MusicAssistant, player_id: str) -> str:
     synced_to = getattr(player, "synced_to", None)
     if synced_to:
         leader = mass.players.get_player(synced_to)
-        if leader is not None and player_state(mass, synced_to).get("playback") == "playing":
+        if leader is not None and _is_effectively_playing(mass, synced_to):
             # подписчик играет поток лидера — «что играет» по очереди лидера
             litem = _current_item(synced_to)
             lname = _item_text(litem) if litem is not None else ""
             if lname:
                 item, name = litem, lname
-    if not name or st not in ("playing", "paused"):
+    if not name or (st not in ("playing", "paused") and q_state not in ("playing", "paused")):
         return "MA: сейчас ничего не играет"
-    if st == "playing":
+    if eff or st == "playing" or q_state == "playing":
         artist = getattr(item, "artist", None) if item is not None else None
         return f"MA: сейчас играет «{name}»" + (f" — {artist}" if artist else "")
     return f"MA: на паузе «{name}»"
