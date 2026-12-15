@@ -309,6 +309,7 @@ class PhraseServer:
         app.router.add_post("/ya_qr_start", self._handle_ya_qr_start)
         app.router.add_post("/ya_qr_code", self._handle_ya_qr_code)
         app.router.add_post("/ya_cookies_save", self._handle_ya_cookies_save)
+        app.router.add_post("/voice_map_save", self._handle_voice_map_save)
         app.router.add_get("/", self._handle_root)
         app.router.add_post("/factory_reset", self._handle_factory_reset)
         app.router.add_get("/command_table", self._handle_command_table)
@@ -1167,6 +1168,19 @@ class PhraseServer:
         LOGGER.info("ya_login: submit_code → %s", status)
         raise web.HTTPFound("/ya_cookies")
 
+    async def _handle_voice_map_save(self, request: web.Request) -> web.Response:
+        """POST /voice_map_save — карта «комната → УДЯ-id станции» (JSON)."""
+        form = await request.post()
+        raw = str(form.get("voice_map") or "").strip()
+        provider = getattr(self.ctx, "provider", None)
+        setter = getattr(provider, "_update_config_value", None)
+        if not callable(setter):
+            return web.Response(text="провайдера нет — карта не сохранена (sim)",
+                                content_type="text/plain")
+        setter(CONF_VOICE_MAP, raw, immediate=True)
+        LOGGER.info("voice_map: сохранено (%s симв)", len(raw))
+        raise web.HTTPFound("/ya_cookies")
+
     async def _handle_ya_cookies_save(self, request: web.Request) -> web.Response:
         """POST /ya_cookies_save — ручная вставка кук (PageYaCookies.save sa_client).
 
@@ -1220,6 +1234,16 @@ class PhraseServer:
             )
         prefill = html_mod.escape(_login_from_cookies(raw))
         current = html_mod.escape(raw) if set_now else ""
+        vm_getter = getattr(provider, "voice_map_raw", None)
+        voice_map_raw = str(vm_getter() or "").strip() if callable(vm_getter) else ""
+        voice_map_show = (
+            html_mod.escape(voice_map_raw)
+            if voice_map_raw
+            else html_mod.escape(json.dumps(
+                {k: v for k, v in sorted(alice_say.VOICE_ROOM_MAP.items())},
+                ensure_ascii=False, indent=1,
+            ))
+        )
         inner = (
             "<fieldset><legend><b>Ключ из cookie Яндекса</b></legend>"
             f"<p>{status}</p>"
@@ -1231,6 +1255,18 @@ class PhraseServer:
             "<button type=submit>Сохранить</button> "
             "<small>(применяется сразу, рестарт не нужен; чтобы сбросить — "
             "очистите поле)</small>"
+            "</form>"
+            "</fieldset>"
+            "<fieldset><legend><b>Карта озвучки: комната → УДЯ-id станции</b></legend>"
+            "<p>Для кнопки «Что играет»: на станции комнаты произносится список "
+            "всех играющих плееров. УДЯ-id станции видны в именах сценариев "
+            "«SA voice <УДЯ-id>» в вашем аккаунте.</p>"
+            "<form method=post action=/voice_map_save>"
+            "<textarea name=voice_map rows=7 cols=90 "
+            "placeholder='JSON: {\"комната\": \"УДЯ-id станции\", …} — пусто = дефолт'>"
+            f"{voice_map_show}</textarea><br>"
+            "<button type=submit>Сохранить карту</button> "
+            "<small>(применяется сразу, рестарт не нужен; JSON, ключи — имена комнат)</small>"
             "</form>"
             "</fieldset>"
             "<fieldset><legend><b>Войти по коду с телефона (временно не работает)</b></legend>"
