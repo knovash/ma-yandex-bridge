@@ -267,12 +267,13 @@ async def _say(cookies: str, device_id: str, text: str) -> None:
     _check(status, body, "запуск сценария")
 
 
-async def quasar_device_for_room(cookies: str, room: str) -> str | None:
-    """quasar device_id станции комнаты (из УДЯ m/user/devices).
+async def station_device_id_for_room(cookies: str, room: str) -> str | None:
+    """УДЯ device_id станции комнаты (из УДЯ m/user/devices).
 
-    TTS-шаг сценария требует QUASAR-id (LP…/LG…), а не application_id:
-    с application_id создание сценария даёт 404 DEVICE_NOT_FOUND
-    («Данное устройство вам не принадлежит» — кейс владельца 15.12).
+    TTS-шаг сценария таргетит именно УДЯ device_id (как в сценариях java
+    sa_client «SA voice 0c1ae602…»): quasar-id (LP…) даёт 404, application_id —
+    404 DEVICE_NOT_FOUND (кейсы владельца 15.12). Станция ищется по
+    quasar_info (он есть только у колонок Яндекса в комнате).
     """
     try:
         status, body = await _request("GET", f"{BASE}/m/user/devices", None, cookies)
@@ -292,9 +293,8 @@ async def quasar_device_for_room(cookies: str, room: str) -> str | None:
     for dev in data.get("devices") or []:
         if dev.get("room") != room_id:
             continue
-        qid = (dev.get("quasar_info") or {}).get("device_id")
-        if qid:
-            return str(qid)
+        if (dev.get("quasar_info") or {}).get("device_id"):
+            return str(dev.get("id"))
     return None
 
 

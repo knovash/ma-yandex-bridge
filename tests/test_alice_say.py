@@ -78,6 +78,25 @@ def _patch_http(responses: list[tuple[int, str]]):
 # --- чистые функции ----------------------------------------------------------
 
 
+def test_station_device_id_for_room() -> None:
+    """В комнате ищется СТАНЦИЯ (по quasar_info) и возвращается её УДЯ
+    device_id — формат для TTS-шага сценария (кейс владельца 15.12:
+    quasar-id давал 404, application_id — DEVICE_NOT_FOUND)."""
+    _reset()
+    list_body = json.dumps({
+        "rooms": [{"id": "r1", "name": "Гостиная"}],
+        "devices": [
+            {"id": "tv1", "room": "r1"},
+            {"id": "0c1ae602-f240-4f0d-ab20-f0cb52cd05ec", "room": "r1",
+             "quasar_info": {"device_id": "LP0000000000001154970000a41b6f6f"}},
+        ],
+    })
+    calls, fake = _patch_http([(200, list_body)])
+    alice_say._http_full = fake
+    result = asyncio.run(alice_say.station_device_id_for_room("c=1", "Гостиная"))
+    assert result == "0c1ae602-f240-4f0d-ab20-f0cb52cd05ec"
+
+
 def test_fix_text_limits_and_squeezes() -> None:
     assert alice_say.fix_text("  а   б  ") == "а б"
     assert len(alice_say.fix_text("я" * 300)) == 100

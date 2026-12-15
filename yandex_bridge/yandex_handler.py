@@ -144,7 +144,7 @@ async def _whats_say_prepare(ctx, room: str) -> tuple[str, str] | None:
     alice = None
     try:
         cookies = alice_say._cookies(ctx)
-        alice = await alice_say.quasar_device_for_room(cookies, room)
+        alice = await alice_say.station_device_id_for_room(cookies, room)
     except Exception:  # noqa: BLE001 — cookies/сеть: фолбэк на старый alice_id
         alice = None
     if not alice:
