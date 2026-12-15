@@ -688,6 +688,33 @@ _FIND_LABELS = {
 }
 
 
+def find_media_prompt(query: str, default_media: str = "artist") -> str | None:
+    """Синхронная валидация «найди…» ДО фоновой задачи: текст-подсказка,
+    если запрос пуст («скажите, кого/какой файл найти»); None → есть что
+    искать. Парсинг зеркалит find_media_play (триггеры + вид)."""
+    q = (query or "").strip()
+    while True:
+        m = _FIND_TRIGGER_RE.match(q)
+        if not m:
+            break
+        q = q[m.end():].strip()
+    kind = _FIND_KIND_RE.match(q)
+    media_type = default_media
+    if kind:
+        word = kind.group(1).lower()
+        q = q[kind.end():].strip()
+        media_type = ("album" if word.startswith("альбом")
+                      else "playlist" if word.startswith("пл")
+                      else "track")
+    if not q:
+        if media_type == "track":
+            return "скажите, какой файл найти"
+        if media_type == "artist":
+            return "скажите, кого найти"
+        return "скажите, что искать"
+    return None
+
+
 async def find_media_play(
     mass: MusicAssistant, player_id: str, query: str, default_media: str = "artist"
 ) -> str:

@@ -416,6 +416,24 @@ def test_volume_limit_set_and_query() -> None:
     assert resp["response"]["text"] == "громкость 70"
 
 
+async def _drain_bg() -> None:
+    """Дождаться фоновых задач alice_bg_search (мгновенный ответ + работа в фоне)."""
+    pending = [t for t in asyncio.all_tasks() if t is not asyncio.current_task()]
+    if pending:
+        await asyncio.gather(*pending)
+
+
+def _run_with_bg(coro_main):
+    """asyncio.run(handle_alice(...)) + drain фоновых задач."""
+
+    async def _inner():
+        resp = await coro_main
+        await _drain_bg()
+        return resp
+
+    return asyncio.run(_inner())
+
+
 def test_play_artist_top_tracks() -> None:
     """«включи Depeche Mode» → топ-треки артиста (дефолт «включи X» = артист)."""
     mass = _FakeMass(
@@ -429,8 +447,10 @@ def test_play_artist_top_tracks() -> None:
     )
     ctx = _ctx(mass)
     asyncio.run(handle_alice(_envelope("это комната Душ"), ctx))
-    resp = asyncio.run(handle_alice(_envelope("включи Depeche Mode"), ctx))
-    assert resp["response"]["text"] == "Depeche Mode", "навык: короткий ответ — артист"
+    resp = _run_with_bg(handle_alice(_envelope("включи Depeche Mode"), ctx))
+    assert resp["response"]["text"] == "включаю Spotify", (
+        "мгновенный ответ: поиск/включение в фоне (Яндекс не ждёт >5 с)"
+    )
     assert mass.player_queues.played == [("p1", ["spotify://t1", "spotify://t2"])]
 
 
@@ -448,8 +468,8 @@ def test_play_artist_find_prefix() -> None:
     )
     ctx = _ctx(mass)
     asyncio.run(handle_alice(_envelope("это комната Душ"), ctx))
-    resp = asyncio.run(handle_alice(_envelope("найди Depeche Mode"), ctx))
-    assert resp["response"]["text"] == "Depeche Mode"
+    resp = _run_with_bg(handle_alice(_envelope("найди Depeche Mode"), ctx))
+    assert resp["response"]["text"] == "включаю Spotify"
     assert mass.player_queues.played == [("p1", "spotify://artist/dm")]
     providers = (mass.music.last_search_kwargs or {}).get("providers") or []
     assert set(providers) == {"filesystem_local", "filesystem_smb", "filesystem_nfs"}, (
@@ -595,8 +615,8 @@ def test_play_find_file_on_disk() -> None:
     )
     ctx = _ctx(mass)
     asyncio.run(handle_alice(_envelope("это комната Душ"), ctx))
-    resp = asyncio.run(handle_alice(_envelope("найди файл на диске demo.mp3"), ctx))
-    assert resp["response"]["text"] == "demo.mp3"
+    resp = _run_with_bg(handle_alice(_envelope("найди файл на диске demo.mp3"), ctx))
+    assert resp["response"]["text"] == "включаю Spotify"
     assert mass.player_queues.played == [("p1", "filesystem_local/track/1")]
 
 
@@ -630,8 +650,8 @@ def test_play_artist_skips_dead_provider() -> None:
     mass.providers_by_id = {"yandex--y": _FakeProvInst(True)}
     ctx = _ctx(mass)
     asyncio.run(handle_alice(_envelope("это комната Душ"), ctx))
-    resp = asyncio.run(handle_alice(_envelope("включи Depeche Mode"), ctx))
-    assert resp["response"]["text"] == "Depeche Mode"
+    resp = _run_with_bg(handle_alice(_envelope("включи Depeche Mode"), ctx))
+    assert resp["response"]["text"] == "включаю Spotify"
     assert mass.player_queues.played == [("p1", ["yandex://t1"])]
 
 
@@ -647,10 +667,10 @@ def test_play_artist_all_dead_not_found() -> None:
     )
     ctx = _ctx(mass)
     asyncio.run(handle_alice(_envelope("это комната Душ"), ctx))
-    resp = asyncio.run(handle_alice(_envelope("включи Depeche Mode"), ctx))
+    resp = _run_with_bg(handle_alice(_envelope("включи Depeche Mode"), ctx))
     # канал навыка шлёт команду в нижнем регистре (alice_handler:206 cmd.lower())
-    assert resp["response"]["text"] == "не нашла артиста «depeche mode»"
-    assert mass.player_queues.played == []
+    assert resp["response"]["text"] == "включаю Spotify"
+    assert mass.player_queues.played == []  # фон: «не нашла артиста» только в лог
 
 
 def test_play_album() -> None:
@@ -662,10 +682,8 @@ def test_play_album() -> None:
     )
     ctx = _ctx(mass)
     asyncio.run(handle_alice(_envelope("это комната Душ"), ctx))
-    resp = asyncio.run(handle_alice(_envelope("включи альбом Music for the Masses"), ctx))
-    assert resp["response"]["text"] == "Music for the Masses", (
-        "альбом без артиста в фейке → только название"
-    )
+    resp = _run_with_bg(handle_alice(_envelope("включи альбом Music for the Masses"), ctx))
+    assert resp["response"]["text"] == "включаю Spotify"
     assert mass.player_queues.played == [("p1", "spotify://album/mftm")]
 
 
@@ -693,8 +711,8 @@ def test_remote_and_file_fallback() -> None:
     asyncio.run(handle_alice(_envelope("это комната Душ"), ctx))
     remote = asyncio.run(handle_alice(_envelope("где пульт"), ctx))
     assert remote["response"]["text"] == "я не поняла команду"
-    file = asyncio.run(handle_alice(_envelope("включи файл блюз"), ctx))
-    assert file["response"]["text"] == "не нашла артиста «файл блюз»"
+    file = _run_with_bg(handle_alice(_envelope("включи файл блюз"), ctx))
+    assert file["response"]["text"] == "включаю Spotify"
 
 
 def test_unknown_command() -> None:

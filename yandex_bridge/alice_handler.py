@@ -37,6 +37,7 @@ Levenstein). Ответ ВСЕГДА текст (ошибка → «произо
 
 from __future__ import annotations
 
+import asyncio
 import difflib
 import json
 import logging
@@ -66,6 +67,26 @@ ALICE_ROOMS_KEY = "alice_rooms"
 
 # запасной текст, если обработка упала (CloudClient.java:222 sa_client)
 FALLBACK_TEXT = "произошла ошибка, попробуйте позже"
+
+# мгновенный ответ на медленные Spotify-ветки (артист/альбом/трек/плейлист,
+# найди/файл/диск): Яндекс ждёт ответ вебхука ~5 с, а поиск+старт AirPlay
+# шли до 13 с (MORGENSHTERN 15.12: 13.2 с → client timeout, Алиса отвечала
+# невпопад). Ответ уходит сразу, поиск/включение — фоновой задачей (владелец:
+# «давай сразу отдавать короткий ответ „включаю Spotify“, не дожидаясь»).
+BG_SEARCH_TEXT = "включаю Spotify"
+
+
+def _spawn_bg_search(coro) -> None:
+    """Запустить поиск/включение в фоне; результат — только в лог."""
+
+    async def _run() -> None:
+        try:
+            res = await coro
+            LOGGER.info("alice BG search result: %s", res)
+        except Exception as exc:  # noqa: BLE001 — фоновая задача всё логирует
+            LOGGER.warning("alice BG search failed: %s", exc)
+
+    asyncio.create_task(_run(), name="alice_bg_search")
 
 _ROOM_RE = re.compile(r"^.*комната\S*\s*", re.IGNORECASE)
 _COLONKA_RE = re.compile(r"^\s*выбери\s+колонку\S*\s*", re.IGNORECASE)
@@ -377,25 +398,31 @@ async def process_command(ctx, alice_id: str | None, command: str | None) -> str
             ).strip()
             if not query:
                 return f"скажите название {kind}а"
-            return _voice(
-                await ma_api.search_first_play(mass, pid, query, media_type, kind)
-            )
+            _spawn_bg_search(ma_api.search_first_play(mass, pid, query, media_type, kind))
+            return BG_SEARCH_TEXT
 
     if cmd.startswith(("найди", "найти", "файл", "диск")):
         # «(найди | файл | диск) [вид] X» — единый поиск Excel таблицы:
         # ТОЛЬКО на дисках, фолбэк — глобально в библиотеке MA; вид — слово
         # «альбом/трек/плейлист», bare = исполнитель («файл …» → трек).
         # Триггеры/вид разбирает ma_api.find_media_play (cmd идёт как есть).
-        return _voice(await ma_api.find_media_play(
+        prompt = ma_api.find_media_prompt(
+            cmd, default_media="track" if "файл" in cmd else "artist"
+        )
+        if prompt:
+            return prompt
+        _spawn_bg_search(ma_api.find_media_play(
             mass, pid, cmd,
             default_media="track" if "файл" in cmd else "artist",
         ))
+        return BG_SEARCH_TEXT
 
     if cmd.startswith(("включи", "включить")):
         query = _VKL_RE.sub("", cmd, count=1).strip()
         if not query:
             return "скажите, что включить"
-        return _voice(await ma_api.artist_top_tracks_play(mass, pid, query))
+        _spawn_bg_search(ma_api.artist_top_tracks_play(mass, pid, query))
+        return BG_SEARCH_TEXT
 
     return "я не поняла команду"
 
