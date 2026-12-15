@@ -390,13 +390,15 @@ def test_alice_prefix_skaz_raz_stripped() -> None:
     mass = _mass()
     mass.players._players = {
         "p1": _FakePlayer("p1", "Душ-спикер", playback="playing"),
-        "p2": _FakePlayer("p2", "Гараж-спикер"),
+        "p2": _FakePlayer("p2", "Гараж-спикер", playback="idle"),
     }
     mass.player_queues.queue = _FakeQueue(_FakeQueueItem("Personal Jesus", "Depeche Mode"))
     ctx = _ctx(mass)
     asyncio.run(handle_alice(_envelope("это комната Душ"), ctx))
     resp = asyncio.run(handle_alice(_envelope("скажи раз 2 что играет"), ctx))
-    assert resp["response"]["text"] == "сейчас играет «Personal Jesus» — Depeche Mode"
+    assert resp["response"]["text"] == (
+        "сейчас играет «Personal Jesus — Depeche Mode» (Душ-спикер)"
+    ), "список играющих плееров: имя трека + имя плеера"
     resp = _run_with_bg(handle_alice(_envelope("скажи раз два переключи музыку в гараж"), ctx))
     assert resp["response"]["text"] == "Переключаю", "transfer в фоне, ответ сразу"
     assert mass.player_queues.transfers == [("p1", "p2", None)]
@@ -413,7 +415,9 @@ def test_whats_playing() -> None:
     ctx = _ctx(mass)
     asyncio.run(handle_alice(_envelope("это комната Душ"), ctx))
     resp = asyncio.run(handle_alice(_envelope("что играет"), ctx))
-    assert resp["response"]["text"] == "сейчас играет «Personal Jesus» — Depeche Mode"
+    assert resp["response"]["text"] == (
+        "сейчас играет «Personal Jesus — Depeche Mode» (Душ-спикер)"
+    )
 
 
 def test_volume_limit_set_and_query() -> None:

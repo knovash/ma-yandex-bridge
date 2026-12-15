@@ -1082,6 +1082,45 @@ async def favorite_name_play(
     return f"ERROR ma favorites: «{query}» не найдено в Избранном"
 
 
+async def whats_playing_all_text(mass: MusicAssistant) -> str:
+    """«что играет» по ВСЕМ играющим плеерам (владелец 15.12):
+    «сейчас играет «X — Artist» (HomePod1), «Y» (Душ)».
+    Ни один не играет → «MA: сейчас ничего не играет».
+    Эффективное «играет» — как в switch_here (playback_state или очередь).
+    """
+    parts: list[str] = []
+    seen_names: set[str] = set()
+    try:
+        players = list(mass.players.all_players())
+    except Exception:  # noqa: BLE001
+        players = []
+    for pl in players:
+        pid = str(pl.player_id)
+        pname = str(getattr(pl, "name", "") or pid)
+        if pname.strip().lower() in seen_names:
+            continue  # дубль основного/протокольного плеера
+        seen_names.add(pname.strip().lower())
+        if not getattr(pl, "available", True):
+            continue
+        if not _is_effectively_playing(mass, pid):
+            continue
+        try:
+            q = mass.player_queues.get_active_queue(pid)
+            item = getattr(q, "current_item", None) if q is not None else None
+        except Exception:  # noqa: BLE001
+            item = None
+        label = _item_text(item) if item is not None else ""
+        if not label:
+            continue
+        artist = getattr(item, "artist", None) if item is not None else None
+        if artist:
+            label += f" — {artist}"
+        parts.append(f"«{label}» ({pname})")
+    if not parts:
+        return "MA: сейчас ничего не играет"
+    return "MA: сейчас играет " + ", ".join(parts)
+
+
 async def whats_playing_text(mass: MusicAssistant, player_id: str) -> str:
     """«что играет»: текст из active queue → current_item (для озвучки станцией).
 
