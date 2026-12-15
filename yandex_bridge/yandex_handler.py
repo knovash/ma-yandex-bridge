@@ -261,22 +261,33 @@ def _device_json(ctx: BridgeContext, room: str) -> dict[str, Any]:
 
 
 def _action_device_json(ctx: BridgeContext, room: str, name: str) -> dict[str, Any]:
-    """Кнопка-действие комнаты — паритет SmartHome.createDeviceToggle sa_client:
-    devices.types.other + on_off (retrievable/reportable), имя = описание кнопки.
-    В списке устройств state не отдаётся (паритет: capability.state = null)."""
+    """Кнопка-действие комнаты.
+
+    Одноразовые (Дальше/Назад/Переключи сюда/Что играет) — как кнопки-скрипты
+    ХА (владелец 15.12): retrievable=false, reportable=false, state=null —
+    приложение всегда считает их выключенными и каждый тап шлёт on=true
+    (кнопка, а не переключатель; раньше retrievable=true кэшировало состояние
+    и второй тап шёл on=false — no-op).
+    Повтор/Рандом — настоящие переключатели: retrievable/reportable, /query
+    отражает реальное состояние очереди MA (repeat/shuffle).
+    """
+    stateful = name in STATEFUL_BUTTONS
+    cap: dict[str, Any] = {
+        "type": "devices.capabilities.on_off",
+        "retrievable": stateful,
+        "reportable": stateful,
+    }
+    if stateful:
+        cap["parameters"] = {"instance": "on", "random_access": False}
+    else:
+        cap["parameters"] = {"split": False}
+        cap["state"] = None
     return {
         "id": ctx.action_device_id(room, name),
         "name": name,
         "room": room,
         "type": ACTION_DEVICE_TYPE,
-        "capabilities": [
-            {
-                "type": "devices.capabilities.on_off",
-                "retrievable": True,
-                "reportable": True,
-                "parameters": {"instance": "on", "random_access": False},
-            }
-        ],
+        "capabilities": [cap],
         "properties": [],
     }
 
@@ -335,15 +346,18 @@ async def _query(request_id: str | None, body: dict[str, Any], ctx: BridgeContex
             btn_room, button = action
             on = bool(await ctx.action_state(btn_room, button))
             LOGGER.info("УДЯ query кнопка «%s» [%s]: on=%s", button, btn_room, on)
+            if button in STATEFUL_BUTTONS:
+                cap_q = {
+                    "type": "devices.capabilities.on_off",
+                    "state": {"instance": "on", "value": on},
+                }
+            else:
+                # одноразовые объявлены state=null (как кнопки-скрипты ХА)
+                cap_q = {"type": "devices.capabilities.on_off", "state": None}
             out.append(
                 {
                     "id": dev_id,
-                    "capabilities": [
-                        {
-                            "type": "devices.capabilities.on_off",
-                            "state": {"instance": "on", "value": on},
-                        }
-                    ],
+                    "capabilities": [cap_q],
                 }
             )
             continue

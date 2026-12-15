@@ -213,7 +213,17 @@ def test_user_devices_include_action_devices() -> None:
         assert btn["name"] == name and btn["room"] == "Душ"
         caps = btn["capabilities"]
         assert len(caps) == 1 and caps[0]["type"] == "devices.capabilities.on_off"
-        assert "state" not in caps[0]
+        if name == "Повтор":
+            # переключатель: retrievable, состояние по /query
+            assert caps[0]["retrievable"] is True and caps[0]["reportable"] is True
+            assert "state" not in caps[0]
+        else:
+            # одноразовые — как кнопки-скрипты ХА (владелец 15.12):
+            # всегда «выкл» в приложении, каждый тап шлёт on=true
+            assert caps[0]["retrievable"] is False
+            assert caps[0]["reportable"] is False
+            assert caps[0]["state"] is None
+            assert caps[0]["parameters"] == {"split": False}
         assert ctx.action_device_id("Улица", name) not in by_id, "Улица без Действий"
     assert len(devices) == 2 + 3, "2 «музыка» + 3 кнопки"
 
@@ -360,7 +370,7 @@ def test_action_unknown_button_id_error() -> None:
 
 
 def test_query_button_state() -> None:
-    """/query кнопки: Повтор отражает флаг комнаты, одноразовые всегда false."""
+    """/query кнопки: Повтор отражает флаг комнаты; одноразовые state=null."""
     ctx = _ctx_actions(buttons=("Повтор", "Переключи сюда"))
     ctx.flags.setdefault("Душ", {})["repeat"] = True
     body = {"devices": [
@@ -373,11 +383,13 @@ def test_query_button_state() -> None:
 
     devices = asyncio.run(run())["payload"]["devices"]
     assert devices[0]["capabilities"][0]["state"]["value"] is True
-    assert devices[1]["capabilities"][0]["state"]["value"] is False
+    assert devices[1]["capabilities"][0]["state"] is None, (
+        "одноразовая кнопка объявлена state=null — Яндекс не шлёт off"
+    )
 
 
 def test_action_device_json_structure() -> None:
-    """Кнопка в списке устройств: devices.types.other + on_off без state."""
+    """Кнопка-переключатель в списке устройств: on_off без state."""
     ctx = _ctx_actions()
     btn = _action_device_json(ctx, "Душ", "Рандом")
     assert btn["id"] == ctx.action_device_id("Душ", "Рандом")
@@ -385,6 +397,21 @@ def test_action_device_json_structure() -> None:
     assert btn["type"] == "devices.types.other"
     assert btn["capabilities"][0]["type"] == "devices.capabilities.on_off"
     assert "state" not in btn["capabilities"][0]
+    assert btn["capabilities"][0]["retrievable"] is True
+
+
+def test_action_device_json_oneshot_ha_style() -> None:
+    """Одноразовая кнопка — как кнопки-скрипты ХА: retrievable=false,
+    reportable=false, state=null (кейс владельца 15.12: кнопка вместо
+    переключателя, каждый тап шлёт on=true)."""
+    ctx = _ctx_actions()
+    btn = _action_device_json(ctx, "Душ", "Дальше")
+    cap = btn["capabilities"][0]
+    assert cap["type"] == "devices.capabilities.on_off"
+    assert cap["retrievable"] is False
+    assert cap["reportable"] is False
+    assert cap["state"] is None
+    assert cap["parameters"] == {"split": False}
 
 
 if __name__ == "__main__":
