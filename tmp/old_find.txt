@@ -1,0 +1,10 @@
+def find_scenario_id(scenarios_body: str, name: str) -> str | None:
+    """id сценария по имени из списка (два порядка ключей, как java)."""
+    quoted = re.escape(name)
+    m = re.search(r'\{"id":"([^"]+)"[^{}]*?"name":"' + quoted + r'"', scenarios_body)
+    if m:
+        return m.group(1)
+    m = re.search(r'"name":"' + quoted + r'"[^{}]*?"id":"([^"]+)"', scenarios_body)
+    return m.group(1) if m else None
+
+

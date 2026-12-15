@@ -115,7 +115,40 @@ def tts_scenario_payload(name: str, trigger: str, device_id: str, text: str) -> 
 
 
 def find_scenario_id(scenarios_body: str, name: str) -> str | None:
-    """id сценария по имени из списка (два порядка ключей, как java)."""
+    """id сценария по имени из списка.
+
+    v2 (владелец 15.12): робастный JSON-парсинг — рекурсивный обход ответа
+    /m/user/scenarios. Сценарий «ХА 0c1ae602…» содержит ВЛОЖЕННЫЕ объекты
+    triggers/steps: прежний регэксп [^{}] между id и name на них ломался →
+    сценарий не находился → мост пытался СОЗДАТЬ сценарий → 404
+    DEVICE_NOT_FOUND → тишина вместо озвучки. Если тело не JSON — прежний
+    регэксп-фолбэк (два порядка ключей, как java).
+    """
+    try:
+        data = json.loads(scenarios_body)
+    except Exception:  # noqa: BLE001 — тело не JSON
+        data = None
+
+    def _walk(node):
+        if isinstance(node, dict):
+            if node.get("name") == name and node.get("id"):
+                return str(node["id"])
+            for v in node.values():
+                found = _walk(v)
+                if found:
+                    return found
+        elif isinstance(node, list):
+            for v in node:
+                found = _walk(v)
+                if found:
+                    return found
+        return None
+
+    if data is not None:
+        found = _walk(data)
+        if found:
+            return found
+
     quoted = re.escape(name)
     m = re.search(r'\{"id":"([^"]+)"[^{}]*?"name":"' + quoted + r'"', scenarios_body)
     if m:

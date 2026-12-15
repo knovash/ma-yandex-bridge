@@ -131,6 +131,32 @@ def test_tts_scenario_payload_structure() -> None:
     assert cap["state"] == {"instance": "tts", "value": {"text": 'привет "мир"'}}
 
 
+def test_find_scenario_id_nested_json() -> None:
+    """Вложенный ответ /m/user/scenarios (кейс владельца 15.12): прежний
+    регэксп [^{}] между id и name ломался на вложенных triggers/steps —
+    «ХА 0c1ae602…» не находился, мост пытался СОЗДАТЬ сценарий
+    (404 DEVICE_NOT_FOUND → тишина). JSON-обход находит id в любом порядке."""
+    body = json.dumps({
+        "id": "home1",
+        "scenarios": [{
+            "id": "s42",
+            "is_active": True,
+            "triggers": [{"trigger": {"type": "scenario.trigger.voice",
+                                      "value": "набор букв"}}],
+            "steps": [{"type": "scenarios.steps.actions.v2"}],
+            "name": "ХА 0c1ae602-f240-4f0d-ab20-f0cb52cd05ec",
+        }],
+    })
+    name = "ХА 0c1ae602-f240-4f0d-ab20-f0cb52cd05ec"
+    assert alice_say.find_scenario_id(body, name) == "s42"
+    # прежний регэксп на этом теле действительно ломался (регрессия)
+    import re as _re
+    quoted = _re.escape(name)
+    assert not _re.search(r'\{"id":"([^"]+)"[^{}]*?"name":"' + quoted, body), (
+        "регрессия: регэксп не должен находить это тело"
+    )
+
+
 def test_find_scenario_id_both_orders() -> None:
     body1 = '[{"id":"s1","name":"SA voice ' + DEV + '"}]'
     body2 = '{"scenarios":[{"name":"ХА ' + DEV + '","id":"s2"}]}'
