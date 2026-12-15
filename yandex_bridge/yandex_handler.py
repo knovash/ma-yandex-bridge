@@ -448,9 +448,11 @@ async def _action(request_id: str | None, body: dict[str, Any], ctx: BridgeConte
                             cmds.append(alice_say.voice_say(ctx, prep[0], prep[1]))
                     elif button in BUTTONS_UNSUPPORTED:
                         unsupported = True
-                    elif on or button in STATEFUL_BUTTONS:
+                    else:
+                        # одноразовые кнопки объявлены state=null (ХА-стиль):
+                        # Яндекс для голосового «дальше» чередует true/false
+                        # (тогглер) — исполняем на ЛЮБОЕ значение (владелец 15.12)
                         cmds.append(ctx.do_action(room, button, on))
-                    # else: off одноразовой кнопки — no-op
                 else:
                     unsupported = True
             elif cap_type == "devices.capabilities.range" and instance == "volume":
@@ -489,20 +491,15 @@ async def _action(request_id: str | None, body: dict[str, Any], ctx: BridgeConte
                 # одноразовые кнопки всегда «выкл» (паритет
                 # setResultDoneAndState(device, false)), остальное — echo value
                 if button is not None:
-                    state_value = bool(value) if button in STATEFUL_BUTTONS else False
+                    state_value = bool(value) if button in STATEFUL_BUTTONS else None
                 else:
                     state_value = value
                 result = {"status": "DONE", "error_code": None, "error_message": None}
-            caps_out.append(
-                {
-                    "type": cap_type,
-                    "state": {
-                        "instance": instance,
-                        "value": state_value,
-                        "action_result": result,
-                    },
-                }
-            )
+            state_out: dict[str, Any] = {"instance": instance}
+            if state_value is not None:
+                state_out["value"] = state_value
+            state_out["action_result"] = result
+            caps_out.append({"type": cap_type, "state": state_out})
         if cap_descs:
             action_descs.append(f"{dev_label}: " + "; ".join(cap_descs))
         out.append({"id": dev_id, "capabilities": caps_out})

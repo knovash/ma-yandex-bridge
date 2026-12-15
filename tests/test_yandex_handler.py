@@ -251,12 +251,13 @@ async def _run_action(ctx: LocalSimContext, dev_id: str, value) -> dict:
 
 
 def test_action_button_one_shot_executes_and_stays_off() -> None:
-    """Кнопка-действие «вкл» → DONE, state=false (паритет setResultDoneAndState)."""
+    """Кнопка-действие «вкл» → DONE; state БЕЗ value (ХА-стиль state=null —
+    Яндекс не запоминает «вкл», следующий тап/фраза шлют true снова)."""
     ctx = _ctx_actions()
     dev_id = ctx.action_device_id("Душ", "Переключи сюда")
     cap = asyncio.run(_run_action(ctx, dev_id, True))["payload"]["devices"][0]["capabilities"][0]
     assert cap["state"]["action_result"]["status"] == "DONE"
-    assert cap["state"]["value"] is False, "одноразовая кнопка всегда «выкл»"
+    assert "value" not in cap["state"], "state=null: значение не возвращается"
     assert ctx.actions == [("Душ", "Переключи сюда", True)]
 
 
@@ -296,12 +297,15 @@ def test_action_response_immediate_execution_deferred() -> None:
 
 
 def test_action_button_off_is_noop() -> None:
-    """«выкл» одноразовой кнопки — DONE без исполнения (двойного срабатывания нет)."""
+    """off одноразовой кнопки ТОЖЕ исполняется (ХА-стиль state=null; Яндекс
+    для голосового «дальше» чередует true/false — владелец 15.12);
+    в ответе state БЕЗ value (не фиксируем «выкл»)."""
     ctx = _ctx_actions(buttons=("Дальше",))
     dev_id = ctx.action_device_id("Душ", "Дальше")
     cap = asyncio.run(_run_action(ctx, dev_id, False))["payload"]["devices"][0]["capabilities"][0]
     assert cap["state"]["action_result"]["status"] == "DONE"
-    assert ctx.actions == [], "off одноразовой кнопки ничего не исполняет"
+    assert "value" not in cap["state"]
+    assert ctx.actions == [("Душ", "Дальше", False)]
 
 
 def test_action_button_stateful_repeat_reflects_state() -> None:
@@ -344,7 +348,7 @@ def test_action_whats_playing_voices_alice() -> None:
         yandex_handler.ma_api.whats_playing_text = saved_wpt
     result = cap["state"]["action_result"]
     assert result["status"] == "DONE"
-    assert cap["state"]["value"] is False, "одноразовая кнопка — всегда выкл"
+    assert "value" not in cap["state"], "одноразовая кнопка — state без value"
     assert calls == [("alice-1", "сейчас играет «Kraftwerk - The Model»")]
     assert ctx.actions == [], "do_action для этой кнопки не вызывается"
 
