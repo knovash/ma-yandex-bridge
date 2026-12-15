@@ -2046,7 +2046,10 @@ async def _search_play_do(ctx, action: str, room: str | None, value: str | None)
             default_media="artist" if action == "find_artist" else "track",
         )
     if action == "favorite_name":
-        return await ma_api.favorite_name_play(mass, pid, query)
+        return await ma_api.favorite_name_play(
+            mass, pid, query,
+            source=channel_source(str(getattr(ctx.provider, "channel_source", None) or "")),
+        )
     if action == "radio_station":
         return await ma_api.radio_search_play(mass, pid, query)
     media_type = {

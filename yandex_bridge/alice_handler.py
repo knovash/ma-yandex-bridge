@@ -46,14 +46,17 @@ from typing import Any
 try:
     from . import ma_api
     from . import requests_log
-    from .config import KNOWN_ROOMS
+    from .config import KNOWN_ROOMS, channel_source
 except ImportError:  # standalone-загрузка модуля по файлу (tests, local_run)
     import ma_api  # type: ignore[no-redef]
     import requests_log  # type: ignore[no-redef]
     try:
-        from config import KNOWN_ROOMS  # type: ignore[no-redef]
+        from config import KNOWN_ROOMS, channel_source  # type: ignore[no-redef]
     except ImportError:
         KNOWN_ROOMS = ["Душ", "Улица", "Спальня", "Гостиная", "Гараж", "Веранда"]
+
+        def channel_source(value: str | None) -> str:  # type: ignore[misc]
+            return "shortcuts" if value == "shortcuts" else "favorite_radios"
 
 LOGGER = logging.getLogger(__name__)
 
@@ -342,7 +345,8 @@ async def process_command(ctx, alice_id: str | None, command: str | None) -> str
         ).strip()
         if not query:
             return "скажите название канала"
-        return _voice(await ma_api.favorite_name_play(mass, pid, query))
+        src = channel_source(str(getattr(ctx.provider, "channel_source", None) or ""))
+        return _voice(await ma_api.favorite_name_play(mass, pid, query, source=src))
 
     if cmd.startswith("избранное"):
         # «(включи) избранное X» — «включи» необязательно (Excel таблицы команд)

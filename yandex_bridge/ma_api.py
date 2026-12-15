@@ -818,14 +818,38 @@ async def radio_search_play(mass: MusicAssistant, player_id: str, query: str) ->
     return f"Включаю радио «{name}»"
 
 
-async def favorite_name_play(mass: MusicAssistant, player_id: str, query: str) -> str:
+async def favorite_name_play(
+    mass: MusicAssistant, player_id: str, query: str, source: str = "favorite_radios"
+) -> str:
     """favorite_name: поиск по Избранному MA (favorite=true), первое совпадение по имени.
 
     Порядок проверки (как в java): playlists, radios, tracks, albums.
+    source — настройка «Источник каналов» (владелец 2026-12-15):
+    shortcuts → сначала закладки Home→Shortcuts (там SomaFM-станции;
+    кейс владельца: «избранное deep space» — в библиотечном Избранном
+    на .112 пусто, станции заведены в Shortcuts);
+    favorite_radios → библиотечное Избранное радио (radios favorite=true).
     """
     q = (query or "").lower().strip()
     if not q:
         return "ERROR ma favorites: пустой запрос"
+    if source == "shortcuts":
+        try:
+            for it in await sidebar_shortcuts(mass, limit=9):
+                if it is None:
+                    continue  # дыра от несолвшегося URI
+                nm = _item_text(it)
+                if nm and q in nm.lower():
+                    uri = getattr(it, "uri", "") or ""
+                    if not uri:
+                        continue
+                    ok = await play_media(mass, player_id, uri)
+                    LOGGER.info("MA favorites[shortcuts]: «%s» → %s (%s)", query, nm, uri)
+                    if not ok:
+                        return "ERROR ma play_media (MA недоступен)"
+                    return nm
+        except Exception as exc:  # noqa: BLE001
+            LOGGER.warning("ma favorites shortcuts failed: %s", exc)
     for attr, label in (
         ("playlists", "плейлист"),
         ("radios", "радио"),

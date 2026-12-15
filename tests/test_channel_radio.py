@@ -462,7 +462,54 @@ def test_favorite_name_play_radio_server_mode() -> None:
     assert mass.player_queues.played == [("p1", "somafm://radio/deepspaceone")]
 
 
+class _FakeShortcutsMusic(_FakeServerMusic):
+    """Music с резолвом URI закладок Home→Shortcuts (get_item_by_uri)."""
+
+    def __init__(self, items: dict[str, _FakeRadio]) -> None:
+        super().__init__(_FakeRadios([]))  # библиотечное Избранное ПУСТО
+        self._items = items
+
+    async def get_item_by_uri(self, uri: str):
+        return self._items[uri]
+
+
+class _FakeFavAuthUser:
+    role_value = "admin"
+    preferences = {"sidebar.shortcuts": ["library://radio/1", "library://radio/2"]}
+
+    @property
+    def role(self):
+        return type("R", (), {"value": self.role_value})()
+
+
+class _FakeFavAuth:
+    async def list_users(self):
+        return [_FakeFavAuthUser()]
+
+
+class _FakeFavWebserver:
+    auth = _FakeFavAuth()
+
+
+def test_favorite_name_play_shortcuts_source() -> None:
+    """source=shortcuts: «избранное X» ищет в закладках Home→Shortcuts
+    (кейс владельца 15.12: deep space заведена в Shortcuts, в библиотечном
+    Избранном пусто — без ветки shortcuts ответ был «не найдено»)."""
+    _install_models_stub()
+    items = {
+        "library://radio/1": _FakeRadio("SomaFM: Groove Salad", "somafm://radio/groovesalad"),
+        "library://radio/2": _FakeRadio("SomaFM: Deep Space One", "somafm://radio/deepspaceone"),
+    }
+    mass = _FakeMass({"p1": _FakePlayer("p1")}, [])
+    mass.music = _FakeShortcutsMusic(items)
+    mass.webserver = _FakeFavWebserver()
+    text = asyncio.run(ma_api.favorite_name_play(mass, "p1", "deep space", source="shortcuts"))
+    assert text == "SomaFM: Deep Space One"
+    assert mass.player_queues.played == [("p1", "somafm://radio/deepspaceone")]
+
+
 if __name__ == "__main__":
+    test_favorite_name_play_shortcuts_source()
     test_favorite_name_play_radio_server_mode()
     test_channel_plays_nth_favorite()
     test_channel_clamps_to_available_favorites()
