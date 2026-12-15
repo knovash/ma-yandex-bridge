@@ -333,15 +333,23 @@ async def station_device_id_for_room(cookies: str, room: str) -> str | None:
         if str(r.get("name") or "").strip() == str(room).strip():
             room_id = r.get("id")
             break
+    all_devices = data.get("devices") or []
+    rooms_seen = sorted({str(d.get("room")) for d in all_devices})
     devices_in_room = [
         str(d.get("id"))
-        for d in data.get("devices") or []
+        for d in all_devices
         if d.get("room") == room_id
     ]
     LOGGER.info(
-        "station lookup: room=%r -> id=%r; устройств в комнате: %s",
-        room, room_id, devices_in_room,
+        "station lookup: room=%r -> id=%r; устройств всего: %s; в комнате: %s; rooms_seen: %s",
+        room, room_id, len(all_devices), len(devices_in_room), rooms_seen,
     )
+    for d in all_devices[:5]:
+        LOGGER.info(
+            "station lookup sample: id=%s room=%r quasar=%s name=%r",
+            d.get("id"), d.get("room"), bool((d.get("quasar_info") or {}).get("device_id")),
+            str(d.get("name"))[:30],
+        )
     if not room_id:
         LOGGER.warning("station lookup: комната %r не найдена в УДЯ", room)
         return None
