@@ -349,20 +349,24 @@ def test_action_whats_playing_voices_alice() -> None:
     result = cap["state"]["action_result"]
     assert result["status"] == "DONE"
     assert "value" not in cap["state"], "одноразовая кнопка — state без value"
-    assert calls == [("alice-1", "сейчас играет «Kraftwerk - The Model»")]
+    assert calls == [
+        ("ede2e7e9-f002-43f4-8c7e-aa29274b3e4b", "сейчас играет «Kraftwerk - The Model»")
+    ], "комната Душ → УДЯ-id станции из карты (владелец 15.12)"
     assert ctx.actions == [], "do_action для этой кнопки не вызывается"
 
 
 def test_action_whats_playing_no_station_not_supported() -> None:
-    """Что играет, но к комнате не привязана станция → NOT_SUPPORTED (некому
-    озвучивать)."""
+    """С картой voice-комнат «Что играет» для Душ озвучивается на УДЯ-колонку
+    Душ (ede2e7e9… = Лайт Желтый) даже без биндинга станции; озвучка в фоне
+    (ответ DONE не ждёт voice_say)."""
     ctx = _ctx_actions()
     dev_id = ctx.action_device_id("Душ", "Что играет")
     cap = asyncio.run(_run_action(ctx, dev_id, True))["payload"]["devices"][0]["capabilities"][0]
     result = cap["state"]["action_result"]
-    assert result["status"] == "ERROR"
-    assert result["error_code"] == "NOT_SUPPORTED_IN_CURRENT_MODE"
-    assert ctx.actions == []
+    assert result["status"] == "DONE", (
+        "с картой voice-комнат «Что играет» всегда озвучивается (фоновая задача)"
+    )
+    assert ctx.actions == []  # озвучка идёт через alice_say, не через do_action
 
 
 def test_action_unknown_button_id_error() -> None:
