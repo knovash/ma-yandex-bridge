@@ -273,34 +273,58 @@ async def switch_here(mass, ctx, target_room: str) -> str:
     if not target_pid:
         return f"ERROR ma transfer: комната не найдена (room={target_room})"
     src_room = src_pid = None
-    for room in ctx.rooms:
-        pid = ctx.resolve_player_id(room)
-        if not pid or pid == target_pid:
-            continue
-        st = player_state(mass, pid)
-        if _is_effectively_playing(mass, pid) and st.get("available", True):
-            src_room, src_pid = room, pid
-            break
+    src_stopped: tuple[str, str] | None = None
+    # источник с очередью, но БЕЗ состояния playing: UPnP/WiiM-плееры
+    # (Smart TV Pro, Radiotechnika) застревают в playback_state=idle и
+    # queue.state=idle, хотя аудио реально идёт (кейс владельца 15.12)
     parts = []
     for room in ctx.rooms:
-        rpid = ctx.resolve_player_id(room)
-        if not rpid:
+        pid = ctx.resolve_player_id(room)
+        if not pid:
             parts.append(f"{room}=no-pid")
             continue
-        st_play = player_state(mass, rpid).get("playback", "idle")
+        if pid == target_pid:
+            parts.append(f"{room}={pid}:target")
+            continue
+        st = player_state(mass, pid)
+        if not st.get("available", True):
+            parts.append(f"{room}={pid}:unavailable")
+            continue
+        eff = _is_effectively_playing(mass, pid)
+        has_cur = False
+        try:
+            _q = mass.player_queues.get_active_queue(pid)
+            has_cur = _q is not None and getattr(_q, "current_item", None) is not None
+        except Exception:  # noqa: BLE001
+            pass
         parts.append(
-            f"{room}={rpid}:{'PLAYING*' if _is_effectively_playing(mass, rpid) else st_play}"
+            f"{room}={pid}:{'PLAYING*' if eff else st.get('playback', 'idle')}"
+            f"{'+q' if has_cur and not eff else ''}"
         )
+        if eff and src_pid is None:
+            src_room, src_pid = room, pid
+        elif has_cur and src_stopped is None:
+            src_stopped = (room, pid)
     LOGGER.info(
         "switch_here scan: target=%r -> %s; rooms: %s",
         target_room,
         target_pid,
         "; ".join(parts),
     )
+    if src_pid is None and src_stopped is not None:
+        # состояние застряло, но очередь с музыкой есть — переносим её и
+        # ЗАПУСКАЕМ цель (источник не отчитался playing, MA сам не стартует)
+        src_room, src_pid = src_stopped
     if src_pid is None:
         return "MA: сейчас ничего не играет — переключать нечего"
+    was_playing = src_stopped is None
     await timevol_mod.apply_for_player(ctx, target_pid)
     await mass.player_queues.transfer_queue(src_pid, target_pid, None)
+    if not was_playing:
+        try:
+            await play(mass, target_pid)
+        except Exception:  # noqa: BLE001 — цель может уже играть
+            pass
     text = f"MA: перенёс воспроизведение из «{src_room}» в «{target_room}»"
     # журнал «История запросов» в формате владельца (15.12)
     try:

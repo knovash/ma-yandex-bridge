@@ -567,6 +567,23 @@ def test_switch_source_idle_player_queue_playing() -> None:
     assert mass.player_queues.transfers == [("p3", "p1", None)]
 
 
+def test_switch_source_stuck_idle_with_queue() -> None:
+    """Smart TV кейс (15.12): playback idle И queue.state idle (UPnP state
+    застрял), но в очереди есть current_item — такой плеер тоже источник;
+    после transfer цель ЗАПУСКАЕТСЯ (play), т.к. источник не отчитался playing."""
+    mass = _FakeMass([
+        _FakePlayer("p1", "Душ-спикер"),
+        _FakePlayer("p3", "Smart TV Pro"),
+    ])
+    ctx = _ctx(mass)
+    ctx.provider._collect_rooms = lambda: {"Душ": "p1", "Веранда": "p3"}
+    mass.player_queues.queue = _FakeQueue(_FakeQueueItem("Кино", uri="file://kino"))
+    text = asyncio.run(handle_phrase(ctx, {"action": "switch_here", "room": "Душ"}))
+    assert text == "MA: перенёс воспроизведение из «Веранда» в «Душ»"
+    assert mass.player_queues.transfers == [("p3", "p1", None)]
+    assert mass.players.play_calls == ["p1"]
+
+
 def test_whats_playing_queue_state_playing() -> None:
     """«что играет» на DLNA-плеере: playback idle, очередь PLAYING → играет."""
     mass = _FakeMass([_FakePlayer("p1", "Radiotechnika")])
