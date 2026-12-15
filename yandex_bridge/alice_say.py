@@ -285,6 +285,7 @@ async def _say(cookies: str, device_id: str, text: str) -> None:
         len(body), len(names), "SA voice " + device_id,
     )
     LOGGER.info("ALICE scenarios имена: %s", names[:25])
+    LOGGER.info("ALICE scenarios body[:800]: %s", body[:800])
     sid = find_scenario_id(body, "SA voice " + device_id) or find_scenario_id(
         body, "ХА " + device_id
     )
