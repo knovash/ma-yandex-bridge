@@ -319,26 +319,40 @@ async def station_device_id_for_room(cookies: str, room: str) -> str | None:
     404 DEVICE_NOT_FOUND (кейсы владельца 15.12). Станция ищется по
     quasar_info (он есть только у колонок Яндекса в комнате).
     """
+    room_id = None
     try:
         status, body = await _request("GET", f"{BASE}/m/user/devices", None, cookies)
         _check(status, body, "список устройств")
         data = json.loads(body)
     except AliceSayError:
         raise
-    except Exception:  # noqa: BLE001 — парсинг/сеть: вернуть None (фолбэк)
+    except Exception as exc:  # noqa: BLE001
+        LOGGER.warning("station lookup: GET devices failed: %s", exc)
         return None
-    room_id = None
     for r in data.get("rooms") or []:
         if str(r.get("name") or "").strip() == str(room).strip():
             room_id = r.get("id")
             break
+    devices_in_room = [
+        str(d.get("id"))
+        for d in data.get("devices") or []
+        if d.get("room") == room_id
+    ]
+    LOGGER.info(
+        "station lookup: room=%r -> id=%r; устройств в комнате: %s",
+        room, room_id, devices_in_room,
+    )
     if not room_id:
+        LOGGER.warning("station lookup: комната %r не найдена в УДЯ", room)
         return None
     for dev in data.get("devices") or []:
         if dev.get("room") != room_id:
             continue
-        if (dev.get("quasar_info") or {}).get("device_id"):
+        qid = (dev.get("quasar_info") or {}).get("device_id")
+        if qid:
+            LOGGER.info("station lookup: найдена станция %s", dev.get("id"))
             return str(dev.get("id"))
+    LOGGER.warning("station lookup: колонки с quasar_info в комнате нет")
     return None
 
 
