@@ -444,7 +444,26 @@ def test_do_command_relative_steps_shortcuts() -> None:
     assert ctx.current_channel("Душ") == 1
 
 
+def test_favorite_name_play_radio_server_mode() -> None:
+    """MA 2.x: у MusicController НЕТ .radios → радио-избранное в
+    favorite_name_play ищется через get_controller(MediaType.RADIO)
+    (кейс владельца 15.12: «избранное deep space» → «не найдено в
+    Избранном», т.к. ветка radios падала AttributeError и молча
+    пропускалась)."""
+    _install_models_stub()
+    favorites = [
+        _FakeRadio("SomaFM: Groove Salad", "somafm://radio/groovesalad"),
+        _FakeRadio("SomaFM: Deep Space One", "somafm://radio/deepspaceone"),
+    ]
+    mass = _FakeMass({"p1": _FakePlayer("p1")}, [])
+    mass.music = _FakeServerMusic(_FakeRadios(favorites))
+    text = asyncio.run(ma_api.favorite_name_play(mass, "p1", "deep space"))
+    assert text == "SomaFM: Deep Space One"
+    assert mass.player_queues.played == [("p1", "somafm://radio/deepspaceone")]
+
+
 if __name__ == "__main__":
+    test_favorite_name_play_radio_server_mode()
     test_channel_plays_nth_favorite()
     test_channel_clamps_to_available_favorites()
     test_channel_out_of_range_and_empty_favorites()

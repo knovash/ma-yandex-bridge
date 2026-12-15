@@ -296,6 +296,22 @@ async def pause(mass: MusicAssistant, player_id: str) -> bool:
         return False
 
 
+def _radios_controller(mass: MusicAssistant):
+    """Контроллер радио: MA 2.x (get_controller(MediaType.RADIO)) или legacy .radios."""
+    music = getattr(mass, "music", None)
+    if music is None:
+        return None
+    radios = getattr(music, "radios", None)
+    if radios is not None:
+        return radios
+    try:
+        from music_assistant_models.enums import MediaType  # noqa: PLC0415
+
+        return music.get_controller(MediaType.RADIO)
+    except Exception:  # noqa: BLE001 — standalone/тесты
+        return None
+
+
 async def radio_favorites(mass: MusicAssistant, limit: int = 9, order_by: str = "sort_name") -> list:
     """Избранные радио MA (Discover → Favorite Radio station) в заданном порядке.
 
@@ -817,7 +833,15 @@ async def favorite_name_play(mass: MusicAssistant, player_id: str, query: str) -
         ("albums", "альбом"),
     ):
         try:
-            controller = getattr(mass.music, attr)
+            if attr == "radios":
+                # MA 2.x: у MusicController НЕТ .radios (регрессия 10.12) —
+                # радио-избранное через get_controller(MediaType.RADIO),
+                # иначе ветка молча пропускается и радиостанции не находятся
+                controller = _radios_controller(mass)
+            else:
+                controller = getattr(mass.music, attr)
+            if controller is None:
+                raise AttributeError(attr)
             items = await controller.library_items(favorite=True, limit=200) or []
         except Exception as exc:  # noqa: BLE001
             LOGGER.warning("ma favorites %s failed: %s", attr, exc)
