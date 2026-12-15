@@ -325,6 +325,32 @@ VOICE_ROOM_MAP = {
 }
 
 
+def voice_room_id(ctx, room: str) -> str | None:
+    """УДЯ-id станции комнаты: RAW voice_map (JSON «комната»: «УДЯ-id»)
+    → дефолт VOICE_ROOM_MAP (комнаты владельца). Реестр/сеть не нужны."""
+    room_key = str(room or "").strip().lower()
+    raw = ""
+    provider = getattr(ctx, "provider", None)
+    getter = getattr(provider, "voice_map_raw", None)
+    if callable(getter):
+        try:
+            raw = str(getter() or "").strip()
+        except Exception:  # noqa: BLE001
+            raw = ""
+    if not raw:
+        raw = str(getattr(ctx, "_voice_map_raw", "") or "").strip()
+    if raw:
+        try:
+            data = json.loads(raw)
+            if isinstance(data, dict):
+                for k, v in data.items():
+                    if str(k).strip().lower() == room_key and str(v).strip():
+                        return str(v).strip()
+        except Exception:  # noqa: BLE001 — невалидный JSON: дефолт ниже
+            pass
+    return VOICE_ROOM_MAP.get(room_key)
+
+
 async def station_device_id_for_room(cookies: str, room: str) -> str | None:
     """УДЯ device_id станции комнаты (из УДЯ m/user/devices).
 

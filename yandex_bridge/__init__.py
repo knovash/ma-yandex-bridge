@@ -42,6 +42,7 @@ from .config import (
     CONF_SKILL_ID,
     CONF_STATIONS,
     CONF_YA_COOKIES,
+    CONF_VOICE_MAP,
     CONF_YANDEX_UID,
     DEFAULT_CLOUD_URL,
     KNOWN_ROOMS,
@@ -585,6 +586,17 @@ class YandexBridgeProvider(PluginProvider):
         result = parse_buttons_string(normalized)
         LOGGER.info("buttons: включённые кнопки → %s", result)
         return result
+
+    def voice_map_raw(self) -> str:
+        """Карта «комната → УДЯ-id станции» (CONF_VOICE_MAP; '' = дефолт)."""
+        try:
+            raw = self.mass.config.get_raw_provider_config_value(
+                self.instance_id, CONF_VOICE_MAP
+            )
+        except Exception as exc:  # noqa: BLE001
+            LOGGER.warning("voice_map_raw: конфиг недоступен: %s", exc)
+            raw = None
+        return str(raw or "").strip()
 
     def ya_cookies_raw(self) -> str:
         """Текущая строка кук Яндекса (CONF_YA_COOKIES; '' = не заданы)."""
