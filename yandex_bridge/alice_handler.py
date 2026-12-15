@@ -484,7 +484,9 @@ async def handle_alice(envelope: dict[str, Any], ctx) -> dict[str, Any]:
     alice_id = _find_value(body, "application_id")
     cmd_l = str(command or "").strip().lower()
     # журнал истории запросов — только поисковые фразы навыка («включи …»)
-    want_log = bool(re.search(r"(?:включи|включить|избранное|радио|потифай|спотифай)", cmd_l))
+    want_log = bool(re.search(
+        r"(?:включи|включить|избранное|радио|потифай|спотифай|переключи)", cmd_l
+    ))
     if want_log:
         room = _load_alice_rooms(ctx).get(str(alice_id or ""), "—")
         requests_log.log_request(f"[{room}] {cmd_l}")

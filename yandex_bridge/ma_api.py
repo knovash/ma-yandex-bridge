@@ -295,7 +295,20 @@ async def switch_here(mass, ctx, target_room: str) -> str:
         return "MA: сейчас ничего не играет — переключать нечего"
     await timevol_mod.apply_for_player(ctx, target_pid)
     await mass.player_queues.transfer_queue(src_pid, target_pid, None)
-    return f"MA: перенёс воспроизведение из «{src_room}» в «{target_room}»"
+    text = f"MA: перенёс воспроизведение из «{src_room}» в «{target_room}»"
+    # журнал «История запросов» в формате владельца (15.12)
+    try:
+        try:
+            from . import requests_log as _rlog
+        except ImportError:  # standalone-загрузка по файлу
+            import requests_log as _rlog  # type: ignore[no-redef]
+        _rlog.log_request(
+            f"[{src_room}] transfer_queue({src_pid}, {target_pid}, auto_play=None)"
+        )
+        _rlog.log_result(text)
+    except Exception:  # noqa: BLE001 — журнал не ломает переключение
+        pass
+    return text
 
 
 async def pause(mass: MusicAssistant, player_id: str) -> bool:
