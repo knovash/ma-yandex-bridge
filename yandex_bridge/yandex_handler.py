@@ -128,16 +128,15 @@ def _alice_id_for_room(ctx, room: str) -> str | None:
 
 
 async def _whats_say_prepare(ctx, room: str) -> tuple[str, str] | None:
-    """Локальная (быстрая) подготовка кнопки «Что играет»: плеер комнаты →
-    текст статуса → станция с aliceId. None = нечего озвучить (нет плеера,
-    пусто/ошибка статуса, нет привязанной станции) → NOT_SUPPORTED сразу.
+    """Локальная (быстрая) подготовка кнопки «Что играет»: ВСЕ играющие
+    плееры MA (whats_playing_all_text — тот же метод, что в навыке;
+    владелец 15.12) → текст статуса → станция с aliceId.
+    None = нет привязанной станции → NOT_SUPPORTED сразу.
+    «Ничего не играет» — тоже озвучивается (кнопка отвечает всегда).
 
     Сеть (сам voice_say) сюда не входит — она уходит в фон (пункт 1 анализа
     2026-12-12: ответ УДЯ не ждёт озвучку)."""
-    pid = (getattr(ctx, "rooms", {}) or {}).get(room)
-    if not pid:
-        return None
-    text = str(await ma_api.whats_playing_text(ctx.mass, pid) or "").strip()
+    text = str(await ma_api.whats_playing_all_text(ctx.mass) or "").strip()
     if text.startswith("MA: "):
         text = text[len("MA: "):]
     if not text or text.startswith(("ERROR", "плеер недоступен")):
@@ -438,7 +437,8 @@ async def _action(request_id: str | None, body: dict[str, Any], ctx: BridgeConte
                 # кнопка-действие: паритет ProviderAction.RunOtherDevice sa_client
                 if cap_type == "devices.capabilities.on_off":
                     on = bool(value)
-                    if button == "Что играет" and on:
+                    if button == "Что играет":
+                        # озвучка на ЛЮБОЕ значение on_off (владелец 15.12)
                         # локальная подготовка сразу (нет станции/плеера →
                         # NOT_SUPPORTED как раньше), озвучка — в фоне
                         prep = await _whats_say_prepare(ctx, room)
