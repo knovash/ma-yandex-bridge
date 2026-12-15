@@ -381,12 +381,16 @@ async def process_command(ctx, alice_id: str | None, command: str | None) -> str
         await ma_api.shuffle_set(mass, pid, on)
         return "рандом включён" if on else "рандом выключен"
     if cmd in ("переключи сюда", "переключи музыку сюда"):
-        return _voice(await ma_api.switch_here(mass, ctx, room))
+        # transfer на AirPlay идёт 5..9 с — Яндекс не дождётся (как со
+        # Spotify, владелец 15.12): отвечаем сразу, переключение в фоне
+        _spawn_bg_search(ma_api.switch_here(mass, ctx, room))
+        return "Переключаю"
     if cmd.startswith(("переключи музыку в", "переключи музыку на")):
         tail = re.sub(r"^переключи музыку\s+(?:в|на)?\s*", "", cmd, count=1).strip()
         if not tail:
             return "скажите: переключи музыку в — и название комнаты"
-        return _voice(await ma_api.switch_here(mass, ctx, tail))
+        _spawn_bg_search(ma_api.switch_here(mass, ctx, tail))
+        return "Переключаю"
 
     if cmd.startswith(("включи избранное", "включить избранное",
                        "включи канал", "включить канал")):

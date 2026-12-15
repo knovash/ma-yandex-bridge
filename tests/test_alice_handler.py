@@ -397,8 +397,8 @@ def test_alice_prefix_skaz_raz_stripped() -> None:
     asyncio.run(handle_alice(_envelope("это комната Душ"), ctx))
     resp = asyncio.run(handle_alice(_envelope("скажи раз 2 что играет"), ctx))
     assert resp["response"]["text"] == "сейчас играет «Personal Jesus» — Depeche Mode"
-    resp = asyncio.run(handle_alice(_envelope("скажи раз два переключи музыку в гараж"), ctx))
-    assert resp["response"]["text"] == "перенёс воспроизведение из «Душ» в «гараж»"
+    resp = _run_with_bg(handle_alice(_envelope("скажи раз два переключи музыку в гараж"), ctx))
+    assert resp["response"]["text"] == "Переключаю", "transfer в фоне, ответ сразу"
     assert mass.player_queues.transfers == [("p1", "p2", None)]
 
 
@@ -531,11 +531,11 @@ def test_skill_transport_matches_local() -> None:
         ("вместе", "я не поняла команду"),
         ("повтор", "повтор включён"),
         ("рандом", "рандом включён"),
-        ("переключи сюда", "перенёс воспроизведение из «Гараж» в «Душ»"),
-        ("переключи музыку в гараж", "перенёс воспроизведение из «Душ» в «гараж»"),
+        ("переключи сюда", "Переключаю"),
+        ("переключи музыку в гараж", "Переключаю"),
     )
     for phrase, expected in checks:
-        resp = asyncio.run(handle_alice(_envelope(phrase), ctx))
+        resp = _run_with_bg(handle_alice(_envelope(phrase), ctx))
         assert resp["response"]["text"] == expected, phrase
     assert mass.players.next_calls == ["ap1"]
     assert mass.players.prev_calls == ["ap1"]
