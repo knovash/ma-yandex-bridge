@@ -117,7 +117,28 @@ async def next_track(mass: MusicAssistant, player_id: str) -> bool:
 
 
 async def previous_track(mass: MusicAssistant, player_id: str) -> bool:
-    """Предыдущий трек (УДЯ: range instance=channel, relative=-1)."""
+    """Предыдущий трек: ВСЕГДА предыдущий элемент очереди (владелец 15.12).
+
+    Штатный MA prev при elapsed>5с перезапускает текущий трек (возврат в
+    начало владельцу не нужен) — поэтому читаем индекс активной очереди и
+    играем play_index(current−1). Индекс недоступен (нет очереди) →
+    штатный cmd_previous_track как фолбэк.
+    (УДЯ: range instance=channel, relative=-1.)
+    """
+    try:
+        q = mass.player_queues.get_active_queue(player_id)
+        idx = getattr(q, "current_index", None) if q is not None else None
+    except Exception:  # noqa: BLE001
+        idx = None
+    if idx is not None:
+        target = max(int(idx) - 1, 0)
+        try:
+            await mass.player_queues.play_index(player_id, target)
+            _note_playing(player_id)
+            return True
+        except Exception as exc:  # noqa: BLE001
+            LOGGER.warning("MA play_index(%s, %s) failed: %s — fallback prev",
+                           player_id, target, exc)
     try:
         await mass.players.cmd_previous_track(player_id)
         _note_playing(player_id)
@@ -1080,6 +1101,45 @@ async def favorite_name_play(
                     return f"{artist} — {nm}"
                 return nm
     return f"ERROR ma favorites: «{query}» не найдено в Избранном"
+
+
+async def whats_playing_all_text(mass: MusicAssistant) -> str:
+    """«что играет» по ВСЕМ играющим плеерам (владелец 15.12):
+    «сейчас играет «X — Artist» (HomePod1), «Y» (Душ)».
+    Ни один не играет → «MA: сейчас ничего не играет».
+    Эффективное «играет» — как в switch_here (playback_state или очередь).
+    """
+    parts: list[str] = []
+    seen_names: set[str] = set()
+    try:
+        players = list(mass.players.all_players())
+    except Exception:  # noqa: BLE001
+        players = []
+    for pl in players:
+        pid = str(pl.player_id)
+        pname = str(getattr(pl, "name", "") or pid)
+        if pname.strip().lower() in seen_names:
+            continue  # дубль основного/протокольного плеера
+        seen_names.add(pname.strip().lower())
+        if not getattr(pl, "available", True):
+            continue
+        if not _is_effectively_playing(mass, pid):
+            continue
+        try:
+            q = mass.player_queues.get_active_queue(pid)
+            item = getattr(q, "current_item", None) if q is not None else None
+        except Exception:  # noqa: BLE001
+            item = None
+        label = _item_text(item) if item is not None else ""
+        if not label:
+            continue
+        artist = getattr(item, "artist", None) if item is not None else None
+        if artist:
+            label += f" — {artist}"
+        parts.append(f"«{label}» ({pname})")
+    if not parts:
+        return "MA: сейчас ничего не играет"
+    return "MA: сейчас играет " + ", ".join(parts)
 
 
 async def whats_playing_text(mass: MusicAssistant, player_id: str) -> str:

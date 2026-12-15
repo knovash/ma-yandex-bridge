@@ -128,21 +128,32 @@ def _alice_id_for_room(ctx, room: str) -> str | None:
 
 
 async def _whats_say_prepare(ctx, room: str) -> tuple[str, str] | None:
-    """Локальная (быстрая) подготовка кнопки «Что играет»: плеер комнаты →
-    текст статуса → станция с aliceId. None = нечего озвучить (нет плеера,
-    пусто/ошибка статуса, нет привязанной станции) → NOT_SUPPORTED сразу.
+    """Локальная (быстрая) подготовка кнопки «Что играет»: ВСЕ играющие
+    плееры MA (whats_playing_all_text — тот же метод, что в навыке;
+    владелец 15.12) → текст статуса → станция с aliceId.
+    None = нет привязанной станции → NOT_SUPPORTED сразу.
+    «Ничего не играет» — тоже озвучивается (кнопка отвечает всегда).
 
     Сеть (сам voice_say) сюда не входит — она уходит в фон (пункт 1 анализа
     2026-12-12: ответ УДЯ не ждёт озвучку)."""
-    pid = (getattr(ctx, "rooms", {}) or {}).get(room)
-    if not pid:
-        return None
-    text = str(await ma_api.whats_playing_text(ctx.mass, pid) or "").strip()
+    text = str(await ma_api.whats_playing_all_text(ctx.mass) or "").strip()
     if text.startswith("MA: "):
         text = text[len("MA: "):]
     if not text or text.startswith(("ERROR", "плеер недоступен")):
         return None
-    alice = _alice_id_for_room(ctx, room)
+    alice = None
+    try:
+        cookies = alice_say._cookies(ctx)
+        alice = await alice_say.station_device_id_for_room(cookies, room)
+    except Exception:  # noqa: BLE001 — cookies/сеть: фолбэк на старый alice_id
+        alice = None
+    if not alice:
+        # порядок: quasar lookup → карта «комната → УДЯ-id» (валидные УДЯ-id;
+        # сценарии «SA voice <УДЯ-id>» уже существуют) → биндинг app-id
+        # (в проде создание сценария с app-id даёт 404 DEVICE_NOT_FOUND)
+        alice = alice_say.VOICE_ROOM_MAP.get(str(room).strip().lower())
+    if not alice:
+        alice = _alice_id_for_room(ctx, room)
     if not alice:
         return None
     return alice, text
@@ -171,7 +182,8 @@ async def _run_deferred(ctx, cmds: list) -> None:
     """Фоновое ПОСЛЕДОВАТЕЛЬНОЕ выполнение команд /action (порядок сохранён)."""
     for cmd in cmds:
         try:
-            await cmd
+            res = await cmd
+            LOGGER.info("УДЯ action (фон): %s", res)
         except Exception as exc:  # noqa: BLE001 — фон переживает всё
             LOGGER.warning("УДЯ action (фон): команда не выполнена: %s", exc)
 
@@ -261,22 +273,33 @@ def _device_json(ctx: BridgeContext, room: str) -> dict[str, Any]:
 
 
 def _action_device_json(ctx: BridgeContext, room: str, name: str) -> dict[str, Any]:
-    """Кнопка-действие комнаты — паритет SmartHome.createDeviceToggle sa_client:
-    devices.types.other + on_off (retrievable/reportable), имя = описание кнопки.
-    В списке устройств state не отдаётся (паритет: capability.state = null)."""
+    """Кнопка-действие комнаты.
+
+    Одноразовые (Дальше/Назад/Переключи сюда/Что играет) — как кнопки-скрипты
+    ХА (владелец 15.12): retrievable=false, reportable=false, state=null —
+    приложение всегда считает их выключенными и каждый тап шлёт on=true
+    (кнопка, а не переключатель; раньше retrievable=true кэшировало состояние
+    и второй тап шёл on=false — no-op).
+    Повтор/Рандом — настоящие переключатели: retrievable/reportable, /query
+    отражает реальное состояние очереди MA (repeat/shuffle).
+    """
+    stateful = name in STATEFUL_BUTTONS
+    cap: dict[str, Any] = {
+        "type": "devices.capabilities.on_off",
+        "retrievable": stateful,
+        "reportable": stateful,
+    }
+    if stateful:
+        cap["parameters"] = {"instance": "on", "random_access": False}
+    else:
+        cap["parameters"] = {"split": False}
+        cap["state"] = None
     return {
         "id": ctx.action_device_id(room, name),
         "name": name,
         "room": room,
         "type": ACTION_DEVICE_TYPE,
-        "capabilities": [
-            {
-                "type": "devices.capabilities.on_off",
-                "retrievable": True,
-                "reportable": True,
-                "parameters": {"instance": "on", "random_access": False},
-            }
-        ],
+        "capabilities": [cap],
         "properties": [],
     }
 
@@ -335,15 +358,18 @@ async def _query(request_id: str | None, body: dict[str, Any], ctx: BridgeContex
             btn_room, button = action
             on = bool(await ctx.action_state(btn_room, button))
             LOGGER.info("УДЯ query кнопка «%s» [%s]: on=%s", button, btn_room, on)
+            if button in STATEFUL_BUTTONS:
+                cap_q = {
+                    "type": "devices.capabilities.on_off",
+                    "state": {"instance": "on", "value": on},
+                }
+            else:
+                # одноразовые объявлены state=null (как кнопки-скрипты ХА)
+                cap_q = {"type": "devices.capabilities.on_off", "state": None}
             out.append(
                 {
                     "id": dev_id,
-                    "capabilities": [
-                        {
-                            "type": "devices.capabilities.on_off",
-                            "state": {"instance": "on", "value": on},
-                        }
-                    ],
+                    "capabilities": [cap_q],
                 }
             )
             continue
@@ -424,7 +450,8 @@ async def _action(request_id: str | None, body: dict[str, Any], ctx: BridgeConte
                 # кнопка-действие: паритет ProviderAction.RunOtherDevice sa_client
                 if cap_type == "devices.capabilities.on_off":
                     on = bool(value)
-                    if button == "Что играет" and on:
+                    if button == "Что играет":
+                        # озвучка на ЛЮБОЕ значение on_off (владелец 15.12)
                         # локальная подготовка сразу (нет станции/плеера →
                         # NOT_SUPPORTED как раньше), озвучка — в фоне
                         prep = await _whats_say_prepare(ctx, room)
@@ -434,9 +461,11 @@ async def _action(request_id: str | None, body: dict[str, Any], ctx: BridgeConte
                             cmds.append(alice_say.voice_say(ctx, prep[0], prep[1]))
                     elif button in BUTTONS_UNSUPPORTED:
                         unsupported = True
-                    elif on or button in STATEFUL_BUTTONS:
+                    else:
+                        # одноразовые кнопки объявлены state=null (ХА-стиль):
+                        # Яндекс для голосового «дальше» чередует true/false
+                        # (тогглер) — исполняем на ЛЮБОЕ значение (владелец 15.12)
                         cmds.append(ctx.do_action(room, button, on))
-                    # else: off одноразовой кнопки — no-op
                 else:
                     unsupported = True
             elif cap_type == "devices.capabilities.range" and instance == "volume":
@@ -475,20 +504,15 @@ async def _action(request_id: str | None, body: dict[str, Any], ctx: BridgeConte
                 # одноразовые кнопки всегда «выкл» (паритет
                 # setResultDoneAndState(device, false)), остальное — echo value
                 if button is not None:
-                    state_value = bool(value) if button in STATEFUL_BUTTONS else False
+                    state_value = bool(value) if button in STATEFUL_BUTTONS else None
                 else:
                     state_value = value
                 result = {"status": "DONE", "error_code": None, "error_message": None}
-            caps_out.append(
-                {
-                    "type": cap_type,
-                    "state": {
-                        "instance": instance,
-                        "value": state_value,
-                        "action_result": result,
-                    },
-                }
-            )
+            state_out: dict[str, Any] = {"instance": instance}
+            if state_value is not None:
+                state_out["value"] = state_value
+            state_out["action_result"] = result
+            caps_out.append({"type": cap_type, "state": state_out})
         if cap_descs:
             action_descs.append(f"{dev_label}: " + "; ".join(cap_descs))
         out.append({"id": dev_id, "capabilities": caps_out})

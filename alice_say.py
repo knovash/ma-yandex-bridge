@@ -23,6 +23,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
 import re
 from typing import Any
@@ -114,7 +115,40 @@ def tts_scenario_payload(name: str, trigger: str, device_id: str, text: str) -> 
 
 
 def find_scenario_id(scenarios_body: str, name: str) -> str | None:
-    """id сценария по имени из списка (два порядка ключей, как java)."""
+    """id сценария по имени из списка.
+
+    v2 (владелец 15.12): робастный JSON-парсинг — рекурсивный обход ответа
+    /m/user/scenarios. Сценарий «ХА 0c1ae602…» содержит ВЛОЖЕННЫЕ объекты
+    triggers/steps: прежний регэксп [^{}] между id и name на них ломался →
+    сценарий не находился → мост пытался СОЗДАТЬ сценарий → 404
+    DEVICE_NOT_FOUND → тишина вместо озвучки. Если тело не JSON — прежний
+    регэксп-фолбэк (два порядка ключей, как java).
+    """
+    try:
+        data = json.loads(scenarios_body)
+    except Exception:  # noqa: BLE001 — тело не JSON
+        data = None
+
+    def _walk(node):
+        if isinstance(node, dict):
+            if node.get("name") == name and node.get("id"):
+                return str(node["id"])
+            for v in node.values():
+                found = _walk(v)
+                if found:
+                    return found
+        elif isinstance(node, list):
+            for v in node:
+                found = _walk(v)
+                if found:
+                    return found
+        return None
+
+    if data is not None:
+        found = _walk(data)
+        if found:
+            return found
+
     quoted = re.escape(name)
     m = re.search(r'\{"id":"([^"]+)"[^{}]*?"name":"' + quoted + r'"', scenarios_body)
     if m:
@@ -238,9 +272,20 @@ async def _say(cookies: str, device_id: str, text: str) -> None:
     except ValueError as exc:
         raise AliceSayError(str(exc)) from exc
     payload = tts_scenario_payload("SA voice " + device_id, trigger, device_id, text)
+    LOGGER.info(
+        "ALICE создание сценария: device_id=%r trigger=%r payload=%s",
+        device_id, trigger, payload[:400],
+    )
     sid: str | None = None
     status, body = await _request("GET", f"{BASE}/m/user/scenarios", None, cookies)
     _check(status, body, "список сценариев")
+    names = re.findall(r'"name":"([^"]{0,60})"', body)
+    LOGGER.info(
+        "ALICE scenarios: body=%s симв; имён=%s; ищем %r",
+        len(body), len(names), "SA voice " + device_id,
+    )
+    LOGGER.info("ALICE scenarios имена: %s", names[:25])
+    LOGGER.info("ALICE scenarios body[:800]: %s", body[:800])
     sid = find_scenario_id(body, "SA voice " + device_id) or find_scenario_id(
         body, "ХА " + device_id
     )
@@ -264,6 +309,73 @@ async def _say(cookies: str, device_id: str, text: str) -> None:
         "POST", f"{BASE}/m/user/scenarios/{sid}/actions", "{}", cookies
     )
     _check(status, body, "запуск сценария")
+
+
+# Карта «комната → УДЯ device_id станции» (владелец 15.12): m/user/devices
+# для cookie-сессии моста отдаёт ПУСТО (скоуп), поэтому резолв станции для
+# TTS-сценария идёт по этой карте. УДЯ-id станции видны в именах сценариев
+# «SA voice <УДЯ-id>» в аккаунте (не меняются при переезде).
+VOICE_ROOM_MAP = {
+    "гостиная": "0c1ae602-f240-4f0d-ab20-f0cb52cd05ec",   # Лайт Фиолетовый Гостиная
+    "спальня": "5560cb4c-e8df-4c22-b2f6-27d8c0d7e91e",   # Лайт Розовый Спальня
+    "веранда": "a30d1c33-a153-4af5-adef-c3a757907f4b",   # Лайт Бирюзовый Веранда
+    "душ": "ede2e7e9-f002-43f4-8c7e-aa29274b3e4b",       # Лайт Желтый Душ
+    "улица": "314ef69e-645d-4a9e-9c5f-6547f3bb9620",     # Станция Стрит (Улица)
+    "гараж": "5617c9ce-a078-41b8-8db6-82c901380c08",     # Лайт Фиолетовый Гараж
+}
+
+
+async def station_device_id_for_room(cookies: str, room: str) -> str | None:
+    """УДЯ device_id станции комнаты (из УДЯ m/user/devices).
+
+    TTS-шаг сценария таргетит именно УДЯ device_id (как в сценариях java
+    sa_client «SA voice 0c1ae602…»): quasar-id (LP…) даёт 404, application_id —
+    404 DEVICE_NOT_FOUND (кейсы владельца 15.12). Станция ищется по
+    quasar_info (он есть только у колонок Яндекса в комнате).
+    """
+    room_id = None
+    try:
+        status, body = await _request("GET", f"{BASE}/m/user/devices", None, cookies)
+        _check(status, body, "список устройств")
+        data = json.loads(body)
+    except AliceSayError:
+        raise
+    except Exception as exc:  # noqa: BLE001
+        LOGGER.warning("station lookup: GET devices failed: %s", exc)
+        return None
+    for r in data.get("rooms") or []:
+        if str(r.get("name") or "").strip() == str(room).strip():
+            room_id = r.get("id")
+            break
+    all_devices = data.get("devices") or []
+    rooms_seen = sorted({str(d.get("room")) for d in all_devices})
+    devices_in_room = [
+        str(d.get("id"))
+        for d in all_devices
+        if d.get("room") == room_id
+    ]
+    LOGGER.info(
+        "station lookup: room=%r -> id=%r; устройств всего: %s; в комнате: %s; rooms_seen: %s",
+        room, room_id, len(all_devices), len(devices_in_room), rooms_seen,
+    )
+    for d in all_devices[:5]:
+        LOGGER.info(
+            "station lookup sample: id=%s room=%r quasar=%s name=%r",
+            d.get("id"), d.get("room"), bool((d.get("quasar_info") or {}).get("device_id")),
+            str(d.get("name"))[:30],
+        )
+    if not room_id:
+        LOGGER.warning("station lookup: комната %r не найдена в УДЯ", room)
+        return None
+    for dev in data.get("devices") or []:
+        if dev.get("room") != room_id:
+            continue
+        qid = (dev.get("quasar_info") or {}).get("device_id")
+        if qid:
+            LOGGER.info("station lookup: найдена станция %s", dev.get("id"))
+            return str(dev.get("id"))
+    LOGGER.warning("station lookup: колонки с quasar_info в комнате нет")
+    return None
 
 
 async def voice_say(ctx, alice: str | None, value: str | None) -> str:

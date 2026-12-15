@@ -341,7 +341,9 @@ async def process_command(ctx, alice_id: str | None, command: str | None) -> str
 
     mass = ctx.mass
     if "что играет" in cmd:
-        return _voice(await ma_api.whats_playing_text(mass, pid))
+        # владелец 15.12: список ВСЕХ играющих плееров MA,
+        # а не только плеера привязанной комнаты
+        return _voice(await ma_api.whats_playing_all_text(mass))
     _limit_m = re.match(
         r"^(?:установи\s+)?(?:лимит\w*|ограничени\w*|громкость\w*)\s*(\d{1,3})$",
         cmd,
