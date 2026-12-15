@@ -62,8 +62,6 @@ try:
     from . import dialogs_share
     from . import requests_log
     from . import device_ids as device_ids_mod
-    from .context import load_separates as _ctx_load_separates
-    from .context import set_separate as _ctx_set_separate
     from .config import (
         BUTTONS_ALL,
         BUTTONS_DEFAULT,
@@ -73,6 +71,8 @@ try:
         CONF_CLOUD_URL,
         CONF_REMOTE_VOLUME_STEP,
         CONF_SKILL_ID,
+        CONF_TIMEVOL_WINDOW,
+        TIMEVOL_WINDOW_DEFAULT_MIN,
         CONF_YANDEX_UID,
         DEFAULT_CHANNEL_SOURCE,
         radio_order_key,
@@ -100,8 +100,6 @@ except ImportError:  # standalone-загрузка модуля по файлу 
     import dialogs_share  # type: ignore[no-redef]
     import requests_log  # type: ignore[no-redef]
     import device_ids as device_ids_mod  # type: ignore[no-redef]
-    from context import load_separates as _ctx_load_separates  # type: ignore[no-redef]
-    from context import set_separate as _ctx_set_separate  # type: ignore[no-redef]
     from config import (  # type: ignore[no-redef]
         BUTTONS_ALL,
         BUTTONS_DEFAULT,
@@ -111,6 +109,7 @@ except ImportError:  # standalone-загрузка модуля по файлу 
         CONF_CLOUD_URL,
         CONF_REMOTE_VOLUME_STEP,
         CONF_SKILL_ID,
+        CONF_TIMEVOL_WINDOW,
         CONF_YANDEX_UID,
         DEFAULT_CHANNEL_SOURCE,
         radio_order_key,
@@ -118,6 +117,7 @@ except ImportError:  # standalone-загрузка модуля по файлу 
         KNOWN_ROOMS,
         REMOTE_VOLUME_STEP_DEFAULT,
         SKILL_ID_DEFAULT,
+        TIMEVOL_WINDOW_DEFAULT_MIN,
         channel_source,
         cloud_http_url,
         invert_rooms,
@@ -175,8 +175,6 @@ COMMAND_TABLE_ROWS = (
     ("«назад»", "алиса скажи раз два назад", "алиса назад", "Назад", "предыдущий трек"),
     ("повтор", "алиса скажи раз два повтор", "алиса повтор", "Повтор", "переключатель повтора"),
     ("рандом", "алиса скажи раз два рандом", "алиса рандом", "Рандом", "переключатель случайно"),
-    ("«отдельно»", "алиса скажи раз два отдельно", "алиса  отдельно", "Отдельно", "флаг установить. не соединять этот плеер в группу"),
-    ("«вместе»", "алиса скажи раз два вместе", "алиса  вместе", "Вместе", "флаг снять. разрешить соединение плера в руппу"),
     ("«переключи сюда»", "алиса скажи раз два переключи сюда", "алиса переключи сюда", "Переключи сюда", "переключить сюда музыку с другого играющего или из спотифай. другие группы разорвать и остановить"),
     ("«переключи музыку в X»", "алиса скажи раз два преключи музыку в спальню", "алисаа преключи музыку в спальню", "❌", "переключить музыку в комнату или в колонку. другие выключить"),
     ("", "", "", "", ""),
@@ -290,6 +288,7 @@ class PhraseServer:
         app.router.add_get("/cmd", self._handle_cmd)
         app.router.add_get("/auth", self._handle_auth)
         app.router.add_post("/rooms", self._handle_room_set)
+        app.router.add_post("/timevol_window", self._timevol_window_save)
         app.router.add_post("/channels", self._handle_channel_set)
         app.router.add_post("/jsonrpc.js", self._handle_jsonrpc)
         app.router.add_get("/jsonrpc.js", self._handle_jsonrpc)
@@ -432,6 +431,7 @@ class PhraseServer:
             yandex_rooms = []
             iot_devices = {}
             iot_status = 0  # запроса не было — предупреждение про 401 не показываем
+        window_min = self._timevol_window_min()
 
         connected = bool(getattr(getattr(provider, "_connector", None), "connected", False))
         cloud_cell = (
@@ -509,12 +509,46 @@ class PhraseServer:
 <tr><td><b>Раз Два</b></td><td>{razdva_cell}</td></tr>
 <tr><td><b>Комнаты УДЯ</b></td><td>{rooms_cell}</td></tr>
 <tr><td><b>Плееры MA</b></td><td>{self._players_html(yandex_rooms, iot_devices)}</td></tr>
+<tr><td><b>Время-громкость: окно, мин</b></td><td><form method='POST' action='/timevol_window' style='display:inline'><input name='window' type='number' min='1' max='120' value='{window_min}' style='width:4em'> <button class='btn'>Сохранить</button></form><small> если плеер молчал дольше этого окна — при «включи музыку» ставится громкость по времени</small></td></tr>
 </table>{reset_note}
 <form method='POST' action='/factory_reset' style='margin-top:10px'>
  <button class='btn'>Полный сброс данных</button>
 </form>""",
         )
         return web.Response(text=page, content_type="text/html")
+
+    def _timevol_window_min(self) -> int:
+        """Окно «время-громкости» (мин) — RAW CONF_TIMEVOL_WINDOW (глобально)."""
+        provider = getattr(self.ctx, "provider", None)
+        if provider is None:
+            return TIMEVOL_WINDOW_DEFAULT_MIN
+        try:
+            raw = self.ctx.mass.config.get_raw_provider_config_value(
+                provider.instance_id, CONF_TIMEVOL_WINDOW
+            )
+        except Exception:  # noqa: BLE001
+            return TIMEVOL_WINDOW_DEFAULT_MIN
+        try:
+            return max(1, min(120, int(str(raw).strip())))
+        except (TypeError, ValueError):
+            return TIMEVOL_WINDOW_DEFAULT_MIN
+
+    async def _timevol_window_save(self, request: web.Request) -> web.Response:
+        """POST /timevol_window — сохранить окно «время-громкости» (мин)."""
+        form = await request.post()
+        raw = str(form.get("window") or "").strip()
+        try:
+            window = max(1, min(120, int(raw)))
+        except (TypeError, ValueError):
+            window = TIMEVOL_WINDOW_DEFAULT_MIN
+        provider = getattr(self.ctx, "provider", None)
+        setter = getattr(provider, "_update_config_value", None)
+        if not callable(setter):
+            return web.Response(text="провайдера нет — окно не сохранено (sim)",
+                                content_type="text/plain")
+        setter(CONF_TIMEVOL_WINDOW, str(window), immediate=True)
+        LOGGER.info("timevol_window: сохранено %s мин", window)
+        raise web.HTTPFound("/")
 
     async def _handle_factory_reset(self, request: web.Request) -> web.Response:
         """POST /factory_reset — двухшаговый полный сброс данных моста
@@ -846,8 +880,6 @@ class PhraseServer:
             "Алиса, назад<br>"
             "Алиса, повтор<br>"
             "Алиса, рандом<br>"
-            "Алиса, отдельно<br>"
-            "Алиса, вместе<br>"
             "Алиса, переключи сюда</p>"
             "</fieldset>"
             "<fieldset><legend><b>Тумблеры-Действия</b></legend>"
@@ -1894,8 +1926,6 @@ async def handle_phrase(ctx, params: dict) -> str:
         return await _stop_all_text(ctx)
     if action == "spotify_link":
         return await _spotify_link_text(ctx, params)
-    if action in ("separate_on", "separate_off"):
-        return await _separate_text(ctx, params, want=(action == "separate_on"))
     if action == "get_playlist":
         return _tasker_playlist_text(ctx, params)
     if action == "get_refresh_json":
@@ -2016,7 +2046,10 @@ async def _search_play_do(ctx, action: str, room: str | None, value: str | None)
             default_media="artist" if action == "find_artist" else "track",
         )
     if action == "favorite_name":
-        return await ma_api.favorite_name_play(mass, pid, query)
+        return await ma_api.favorite_name_play(
+            mass, pid, query,
+            source=channel_source(str(getattr(ctx.provider, "channel_source", None) or "")),
+        )
     if action == "radio_station":
         return await ma_api.radio_search_play(mass, pid, query)
     media_type = {
@@ -2123,11 +2156,11 @@ async def _room_command(ctx, action: str, room: str | None, value: str | None) -
         text = await ma_api.whats_playing_text(mass, pid)
         return re.sub(r"^MA:\s*", "", text, count=1)
     if action == "switch_here":
-        return await _switch_transfer(ctx, room)
+        return await ma_api.switch_here(ctx.mass, ctx, room)
     if action == "switch_room":
         # value — целевая комната (если известна), иначе текущая комната станции
         target = value if value in ctx.rooms else room
-        return await _switch_transfer(ctx, target)
+        return await ma_api.switch_here(ctx.mass, ctx, target)
     if action in ("repeat_toggle", "shuffle_toggle"):
         # тумблеры для станционного скрипта v6 (целые слова «повтор»/«рандом»):
         # состояние очереди читает мост — LMS-jstat станции больше не нужен
@@ -2157,44 +2190,6 @@ async def _room_command(ctx, action: str, room: str | None, value: str | None) -
         await setter(target, room)
         return f"MA: колонка {value.strip()} → {room}"
     return f"ERROR unknown action: {action}"
-
-
-async def _switch_transfer(ctx, target_room: str | None) -> str:
-    """Перенос воспроизведения: первая играющая комната → target (transfer_queue).
-
-    auto_play=True: источник может встать на паузу к моменту команды — переносим
-    и запускаем. MA сам разбирает синхрогруппы целевого плеера.
-    """
-    target_pid = ctx.resolve_player_id(target_room) if target_room else None
-    if not target_pid:
-        return f"ERROR ma transfer: комната не найдена (room={target_room})\n{_players_text(ctx)}"
-    for src_room in ctx.rooms:
-        src_pid = ctx.resolve_player_id(src_room)
-        if not src_pid or src_pid == target_pid:
-            continue
-        st = ma_api.player_state(ctx.mass, src_pid)
-        if st["playback"] != "playing":
-            continue
-        try:
-            await ctx.mass.player_queues.transfer_queue(src_pid, target_pid, True)
-            # остановить другие играющие плееры (правила Excel)
-            await _stop_other_playing(ctx, target_pid)
-            return f"MA: перенёс воспроизведение из «{src_room}» в «{target_room}»"
-        except Exception as exc:  # noqa: BLE001
-            LOGGER.warning("transfer_queue(%s → %s) failed: %s", src_pid, target_pid, exc)
-            return f"ERROR ma transfer: {exc}"
-    return "ERROR ma transfer: нет играющей комнаты для переноса"
-
-
-async def _stop_other_playing(ctx, exclude_pid: str) -> None:
-    """Остановить все играющие плееры кроме exclude_pid (правила Excel)."""
-    for p in ctx.mass.players.all_players():
-        if p.player_id == exclude_pid:
-            continue
-        try:
-            await ctx.mass.players.cmd_stop(p.player_id)
-        except Exception:  # noqa: BLE001
-            pass
 
 
 # --- ma_* хелперы (порт MaCommands.java: резолв плеера по имени/id) ------------
@@ -2381,7 +2376,7 @@ TASKER_DEFAULTS = {
 TASKER_NOTIFY_ACTIONS = frozenset({
     "next", "prev", "play", "play_pause", "toggle_music", "turn_on_music", "stop",
     "volume", "volume_up", "volume_dn", "channel", "next_channel", "prev_channel",
-    "switch_here", "switch_room", "separate_on", "separate_off",
+    "switch_here", "switch_room",
     "repeat_on", "repeat_off", "shuffle_on", "shuffle_off",
     "spotify_artist", "spotify_album", "spotify_track", "spotify_playlist",
     "favorite_name", "radio_station", "spotify_link", "stop_all",
@@ -2908,14 +2903,13 @@ async def _tasker_refresh_data(ctx, params: dict) -> dict:
             seps_l.append("false")
             continue
         sync = bool(getattr(p, "synced_to", None))
-        sep = _ctx_load_separates(ctx).get(str(p.player_id), False)
         if add_pname and icon in rooms and p is not None:
             names_l.append(f"{icon} - {p.name}")  # «Гостиная - HomePod»
         else:
             names_l.append(icon)  # ROOMSPLAYERS — имена иконок (комнаты + плееры)
         modes_l.append(_mode_str(p))
         syncs_l.append("true" if sync else "false")
-        seps_l.append("true" if sep else "false")  # пользовательский флаг, дефолт false
+        seps_l.append("false")
 
     playing = [p.name for p in players if _mode_str(p) == "play"]
     stopped = [p.name for p in players if _mode_str(p) != "play"]
@@ -2955,27 +2949,3 @@ async def _tasker_refresh_data(ctx, params: dict) -> dict:
 
 
 
-async def _separate_text(ctx, params: dict, want: bool) -> str:
-    """separate_on/separate_off («отдельно»/«вместе» со станций и Tasker):
-    пользовательский флаг «Отдельно» плеера (persist в RAW-ключ separates)
-    + применение сейчас: on → разгруппировать; off → присоединить к играющей."""
-    ref = str(params.get("player") or params.get("room") or "").strip()
-    pid = _player_ref(ctx, ref) if ref else None
-    if not pid and ref:
-        pid = ctx.resolve_player_id(ref) if ref in ctx.rooms else None
-    if not pid:
-        return f"ERROR: плеер не найден ({ref or 'player не задан'})"
-    _ctx_set_separate(ctx, pid, want)
-    try:
-        if want:
-            is_grouped = getattr(ctx, "_is_grouped", None)
-            if callable(is_grouped) and is_grouped(pid):
-                await ma_api.ungroup(ctx.mass, pid)
-        else:
-            finder = getattr(ctx, "_find_playing_other", None)
-            other = finder(pid) if callable(finder) else None
-            if other:
-                await ma_api.group(ctx.mass, pid, other)
-    except Exception as exc:  # noqa: BLE001 — флаг уже сохранён
-        LOGGER.warning("separate apply pid=%s want=%s failed: %s", pid, want, exc)
-    return "MA: отдельно" if want else "MA: вместе"

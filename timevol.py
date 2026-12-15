@@ -14,9 +14,11 @@ import time
 from datetime import datetime
 
 try:
-    from .config import TIMEVOL_TZ
+    from .config import TIMEVOL_TZ, CONF_TIMEVOL_WINDOW, TIMEVOL_WINDOW_DEFAULT_MIN
 except ImportError:  # standalone-загрузка модуля по файлу (тесты)
     TIMEVOL_TZ = "Europe/Moscow"  # type: ignore[no-redef]
+    CONF_TIMEVOL_WINDOW = "timevol_window_min"  # type: ignore[no-redef]
+    TIMEVOL_WINDOW_DEFAULT_MIN = 5  # type: ignore[no-redef]
 
 LOGGER = logging.getLogger(__name__)
 
@@ -36,11 +38,34 @@ def note_playing(player_id: str) -> None:
         _LAST_PLAY[player_id] = time.monotonic()
 
 
-def played_recently(player_id: str) -> bool:
-    """True = плеер играл RECENT_PLAY_WINDOW_S назад или менее (checkLastPlayTimeExpired
-    sa_client: NOT expired). Такой плеер включается на текущей громкости."""
+def played_recently(player_id: str, window_s: int | None = None) -> bool:
+    """True = плеер играл window_s (по умолчанию RECENT_PLAY_WINDOW_S) назад
+    или менее (checkLastPlayTimeExpired sa_client: NOT expired). Такой плеер
+    включается на текущей громкости."""
+    window = RECENT_PLAY_WINDOW_S if window_s is None else window_s
     ts = _LAST_PLAY.get(player_id)
-    return ts is not None and (time.monotonic() - ts) <= RECENT_PLAY_WINDOW_S
+    return ts is not None and (time.monotonic() - ts) <= window
+
+
+def _window_seconds(ctx) -> int:
+    """Окно «время-громкости» в секундах — RAW-настройка CONF_TIMEVOL_WINDOW
+    (минуты, глобальная для всех плееров; дефолт TIMEVOL_WINDOW_DEFAULT_MIN,
+    кламп 1..120)."""
+    provider = getattr(ctx, "provider", None)
+    mass = getattr(ctx, "mass", None)
+    if provider is None or mass is None:
+        return TIMEVOL_WINDOW_DEFAULT_MIN * 60
+    try:
+        raw = mass.config.get_raw_provider_config_value(
+            provider.instance_id, CONF_TIMEVOL_WINDOW
+        )
+    except Exception:  # noqa: BLE001
+        raw = None
+    try:
+        minutes = int(str(raw).strip())
+    except (TypeError, ValueError):
+        minutes = TIMEVOL_WINDOW_DEFAULT_MIN
+    return max(1, min(120, minutes)) * 60
 
 
 def parse_timevol(value: str | None) -> dict[int, int]:
@@ -136,12 +161,12 @@ async def apply_for_player(ctx, player_id: str) -> bool:
     target = expected_volume(schedule)
     if target is None:
         return False
-    if played_recently(player_id):
-        # паритет checkLastPlayTimeExpired sa_client: играл ≤5 мин назад —
-        # короткий перерыв, включаем на текущей громкости без пресета
+    if played_recently(player_id, _window_seconds(ctx)):
+        # паритет checkLastPlayTimeExpired sa_client: играл недавно (окно из
+        # настроек «Время-громкость: окно, мин») — включаем на текущей громкости
         LOGGER.info(
-            "timevol: %s играл ≤%d мин назад — включаю на текущей громкости",
-            player_id, RECENT_PLAY_WINDOW_S // 60,
+            "timevol: %s играл недавно — включаю на текущей громкости",
+            player_id,
         )
         return False
     mass = getattr(ctx, "mass", None)

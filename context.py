@@ -21,7 +21,6 @@ try:
         BUTTONS_UNSUPPORTED,
         channel_source,
         radio_order_key,
-        CONF_SEPARATES,
     )
 except ImportError:  # standalone-загрузка модуля по файлу (tests, scripts/local_run.py)
     import ma_api  # type: ignore[no-redef]
@@ -34,7 +33,6 @@ except ImportError:  # standalone-загрузка модуля по файлу 
             BUTTONS_UNSUPPORTED,
             channel_source,
             radio_order_key,
-            CONF_SEPARATES,
         )
     except ImportError:  # пофайловая загрузка без sys.path на yandex_bridge
         import importlib.util
@@ -60,47 +58,6 @@ except ImportError:  # standalone-загрузка модуля по файлу 
     from device_ids import action_device_id, music_device_id  # type: ignore[no-redef]
 
 LOGGER = logging.getLogger(__name__)
-
-
-def load_separates(ctx) -> dict[str, bool]:
-    """RAW-ключ `separates` → {player_id: bool} — пользовательский флаг
-    «Отдельно» (SEPARATES для Tasker-refresh; паритет player.separate sa_client).
-    Дефолт — false (пользователь ничего не менял). RAW-ключ безопасен без
-    ConfigEntry (правило CLINE.md 2026-12-11)."""
-    raw = None
-    provider = getattr(ctx, "provider", None)
-    if provider is not None:
-        try:
-            raw = ctx.mass.config.get_raw_provider_config_value(
-                provider.instance_id, CONF_SEPARATES
-            )
-        except Exception as exc:  # noqa: BLE001
-            LOGGER.warning("separates: чтение не удалось: %s", exc)
-    if raw is None:
-        raw = getattr(ctx, "_separates_raw", None)  # sim/standalone
-    try:
-        data = json.loads(str(raw or "") or "{}")
-    except (TypeError, ValueError):
-        LOGGER.warning("separates: мусор в значении — считаю пустым")
-        data = {}
-    if not isinstance(data, dict):
-        return {}
-    return {str(k): bool(v) for k, v in data.items()}
-
-
-def set_separate(ctx, player_id: str, val: bool) -> None:
-    """Сохранить флаг «Отдельно» плеера (конфиг MA, без рестарта)."""
-    mapping = load_separates(ctx)
-    mapping[str(player_id)] = bool(val)
-    payload = json.dumps(mapping, ensure_ascii=False)
-    provider = getattr(ctx, "provider", None)
-    setter = getattr(provider, "_update_config_value", None)
-    if callable(setter):
-        setter(CONF_SEPARATES, payload, immediate=True)
-        LOGGER.info("separates: %s = %s — сохранено в конфиг MA", player_id, val)
-    else:  # standalone/sim — персиста нет
-        ctx._separates_raw = payload
-        LOGGER.info("separates (sim): %s = %s", player_id, val)
 
 
 @dataclass
@@ -197,8 +154,123 @@ class BridgeContext:
     async def action_state(self, room: str, name: str) -> bool:
         """Состояние on кнопки для УДЯ /query (паритет ProviderQuery).
 
-        Одноразовые кнопки всегда «выкл»; Повтор/Рандом/Отдельно/Вместе —
-        реальное состояние (переопределяется наследниками).
+        Одноразовые кнопки всегда «выкл»; Повтор/Рандом — реальное состояние
+        (переопределяется наследниками).
+        """
+        return False
+
+    async def do_action(self, room: str, name: str, on: bool) -> bool:
+        """Выполнить кнопку-действие комнаты (УДЯ /action). False = не выполнено."""
+        raise NotImplementedError
+
+
+class MassBridgeContext(BridgeContext):
+    """Контекст с РЕАЛЬНЫМ MA: комнаты/состояния/команды через mass API.
+
+    rooms — динамическое свойство: при каждом обращении пересобирается
+    через provider._collect_rooms() (плееры включаются/выключаются —
+    привязки следуют за доступностью без рестарта MA).
+    """
+
+    def __init__(self, provider) -> None:
+        super().__init__(uid=provider.id_gen_uid, rooms={}, mass=provider.mass)
+        self.provider = provider
+        self._last_channel: dict[str, int] = {}  # комната → последний канал (листание ±1)
+
+    def current_channel(self, room: str) -> int:
+        """Последний сыгранный канал комнаты (после рестарта — 1)."""
+        return self._last_channel.get(room, 1)
+
+    def _player_by_id(self, player_id: str):
+        """Player объект по id или None."""
+        try:
+            return self.mass.players.get_player(player_id)
+        except Exception as exc:  # noqa: BLE001
+            LOGGER.debug("get_player(%s) failed: %s", player_id, exc)
+            return None
+
+    def resolve_player_id(self, room: str) -> str | None:
+        """player_id комнаты: если назначенный плеер недоступен — доступный с тем же именем."""
+        pid = self.rooms.get(room)
+        if not pid:
+            return None
+        player = self._player_by_id(pid)
+        if player is not None and getattr(player, "available", True):
+            return pid
+        name = getattr(player, "name", None)
+        if name:
+            for p in self.mass.players.all_players():
+                if p.name == name and p.player_id != pid and getattr(p, "available", True):
+                    LOGGER.info("resolve: %s недоступен — берём %s (%s)", pid, p.player_id, p.name)
+                    return p.player_id
+        return pid
+
+    def current_channel(self, room: str) -> int:
+        """Последний сыгранный абсолютный канал комнаты (для УДЯ /query)."""
+        return 1
+
+    # --- команды (переопределяется наследниками) ---
+
+    async def do_command(self, room: str, instance: str, value, relative: bool) -> bool:
+        """Выполнить команду УДЯ: volume/on/channel(pause)."""
+        raise NotImplementedError
+
+    # --- устройства-действия (кнопки, паритет SmartHome sa_client) ------------
+
+    def buttons_by_pid(self) -> dict[str, bool]:
+        """{player_id: «Действия» вкл/выкл} — флаг `buttons_<player_id>`.
+
+        Источник — провайдер (конфиг MA, player_buttons_raw); в standalone/sim
+        (провайдера нет) — атрибут `_buttons_by_pid` самого контекста.
+        """
+        provider = getattr(self, "provider", None)
+        getter = getattr(provider, "player_buttons_raw", None)
+        if callable(getter):
+            try:
+                return dict(getter())
+            except Exception as exc:  # noqa: BLE001
+                LOGGER.warning("player_buttons_raw failed: %s", exc)
+        return dict(getattr(self, "_buttons_by_pid", {}) or {})
+
+    def enabled_buttons(self) -> list[str]:
+        """Включённые кнопки (CONF_BUTTONS провайдера или standalone-атрибут)."""
+        provider = getattr(self, "provider", None)
+        getter = getattr(provider, "buttons_enabled", None)
+        if callable(getter):
+            try:
+                return list(getter())
+            except Exception as exc:  # noqa: BLE001
+                LOGGER.warning("buttons_enabled failed: %s", exc)
+        return list(getattr(self, "_action_buttons", []) or [])
+
+    def rooms_with_actions(self) -> set[str]:
+        """Комнаты с включёнными «Действиями» (паритет roomsWithButtons sa_client)."""
+        by_pid = self.buttons_by_pid()
+        return {room for room, pid in self.rooms.items() if by_pid.get(pid)}
+
+    def action_device_id(self, room: str, name: str) -> str:
+        """Детерминированный id кнопки комнаты (seed «действие|uid|room|имя»)."""
+        uid = getattr(getattr(self, "provider", None), "id_gen_uid", None) or self.uid
+        return action_device_id(uid, room, name)
+
+    def action_devices(self) -> dict[str, tuple[str, str]]:
+        """{id: (room, имя кнопки)} — все кнопки-устройства клиента.
+
+        Для /action и /query: резолв id Яндекса без таблицы (id вычисляется,
+        как у устройств «музыка»).
+        """
+        out: dict[str, tuple[str, str]] = {}
+        buttons = self.enabled_buttons()
+        for room in self.rooms_with_actions():
+            for name in buttons:
+                out[self.action_device_id(room, name)] = (room, name)
+        return out
+
+    async def action_state(self, room: str, name: str) -> bool:
+        """Состояние on кнопки для УДЯ /query (паритет ProviderQuery).
+
+        Одноразовые кнопки всегда «выкл»; Повтор/Рандом — реальное состояние
+        (переопределяется наследниками).
         """
         return False
 
@@ -354,50 +426,27 @@ class MassBridgeContext(BridgeContext):
                     self._last_channel[room] = int(value or 0)
                 return done
             if instance == "on":
+                # v2 «включи музыку» (спецификация 2026-12-14): ВСЕГДА сначала
+                # время-громкость (громкость по времени, если плеер не играл
+                # дольше окна из настроек); затем: есть другой играющий G →
+                # transfer_queue(G → H, auto_play=None); нет → своя очередь
+                # (play) или первое из избранного, если очередь пуста.
+                if timevol_mod is not None:
+                    await timevol_mod.apply_for_player(self, player_id)
                 if value:
-                    # включение: если другая комната уже играет — присоединяем
-                    # плеер к её синхрогруппе (подхватит тот же поток, как LMS);
-                    # иначе обычный play (продолжит последнюю очередь)
                     playing_other = self._find_playing_other(player_id)
-                    grouped = self._is_grouped(player_id)
-                    LOGGER.info(
-                        "ON %s (%s): playing_other=%s grouped=%s",
-                        room, player_id, playing_other, grouped,
-                    )
-                    if playing_other and not grouped:
-                        LOGGER.info(
-                            "ON %s: группируем с %s (подхват потока)",
-                            player_id, playing_other,
+                    if playing_other:
+                        await self.mass.player_queues.transfer_queue(
+                            playing_other, player_id, None
                         )
-                        # присоединение к группе = тоже включение плеера:
-                        # пресет «Время-Громкость» применяется (правка
-                        # владельца 2026-12-14; внутри — пропуск, если плеер
-                        # играл ≤5 мин назад)
-                        if timevol_mod is not None:
-                            await timevol_mod.apply_for_player(self, player_id)
-                        return await ma_api.group(self.mass, player_id, playing_other)
-                    # очередь ПУСТАЯ → первое из избранного (shortcuts или
-                    # favorite radios — источник каналов УДЯ 1–9); очередь
-                    # есть → обычный play (продолжит очередь). Владелец
-                    # 2026-12-13: «плейлист пустой — включать первое из
-                    # избранного».
+                        return True
                     source = channel_source(getattr(self.provider, "channel_source", None))
                     order_by = radio_order_key(getattr(self.provider, "radio_order", None))
-                    # включение плеера: перед стартом — пресет «Время-
-                    # Громкость» (wake sa_client); внутри — пропуск, если
-                    # плеер играл ≤5 мин назад (включается на текущей)
-                    if timevol_mod is not None:
-                        await timevol_mod.apply_for_player(self, player_id)
                     return await ma_api.play_or_first_favorite(
                         self.mass, player_id, source=source, order_by=order_by
                     )
-                # выключение = ПАУЗА (как sa_client): плеер остаётся в синхрогруппе,
-                # последующее включение продолжит синхронный поток группы
-                grouped_off = self._is_grouped(player_id)
-                LOGGER.info("OFF %s (%s): grouped=%s → pause", room, player_id, grouped_off)
-                if grouped_off:
-                    await ma_api.ungroup(self.mass, player_id)
-                return await ma_api.pause(self.mass, player_id)
+                # выключение = СТОП (спецификация 2026-12-14)
+                return await ma_api.stop(self.mass, player_id)
             if instance == "pause":
                 return await ma_api.play_pause(self.mass, player_id)
         except Exception as exc:  # noqa: BLE001
@@ -409,8 +458,8 @@ class MassBridgeContext(BridgeContext):
     # --- устройства-действия: исполнение кнопок (паритет RunOtherDevice) -------
 
     async def action_state(self, room: str, name: str) -> bool:
-        """Реальные состояния кнопок для /query: Повтор/Рандом из очереди MA,
-        Отдельно/Вместе из синхрогруппы (ProviderQuery.updateOtherDevice)."""
+        """Реальные состояния кнопок для /query: Повтор/Рандом из очереди MA
+        (ProviderQuery.updateOtherDevice)."""
         player_id = self.resolve_player_id(room)
         if not player_id or self.mass is None:
             return False
@@ -418,11 +467,6 @@ class MassBridgeContext(BridgeContext):
             return bool(ma_api.queue_flags(self.mass, player_id).get("repeat"))
         if name == "Рандом":
             return bool(ma_api.queue_flags(self.mass, player_id).get("shuffle"))
-        sep = load_separates(self).get(player_id, False)
-        if name == "Отдельно":
-            return sep
-        if name == "Вместе":
-            return not sep
         return False  # одноразовые кнопки всегда «выкл» (как в sa_client)
 
     async def do_action(self, room: str, name: str, on: bool) -> bool:
@@ -438,31 +482,15 @@ class MassBridgeContext(BridgeContext):
             return False
         try:
             if name == "Переключи сюда":
-                # перенос игрыющей комнаты сюда (источник встанет на паузу);
-                # нет играющей — включить свою последнюю очередь (syncToPlayingOrPlayLast)
-                src = self._find_playing_other(player_id)
-                if src is not None:
-                    await self.mass.player_queues.transfer_queue(src, player_id, True)
-                    LOGGER.info(
-                        "ACTION «Переключи сюда» [%s]: перенос из %s", room, src
-                    )
-                    return True
-                return await ma_api.play(self.mass, player_id)
+                # v2 (паритет switchToHere sa_client): ma_api.switch_here —
+                # перенос с позицией / стоп остальных / включение цели
+                result = await ma_api.switch_here(self.mass, self, room)
+                LOGGER.info("ACTION «Переключи сюда» [%s]: %s", room, result)
+                return bool(result) and not result.startswith("ERROR")
             if name == "Дальше":
                 return await ma_api.next_track(self.mass, player_id)
             if name == "Назад":
                 return await ma_api.previous_track(self.mass, player_id)
-            if name == "Отдельно":
-                set_separate(self, player_id, True)  # пользовательский флаг
-                if self._is_grouped(player_id):
-                    return await ma_api.ungroup(self.mass, player_id)
-                return True  # уже отдельно — успех (unsync у sa_client)
-            if name == "Вместе":
-                set_separate(self, player_id, False)  # автосинк снова разрешён
-                playing_other = self._find_playing_other(player_id)
-                if playing_other is not None:
-                    return await ma_api.group(self.mass, player_id, playing_other)
-                return await ma_api.play(self.mass, player_id)
             if name == "Повтор":
                 return await ma_api.repeat_set(self.mass, player_id, on)
             if name == "Рандом":
@@ -488,7 +516,7 @@ class LocalSimContext(BridgeContext):
         self.volume = {room: default_volume for room in rooms}
         self.playback = {room: "paused" for room in rooms}
         self.channel: dict[str, int] = {}
-        # кнопки-действия: журнал исполнений + состояния Повтор/Рандом/Отдельно
+        # кнопки-действия: журнал исполнений + состояния Повтор/Рандом
         self.actions: list[tuple[str, str, bool]] = []
         self.flags: dict[str, dict[str, bool]] = {}
         self.grouped: set[str] = set()
@@ -543,10 +571,6 @@ class LocalSimContext(BridgeContext):
             return bool(self.flags.get(room, {}).get("repeat"))
         if name == "Рандом":
             return bool(self.flags.get(room, {}).get("shuffle"))
-        if name == "Отдельно":
-            return room not in self.grouped
-        if name == "Вместе":
-            return room in self.grouped
         return False
 
     async def do_action(self, room: str, name: str, on: bool) -> bool:
@@ -554,14 +578,6 @@ class LocalSimContext(BridgeContext):
         if name in BUTTONS_UNSUPPORTED:
             LOGGER.info("SIM [%s] действие не поддерживается: «%s»", room, name)
             return False
-        if name == "Отдельно":
-            self.grouped.discard(room)
-            self.actions.append((room, name, on))
-            LOGGER.info("SIM [%s] «Отдельно»", room)
-            return True
-        if name == "Вместе":
-            self.grouped.add(room)
-            self.actions.append((room, name, on))
             LOGGER.info("SIM [%s] «Вместе»", room)
             return True
         if name == "Повтор":

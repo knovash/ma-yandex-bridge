@@ -37,6 +37,7 @@ Levenstein). Ответ ВСЕГДА текст (ошибка → «произо
 
 from __future__ import annotations
 
+import asyncio
 import difflib
 import json
 import logging
@@ -46,14 +47,17 @@ from typing import Any
 try:
     from . import ma_api
     from . import requests_log
-    from .config import KNOWN_ROOMS
+    from .config import KNOWN_ROOMS, channel_source
 except ImportError:  # standalone-загрузка модуля по файлу (tests, local_run)
     import ma_api  # type: ignore[no-redef]
     import requests_log  # type: ignore[no-redef]
     try:
-        from config import KNOWN_ROOMS  # type: ignore[no-redef]
+        from config import KNOWN_ROOMS, channel_source  # type: ignore[no-redef]
     except ImportError:
         KNOWN_ROOMS = ["Душ", "Улица", "Спальня", "Гостиная", "Гараж", "Веранда"]
+
+        def channel_source(value: str | None) -> str:  # type: ignore[misc]
+            return "shortcuts" if value == "shortcuts" else "favorite_radios"
 
 LOGGER = logging.getLogger(__name__)
 
@@ -63,6 +67,29 @@ ALICE_ROOMS_KEY = "alice_rooms"
 
 # запасной текст, если обработка упала (CloudClient.java:222 sa_client)
 FALLBACK_TEXT = "произошла ошибка, попробуйте позже"
+
+# мгновенный ответ на медленные Spotify-ветки (артист/альбом/трек/плейлист,
+# найди/файл/диск): Яндекс ждёт ответ вебхука ~5 с, а поиск+старт AirPlay
+# шли до 13 с (MORGENSHTERN 15.12: 13.2 с → client timeout, Алиса отвечала
+# невпопад). Ответ уходит сразу, поиск/включение — фоновой задачей (владелец:
+# «давай сразу отдавать короткий ответ „включаю Spotify“, не дожидаясь»).
+BG_SEARCH_TEXT = "включаю Spotify"
+# диск/найди/файл — поиск по файлам на дисках: свой мгновенный ответ
+# (владелец 15.12: «ответ должен быть „включаю файлы с диска“»)
+BG_FIND_TEXT = "включаю файлы с диска"
+
+
+def _spawn_bg_search(coro) -> None:
+    """Запустить поиск/включение в фоне; результат — только в лог."""
+
+    async def _run() -> None:
+        try:
+            res = await coro
+            LOGGER.info("alice BG search result: %s", res)
+        except Exception as exc:  # noqa: BLE001 — фоновая задача всё логирует
+            LOGGER.warning("alice BG search failed: %s", exc)
+
+    asyncio.create_task(_run(), name="alice_bg_search")
 
 _ROOM_RE = re.compile(r"^.*комната\S*\s*", re.IGNORECASE)
 _COLONKA_RE = re.compile(r"^\s*выбери\s+колонку\S*\s*", re.IGNORECASE)
@@ -92,15 +119,44 @@ def _find_value(node: Any, key: str) -> str | None:
 
 
 def _nearest(target: str | None, candidates: list[str], cutoff: float = 0.55) -> str | None:
-    """Ближайшее имя без учёта регистра (difflib; в sa_client — Levenstein)."""
-    wanted = (target or "").strip().strip('"').lower()
+    """Ближайшее имя: транслит RU→EN + без пунктуации + подстрока/фаззи.
+
+    Как матчинг избранного в ma_api (владелец 15.12: «радиотехника» не
+    находила плеер Radiotechnika — кириллица против латиницы). Скор:
+    подстрока = 1.0, иначе лучшее скользящее окно difflib; порог 0.8.
+    cutoff сохранён в сигнатуре для совместимости, не используется.
+    """
+    wanted = (target or "").strip().strip('"')
     if not wanted:
         return None
-    by_lower: dict[str, str] = {}
+    sq = ma_api._fav_squeeze(wanted)
+    if not sq:
+        return None
+    best_name, best_score = None, 0.0
+    seen: set[str] = set()
     for candidate in candidates:
-        by_lower.setdefault(str(candidate).strip().lower(), str(candidate).strip())
-    match = difflib.get_close_matches(wanted, list(by_lower), n=1, cutoff=cutoff)
-    return by_lower[match[0]] if match else None
+        cand = str(candidate).strip()
+        key = cand.lower()
+        if key in seen:
+            continue
+        seen.add(key)
+        sn = ma_api._fav_squeeze(cand)
+        if not sn:
+            continue
+        score = 1.0 if sq in sn else 0.0
+        if score < 1.0 and len(sq) >= 5:
+            best = 0.0
+            for w in (len(sq) - 1, len(sq), len(sq) + 1):
+                if w < 5:
+                    continue
+                for i in range(max(1, len(sn) - w + 1)):
+                    r = difflib.SequenceMatcher(None, sq, sn[i:i + w]).ratio()
+                    if r > best:
+                        best = r
+            score = best
+        if score > best_score:
+            best_name, best_score = cand, score
+    return best_name if best_score >= 0.8 else None
 
 
 def _player_rows(ctx) -> list[tuple[str, str]]:
@@ -207,6 +263,11 @@ async def process_command(ctx, alice_id: str | None, command: str | None) -> str
         # поля command нет вообще (мусорное тело) — java: command == null
         return "я не поняла команду"
     cmd = str(command).strip().lower()
+    # слитное произношение: Яндекс кладёт активацию в текст команды
+    # («скажи раз 2 переключи музыку в душ») — срезаем префикс навыка
+    stripped = re.sub(r"^(?:скажи\s+)?раз\s*(?:2|два|две)\s+", "", cmd).strip()
+    if stripped:
+        cmd = stripped
     LOGGER.info("alice COMMAND: %r alice_id=%r", cmd, alice_id)
 
     if not cmd:
@@ -268,6 +329,16 @@ async def process_command(ctx, alice_id: str | None, command: str | None) -> str
             "на странице моста"
         )
 
+    if cmd in ("включи музыку", "включить музыку", "музыку"):
+        # паритет turnOnMusic sa_client / УДЯ on=True: группа-если-играет /
+        # время-громкость / своя очередь или первое из избранного
+        ok = await ctx.do_command(room, "on", True, False)
+        return "включаю" if ok else "не получилось включить музыку"
+    if cmd in ("выключи музыку", "выключить музыку"):
+        # выключение = СТОП (спецификация 2026-12-14)
+        ok = await ctx.do_command(room, "on", False, False)
+        return "выключаю" if ok else "не получилось выключить музыку"
+
     mass = ctx.mass
     if "что играет" in cmd:
         return _voice(await ma_api.whats_playing_text(mass, pid))
@@ -301,25 +372,6 @@ async def process_command(ctx, alice_id: str | None, command: str | None) -> str
             if await ma_api.previous_track(mass, pid)
             else "не получилось"
         )
-    if cmd == "отдельно":
-        return (
-            "отдельно"
-            if await ma_api.ungroup(mass, pid)
-            else "не получилось вывести из группы"
-        )
-    if cmd == "вместе":
-        target = None
-        for p in mass.players.all_players():
-            if p.player_id != pid and ma_api.player_state(mass, p.player_id)["playback"] == "playing":
-                target = p.player_id
-                break
-        if not target:
-            return "сейчас ничего не играет — вместе не получится"
-        return (
-            "вместе"
-            if await ma_api.group(mass, pid, target)
-            else "не получилось собрать группу"
-        )
     if cmd == "повтор":
         on = not ma_api.queue_flags(mass, pid)["repeat"]
         await ma_api.repeat_set(mass, pid, on)
@@ -329,54 +381,12 @@ async def process_command(ctx, alice_id: str | None, command: str | None) -> str
         await ma_api.shuffle_set(mass, pid, on)
         return "рандом включён" if on else "рандом выключен"
     if cmd in ("переключи сюда", "переключи музыку сюда"):
-        source = None
-        for p in mass.players.all_players():
-            if p.player_id != pid and ma_api.player_state(mass, p.player_id)["playback"] == "playing":
-                source = p.player_id
-                break
-        if not source:
-            return "сейчас ничего не играет — переключать нечего"
-        await mass.player_queues.transfer_queue(source, pid, True)
-        # остановить другие играющие плееры (правила Excel)
-        for p in mass.players.all_players():
-            if p.player_id == pid:
-                continue
-            try:
-                await mass.players.cmd_stop(p.player_id)
-            except Exception:  # noqa: BLE001
-                pass
-        return "переключаю сюда"
+        return _voice(await ma_api.switch_here(mass, ctx, room))
     if cmd.startswith(("переключи музыку в", "переключи музыку на")):
         tail = re.sub(r"^переключи музыку\s+(?:в|на)?\s*", "", cmd, count=1).strip()
         if not tail:
             return "скажите: переключи музыку в — и название комнаты"
-        target = None
-        room2 = _nearest(tail, list(ctx.rooms.keys()))
-        if room2:
-            target = ctx.resolve_player_id(room2)
-        if not target:
-            for p in mass.players.all_players():
-                if tail in (p.name or "").lower():
-                    target = p.player_id
-                    break
-        if not target:
-            return f"нет такой комнаты или колонки ({tail})"
-        source = None
-        for p in mass.players.all_players():
-            if p.player_id != target and ma_api.player_state(mass, p.player_id)["playback"] == "playing":
-                source = p.player_id
-                break
-        if not source:
-            return "сейчас ничего не играет — переносить нечего"
-        await mass.player_queues.transfer_queue(source, target, True)
-        # остановить другие играющие плееры (правила Excel)
-        for p in mass.players.all_players():
-            if p.player_id != target:
-                try:
-                    await mass.players.cmd_stop(p.player_id)
-                except Exception:  # noqa: BLE001
-                    pass
-        return f"переключаю музыку в {tail}"
+        return _voice(await ma_api.switch_here(mass, ctx, tail))
 
     if cmd.startswith(("включи избранное", "включить избранное",
                        "включи канал", "включить канал")):
@@ -388,7 +398,8 @@ async def process_command(ctx, alice_id: str | None, command: str | None) -> str
         ).strip()
         if not query:
             return "скажите название канала"
-        return _voice(await ma_api.favorite_name_play(mass, pid, query))
+        src = channel_source(str(getattr(ctx.provider, "channel_source", None) or ""))
+        return _voice(await ma_api.favorite_name_play(mass, pid, query, source=src))
 
     if cmd.startswith("избранное"):
         # «(включи) избранное X» — «включи» необязательно (Excel таблицы команд)
@@ -419,25 +430,31 @@ async def process_command(ctx, alice_id: str | None, command: str | None) -> str
             ).strip()
             if not query:
                 return f"скажите название {kind}а"
-            return _voice(
-                await ma_api.search_first_play(mass, pid, query, media_type, kind)
-            )
+            _spawn_bg_search(ma_api.search_first_play(mass, pid, query, media_type, kind))
+            return BG_SEARCH_TEXT
 
     if cmd.startswith(("найди", "найти", "файл", "диск")):
         # «(найди | файл | диск) [вид] X» — единый поиск Excel таблицы:
         # ТОЛЬКО на дисках, фолбэк — глобально в библиотеке MA; вид — слово
         # «альбом/трек/плейлист», bare = исполнитель («файл …» → трек).
         # Триггеры/вид разбирает ma_api.find_media_play (cmd идёт как есть).
-        return _voice(await ma_api.find_media_play(
+        prompt = ma_api.find_media_prompt(
+            cmd, default_media="track" if "файл" in cmd else "artist"
+        )
+        if prompt:
+            return prompt
+        _spawn_bg_search(ma_api.find_media_play(
             mass, pid, cmd,
             default_media="track" if "файл" in cmd else "artist",
         ))
+        return BG_FIND_TEXT
 
     if cmd.startswith(("включи", "включить")):
         query = _VKL_RE.sub("", cmd, count=1).strip()
         if not query:
             return "скажите, что включить"
-        return _voice(await ma_api.artist_top_tracks_play(mass, pid, query))
+        _spawn_bg_search(ma_api.artist_top_tracks_play(mass, pid, query))
+        return BG_SEARCH_TEXT
 
     return "я не поняла команду"
 
@@ -480,6 +497,9 @@ async def handle_alice(envelope: dict[str, Any], ctx) -> dict[str, Any]:
     LOGGER.info("alice ANSWER: %s", text)
     return {
         "correlationId": correlation_id,
+        # владелец 2026-12-14: удержание диалога НЕ требуется — сессия
+        # закрывается после каждой команды (end_session всегда true);
+        # каждая команда заново: «Алиса, скажи раз два, …»
         "response": {"text": text, "end_session": True},
         "version": "1.0",
     }

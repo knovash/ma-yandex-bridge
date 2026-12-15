@@ -16,6 +16,8 @@ self.mass.players.* (вместо WS-клиента MaClient из sa_client).
 
 from __future__ import annotations
 
+import asyncio
+import difflib
 import logging
 import re
 from typing import TYPE_CHECKING
@@ -245,6 +247,47 @@ async def play_or_first_favorite(
     return await play_media(mass, player_id, uri)
 
 
+async def switch_here(mass, ctx, target_room: str) -> str:
+    """«Переключи сюда»/«переключи музыку в X» v3 (спецификация 2026-12-14):
+    ПРОСТО transfer_queue(играющий источник → цель, auto_play=None) —
+    MA сам решает: источник играл → продолжить на цели. Время-громкость
+    цели применяется перед переносом (окно из настроек). Нет играющего
+    источника → «сейчас ничего не играет — переключать нечего».
+    target_room — комната ИЛИ имя плеера (колонки).
+    """
+    target_pid = ctx.resolve_player_id(target_room) if target_room else None
+    if not target_pid:
+        # Y может быть именем плеера (колонки) или неточной комнатой —
+        # матчинг как в избранном: транслит + без пунктуации + фаззи
+        wanted = (target_room or "").strip()
+        if wanted:
+            for room in ctx.rooms:
+                if _fav_match(wanted, room):
+                    target_pid = ctx.rooms[room]
+                    break
+        if not target_pid:
+            for pl in mass.players.all_players():
+                if getattr(pl, "available", True) and _fav_match(wanted, pl.name or ""):
+                    target_pid = pl.player_id
+                    break
+    if not target_pid:
+        return f"ERROR ma transfer: комната не найдена (room={target_room})"
+    src_room = src_pid = None
+    for room in ctx.rooms:
+        pid = ctx.resolve_player_id(room)
+        if not pid or pid == target_pid:
+            continue
+        st = player_state(mass, pid)
+        if st["playback"] == "playing" and st.get("available", True):
+            src_room, src_pid = room, pid
+            break
+    if src_pid is None:
+        return "MA: сейчас ничего не играет — переключать нечего"
+    await timevol_mod.apply_for_player(ctx, target_pid)
+    await mass.player_queues.transfer_queue(src_pid, target_pid, None)
+    return f"MA: перенёс воспроизведение из «{src_room}» в «{target_room}»"
+
+
 async def pause(mass: MusicAssistant, player_id: str) -> bool:
     """Пауза (УДЯ: on_off on=false)."""
     try:
@@ -254,6 +297,22 @@ async def pause(mass: MusicAssistant, player_id: str) -> bool:
     except Exception as exc:  # noqa: BLE001
         LOGGER.warning("MA pause(%s) failed: %s", player_id, exc)
         return False
+
+
+def _radios_controller(mass: MusicAssistant):
+    """Контроллер радио: MA 2.x (get_controller(MediaType.RADIO)) или legacy .radios."""
+    music = getattr(mass, "music", None)
+    if music is None:
+        return None
+    radios = getattr(music, "radios", None)
+    if radios is not None:
+        return radios
+    try:
+        from music_assistant_models.enums import MediaType  # noqa: PLC0415
+
+        return music.get_controller(MediaType.RADIO)
+    except Exception:  # noqa: BLE001 — standalone/тесты
+        return None
 
 
 async def radio_favorites(mass: MusicAssistant, limit: int = 9, order_by: str = "sort_name") -> list:
@@ -632,6 +691,33 @@ _FIND_LABELS = {
 }
 
 
+def find_media_prompt(query: str, default_media: str = "artist") -> str | None:
+    """Синхронная валидация «найди…» ДО фоновой задачи: текст-подсказка,
+    если запрос пуст («скажите, кого/какой файл найти»); None → есть что
+    искать. Парсинг зеркалит find_media_play (триггеры + вид)."""
+    q = (query or "").strip()
+    while True:
+        m = _FIND_TRIGGER_RE.match(q)
+        if not m:
+            break
+        q = q[m.end():].strip()
+    kind = _FIND_KIND_RE.match(q)
+    media_type = default_media
+    if kind:
+        word = kind.group(1).lower()
+        q = q[kind.end():].strip()
+        media_type = ("album" if word.startswith("альбом")
+                      else "playlist" if word.startswith("пл")
+                      else "track")
+    if not q:
+        if media_type == "track":
+            return "скажите, какой файл найти"
+        if media_type == "artist":
+            return "скажите, кого найти"
+        return "скажите, что искать"
+    return None
+
+
 async def find_media_play(
     mass: MusicAssistant, player_id: str, query: str, default_media: str = "artist"
 ) -> str:
@@ -724,6 +810,16 @@ async def find_media_play(
     return name
 
 
+async def stop(mass: MusicAssistant, player_id: str) -> bool:
+    """Стоп воспроизведения («выключи музыку», спецификация 2026-12-14)."""
+    try:
+        await mass.players.cmd_stop(player_id)
+        return True
+    except Exception as exc:  # noqa: BLE001
+        LOGGER.warning("MA stop(%s) failed: %s", player_id, exc)
+        return False
+
+
 async def radio_search_play(mass: MusicAssistant, player_id: str, query: str) -> str:
     """«(включи) радио <станция>»: MA-поиск MediaType.RADIO → первый результат → play_media.
 
@@ -752,14 +848,98 @@ async def radio_search_play(mass: MusicAssistant, player_id: str, query: str) ->
     return f"Включаю радио «{name}»"
 
 
-async def favorite_name_play(mass: MusicAssistant, player_id: str, query: str) -> str:
+# транслит RU→EN для матчинга имён («дабстеп» → dubstep)
+_RU_TRANS = str.maketrans({
+    "а": "a", "б": "b", "в": "v", "г": "g", "д": "d", "е": "e", "ё": "e",
+    "ж": "zh", "з": "z", "и": "i", "й": "y", "к": "k", "л": "l", "м": "m",
+    "н": "n", "о": "o", "п": "p", "р": "r", "с": "s", "т": "t", "у": "u",
+    "ф": "f", "х": "h", "ц": "ts", "ч": "ch", "ш": "sh", "щ": "sch",
+    "ъ": "", "ы": "y", "ь": "", "э": "e", "ю": "yu", "я": "ya",
+})
+
+
+def _fav_squeeze(s: str) -> str:
+    """lower + транслит + только латинские буквы/цифры («SF 10-33» → sf1033)."""
+    return re.sub(r"[^a-z0-9]", "", s.lower().translate(_RU_TRANS))
+
+
+def _fav_match(query: str, name: str) -> bool:
+    """Матч запроса с именем избранного (владелец 15.12: не по всем названиям).
+
+    1) точная подстрока нормализованных строк (пробелы/дефисы выброшены,
+       кириллица транслитом): «vapor waves»→vaporwaves, «10 33»→1033 ⊂ sf1033;
+    2) иначе фаззи: скользящее окно ±1 символ по имени, difflib ≥0.8 —
+       оговорки («groovy salad» → groove salad; «дабстеп» → dub step).
+    Короткие запросы (<5 симв.) — только подстрока, без фаззи.
+    """
+    sq, sn = _fav_squeeze(query), _fav_squeeze(name)
+    if not sq:
+        return False
+    if sq in sn:
+        return True
+    if len(sq) < 5:
+        return False
+    best = 0.0
+    for w in (len(sq) - 1, len(sq), len(sq) + 1):
+        if w < 5:
+            continue
+        for i in range(max(1, len(sn) - w + 1)):
+            r = difflib.SequenceMatcher(None, sq, sn[i:i + w]).ratio()
+            if r > best:
+                best = r
+    return best >= 0.8
+
+
+def _bg_play_media(mass: MusicAssistant, player_id: str, uri: str, nm: str) -> None:
+    """Включение в фоне: ответ (имя из избранного) уходит СРАЗУ, не дожидаясь
+    старта потока — AirPlay-старт занимает 5..9 с, Яндекс/навык не ждут
+    (владелец 2026-12-15, кейс «избранное deep space»)."""
+
+    async def _run() -> None:
+        try:
+            ok = await play_media(mass, player_id, uri)
+            LOGGER.info("MA favorites bg play: %s ok=%s", nm, ok)
+        except Exception as exc:  # noqa: BLE001 — фоновая задача всё логирует
+            LOGGER.warning("MA favorites bg play failed: %s", exc)
+
+    asyncio.create_task(_run(), name="ma_favorites_bg_play")
+
+
+async def favorite_name_play(
+    mass: MusicAssistant, player_id: str, query: str, source: str = "favorite_radios"
+) -> str:
     """favorite_name: поиск по Избранному MA (favorite=true), первое совпадение по имени.
 
     Порядок проверки (как в java): playlists, radios, tracks, albums.
+    source — настройка «Источник каналов» (владелец 2026-12-15):
+    shortcuts → сначала закладки Home→Shortcuts (там SomaFM-станции;
+    кейс владельца: «избранное deep space» — в библиотечном Избранном
+    на .112 пусто, станции заведены в Shortcuts);
+    favorite_radios → библиотечное Избранное радио (radios favorite=true).
     """
     q = (query or "").lower().strip()
     if not q:
         return "ERROR ma favorites: пустой запрос"
+    if source == "shortcuts":
+        try:
+            # НЕ limit=9 (это лимит каналов УДЯ): в закладках пользователя
+            # может быть 15+ станций, «deep space» была #11 и не находилась
+            for it in await sidebar_shortcuts(mass, limit=99):
+                if it is None:
+                    continue  # дыра от несолвшегося URI
+                nm = _item_text(it)
+                if nm and _fav_match(query, nm):
+                    uri = getattr(it, "uri", "") or ""
+                    if not uri:
+                        continue
+                    LOGGER.info(
+                        "MA favorites[shortcuts]: «%s» → %s (%s) — включаю в фоне",
+                        query, nm, uri,
+                    )
+                    _bg_play_media(mass, player_id, uri, nm)
+                    return nm
+        except Exception as exc:  # noqa: BLE001
+            LOGGER.warning("ma favorites shortcuts failed: %s", exc)
     for attr, label in (
         ("playlists", "плейлист"),
         ("radios", "радио"),
@@ -767,21 +947,27 @@ async def favorite_name_play(mass: MusicAssistant, player_id: str, query: str) -
         ("albums", "альбом"),
     ):
         try:
-            controller = getattr(mass.music, attr)
+            if attr == "radios":
+                # MA 2.x: у MusicController НЕТ .radios (регрессия 10.12) —
+                # радио-избранное через get_controller(MediaType.RADIO),
+                # иначе ветка молча пропускается и радиостанции не находятся
+                controller = _radios_controller(mass)
+            else:
+                controller = getattr(mass.music, attr)
+            if controller is None:
+                raise AttributeError(attr)
             items = await controller.library_items(favorite=True, limit=200) or []
         except Exception as exc:  # noqa: BLE001
             LOGGER.warning("ma favorites %s failed: %s", attr, exc)
             continue
         for it in items:
             nm = _item_text(it)
-            if nm and q in nm.lower():
+            if nm and _fav_match(query, nm):
                 uri = getattr(it, "uri", "") or ""
                 if not uri:
                     continue
-                ok = await play_media(mass, player_id, uri)
-                LOGGER.info("MA favorites: «%s» → %s (%s)", query, nm, uri)
-                if not ok:
-                    return "ERROR ma play_media (MA недоступен)"
+                LOGGER.info("MA favorites: «%s» → %s (%s) — включаю в фоне", query, nm, uri)
+                _bg_play_media(mass, player_id, uri, nm)
                 # короткий ответ (владелец 2026-12-13); альбом — «исполнитель — название»
                 artist = _artist_names(it)
                 if label == "альбом" and artist and artist != nm:
@@ -795,6 +981,8 @@ async def whats_playing_text(mass: MusicAssistant, player_id: str) -> str:
 
     current_item есть в очереди и на паузе — сверяемся с playback_state:
     играет → «сейчас играет», на паузе → «на паузе», иначе «ничего не играет».
+    Участник синхрогруппы со своей ПУСТОЙ очередью играет поток лидера —
+    отвечаем по очереди лидера (иначе «что играет» на подписчике врёт).
     """
     try:
         player = mass.players.get_player(player_id)
@@ -802,20 +990,31 @@ async def whats_playing_text(mass: MusicAssistant, player_id: str) -> str:
         player = None
     if player is None or not getattr(player, "available", False):
         return "MA: плеер недоступен"
-    try:
-        # get_active_queue СИНХРОННЫЙ (controller.py: def get_active_queue)
-        queue = mass.player_queues.get_active_queue(player_id)
-    except Exception as exc:  # noqa: BLE001
-        LOGGER.warning("get_active_queue(%s) failed: %s", player_id, exc)
-        queue = None
-    item = getattr(queue, "current_item", None) if queue else None
-    name = _item_text(item) if item is not None else ""
-    if not name:
-        return "MA: сейчас ничего не играет"
     st = player_state(mass, player_id).get("playback", "idle")
+
+    def _current_item(pid: str):
+        try:
+            # get_active_queue СИНХРОННЫЙ (controller.py: def get_active_queue)
+            q = mass.player_queues.get_active_queue(pid)
+        except Exception as exc:  # noqa: BLE001
+            LOGGER.warning("get_active_queue(%s) failed: %s", pid, exc)
+            return None
+        return getattr(q, "current_item", None) if q is not None else None
+
+    item = _current_item(player_id)
+    name = _item_text(item) if item is not None else ""
+    synced_to = getattr(player, "synced_to", None)
+    if synced_to:
+        leader = mass.players.get_player(synced_to)
+        if leader is not None and player_state(mass, synced_to).get("playback") == "playing":
+            # подписчик играет поток лидера — «что играет» по очереди лидера
+            litem = _current_item(synced_to)
+            lname = _item_text(litem) if litem is not None else ""
+            if lname:
+                item, name = litem, lname
+    if not name or st not in ("playing", "paused"):
+        return "MA: сейчас ничего не играет"
     if st == "playing":
-        artist = getattr(item, "artist", None)
+        artist = getattr(item, "artist", None) if item is not None else None
         return f"MA: сейчас играет «{name}»" + (f" — {artist}" if artist else "")
-    if st == "paused":
-        return f"MA: на паузе «{name}»"
-    return "MA: сейчас ничего не играет"
+    return f"MA: на паузе «{name}»"
