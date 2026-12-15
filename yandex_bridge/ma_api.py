@@ -117,7 +117,28 @@ async def next_track(mass: MusicAssistant, player_id: str) -> bool:
 
 
 async def previous_track(mass: MusicAssistant, player_id: str) -> bool:
-    """Предыдущий трек (УДЯ: range instance=channel, relative=-1)."""
+    """Предыдущий трек: ВСЕГДА предыдущий элемент очереди (владелец 15.12).
+
+    Штатный MA prev при elapsed>5с перезапускает текущий трек (возврат в
+    начало владельцу не нужен) — поэтому читаем индекс активной очереди и
+    играем play_index(current−1). Индекс недоступен (нет очереди) →
+    штатный cmd_previous_track как фолбэк.
+    (УДЯ: range instance=channel, relative=-1.)
+    """
+    try:
+        q = mass.player_queues.get_active_queue(player_id)
+        idx = getattr(q, "current_index", None) if q is not None else None
+    except Exception:  # noqa: BLE001
+        idx = None
+    if idx is not None:
+        target = max(int(idx) - 1, 0)
+        try:
+            await mass.player_queues.play_index(player_id, target)
+            _note_playing(player_id)
+            return True
+        except Exception as exc:  # noqa: BLE001
+            LOGGER.warning("MA play_index(%s, %s) failed: %s — fallback prev",
+                           player_id, target, exc)
     try:
         await mass.players.cmd_previous_track(player_id)
         _note_playing(player_id)

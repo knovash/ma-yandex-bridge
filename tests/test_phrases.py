@@ -184,6 +184,7 @@ class _FakeQueueItem:
 class _FakeQueues:
     def __init__(self) -> None:
         self.cleared: list[str] = []
+        self.index_calls: list[tuple[str, int]] = []
         self.played: list[tuple[str, object]] = []
         self.transfers: list[tuple[str, str, bool]] = []
         self.queue: _FakeQueue | None = None
@@ -195,6 +196,9 @@ class _FakeQueues:
 
     async def transfer_queue(self, source: str, target: str, auto_play=None) -> None:
         self.transfers.append((source, target, auto_play))
+
+    async def play_index(self, queue_id: str, index: int, **kwargs) -> None:
+        self.index_calls.append((queue_id, index))
 
     async def set_repeat(self, player_id: str, mode) -> None:
         self.repeats[player_id] = str(mode)
@@ -582,6 +586,27 @@ def test_switch_source_stuck_idle_with_queue() -> None:
     assert text == "MA: перенёс воспроизведение из «Smart TV Pro» в «Душ»"
     assert mass.player_queues.transfers == [("p3", "p1", None)]
     assert mass.players.play_calls == ["p1"]
+
+
+def test_prev_track_always_previous_via_index() -> None:
+    """«назад» = ВСЕГДА предыдущий трек (владелец 15.12): даже при elapsed>5с
+    (сток делал перезапуск текущего) — play_index(current−1)."""
+    mass = _FakeMass([_FakePlayer("p1", "Душ-спикер", playback="playing")])
+    q = _FakeQueue(_FakeQueueItem("T4", "spotify://t4"))
+    q.current_index = 3
+    mass.player_queues.queue = q
+    text = asyncio.run(handle_phrase(_ctx(mass), {"action": "prev", "room": "Душ"}))
+    assert text == "ma prev OK"
+    assert mass.player_queues.index_calls == [("p1", 2)]
+    assert mass.players.prev_calls == []  # фолбэк не потребовался
+
+
+def test_prev_track_fallback_without_index() -> None:
+    """Индекса нет (очередь не отдала current_index) → штатный prev."""
+    mass = _FakeMass([_FakePlayer("p1", "Душ-спикер")])
+    text = asyncio.run(handle_phrase(_ctx(mass), {"action": "prev", "room": "Душ"}))
+    assert text == "ma prev OK"
+    assert mass.players.prev_calls == ["p1"]
 
 
 def test_whats_playing_queue_state_playing() -> None:
