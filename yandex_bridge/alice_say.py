@@ -23,6 +23,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
 import re
 from typing import Any
@@ -264,6 +265,37 @@ async def _say(cookies: str, device_id: str, text: str) -> None:
         "POST", f"{BASE}/m/user/scenarios/{sid}/actions", "{}", cookies
     )
     _check(status, body, "запуск сценария")
+
+
+async def quasar_device_for_room(cookies: str, room: str) -> str | None:
+    """quasar device_id станции комнаты (из УДЯ m/user/devices).
+
+    TTS-шаг сценария требует QUASAR-id (LP…/LG…), а не application_id:
+    с application_id создание сценария даёт 404 DEVICE_NOT_FOUND
+    («Данное устройство вам не принадлежит» — кейс владельца 15.12).
+    """
+    try:
+        status, body = await _request("GET", f"{BASE}/m/user/devices", None, cookies)
+        _check(status, body, "список устройств")
+        data = json.loads(body)
+    except AliceSayError:
+        raise
+    except Exception:  # noqa: BLE001 — парсинг/сеть: вернуть None (фолбэк)
+        return None
+    room_id = None
+    for r in data.get("rooms") or []:
+        if str(r.get("name") or "").strip() == str(room).strip():
+            room_id = r.get("id")
+            break
+    if not room_id:
+        return None
+    for dev in data.get("devices") or []:
+        if dev.get("room") != room_id:
+            continue
+        qid = (dev.get("quasar_info") or {}).get("device_id")
+        if qid:
+            return str(qid)
+    return None
 
 
 async def voice_say(ctx, alice: str | None, value: str | None) -> str:

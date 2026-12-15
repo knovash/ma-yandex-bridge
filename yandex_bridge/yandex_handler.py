@@ -141,7 +141,14 @@ async def _whats_say_prepare(ctx, room: str) -> tuple[str, str] | None:
         text = text[len("MA: "):]
     if not text or text.startswith(("ERROR", "плеер недоступен")):
         return None
-    alice = _alice_id_for_room(ctx, room)
+    alice = None
+    try:
+        cookies = alice_say._cookies(ctx)
+        alice = await alice_say.quasar_device_for_room(cookies, room)
+    except Exception:  # noqa: BLE001 — cookies/сеть: фолбэк на старый alice_id
+        alice = None
+    if not alice:
+        alice = _alice_id_for_room(ctx, room)
     if not alice:
         return None
     return alice, text
