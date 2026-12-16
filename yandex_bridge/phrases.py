@@ -444,6 +444,22 @@ class PhraseServer:
             iot_status = 0  # запроса не было — предупреждение про 401 не показываем
         window_min = self._timevol_window_min()
         clear_q = self._clear_queue_enabled()
+        ugp = False
+        try:
+            for pr in self.ctx.mass.providers:
+                if getattr(pr, "provider_id", "") == "universal_group":
+                    ugp = True
+                    break
+        except Exception:  # noqa: BLE001 — sim/standalone без mass
+            ugp = False
+        ugp_cell = (
+            "<b style='color:green'>установлен</b> — группы колонок создаются "
+            "в MA UI (Players → создать группу)"
+            if ugp
+            else "<b style='color:#b8860b'>не установлен</b> — плагин MA: "
+            "объединение колонок разных протоколов в группы "
+            "(Settings → Providers → Universal Group Player)"
+        )
 
         connected = bool(getattr(getattr(provider, "_connector", None), "connected", False))
         cloud_cell = (
@@ -523,6 +539,7 @@ class PhraseServer:
 <tr><td><b>Плееры MA</b></td><td>{self._players_html(yandex_rooms, iot_devices)}</td></tr>
 <tr><td><b>Время-громкость: окно, мин</b></td><td><form method='POST' action='/timevol_window' style='display:inline'><input name='window' type='number' min='1' max='120' value='{window_min}' style='width:4em'> <button class='btn'>Сохранить</button></form><small> если плеер молчал дольше этого окна — при «включи музыку» ставится громкость по времени</small></td></tr>
 <tr><td><b>Чистить очередь перед включением</b></td><td><form method='POST' action='/clear_queue' style='display:inline'><input type='hidden' name='present' value='1'><label><input type='checkbox' name='enabled' value='1'{' checked' if clear_q else ''}> чистить очередь плеера перед включением новой музыки</label> <button class='btn'>Сохранить</button></form><small> артист/альбом/избранное/радио/диск — очередь заменяется; просто «включи музыку» очередь сохраняет</small></td></tr>
+<tr><td><b>Universal Group Player</b></td><td>{ugp_cell}</td></tr>
 </table>{reset_note}
 <form method='POST' action='/factory_reset' style='margin-top:10px'>
  <button class='btn'>Полный сброс данных</button>
