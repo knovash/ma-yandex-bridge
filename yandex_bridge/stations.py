@@ -193,6 +193,27 @@ async def ssh_run(ip: str, port: int, password: str, script: str,
     return out.strip()
 
 
+async def ssh_run_bytes(ip: str, port: int, password: str, script: str,
+                        timeout: int = SSH_RUN_TIMEOUT) -> bytes:
+    """Выполнить скрипт, вернуть СЫРОЙ stdout байтами (cat бинарников —
+    для релея фич между станциями; base64 на busybox станций нет)."""
+    if not SSH_OK or not ip or not password:
+        return b""
+    try:
+        async with asyncssh.connect(
+            ip,
+            port=port,
+            username=SSH_USER,
+            password=password,
+            known_hosts=None,
+            connect_timeout=SSH_CONNECT_TIMEOUT,
+        ) as conn:
+            res = await asyncio.wait_for(conn.run("sh -s", input=script), timeout)
+    except Exception:  # noqa: BLE001 — релей не должен падать
+        return b""
+    return bytes(res.stdout or b"")
+
+
 async def ssh_put(ip: str, port: int, password: str, remote_path: str,
                   data: bytes, executable: bool) -> str:
     """Залить файл (бинарь-безопасно: scp на dropbear станций не работает)."""
@@ -827,6 +848,13 @@ class StationsManager:
         port = st.get("port", SSH_PORT) if st else SSH_PORT
         return await ssh_run(ip, port, root["sshPassword"], script, timeout)
 
+    async def op_ssh_bytes(self, ip: str, script: str) -> bytes:
+        """Сырой stdout команды на станции (cat файлов для релея фич)."""
+        root = self._root()
+        st = find_by_ip(root["stations"], ip)
+        port = st.get("port", SSH_PORT) if st else SSH_PORT
+        return await ssh_run_bytes(ip, port, root["sshPassword"], script)
+
     async def bt_connect(self, ip: str) -> str:
         """bt-connect.sh на станции (автопоиск + подключение пульта, фон)."""
         return await self.op_ssh(ip, BT_CONNECT_CMD)
@@ -899,31 +927,20 @@ class StationsManager:
         room = str((st_t or {}).get("room") or "")
         server_ip = await self._server_ip()
         out.append(f"  сервер: {server_ip}, комната цели: {room or '?'}")
+        password = root["sshPassword"]
+        port_t = (st_t or {}).get("port", SSH_PORT) if st_t else SSH_PORT
+        await self.op_ssh(ip, "mount -o remount,rw / 2>/dev/null")
         for path in FEATURE_FILES:
-            b64 = (await self.op_ssh(
-                source_ip, f"base64 -w0 '{path}' 2>/dev/null"
-            )).strip()
-            if not b64:
+            data = await self.op_ssh_bytes(
+                source_ip, f"cat '{path}' 2>/dev/null"
+            )
+            if not data:
                 out.append(f"  {path}: нет на доноре — пропущено")
                 continue
-            directory = path.rsplit("/", 1)[0]
-            chunks = [b64[i:i + 60000] for i in range(0, len(b64), 60000)]
-            script = (
-                "mount -o remount,rw / 2>/dev/null\n"
-                f"mkdir -p '{directory}'\n"
-                + "\n".join(
-                    (f"base64 -d > '{path}'" if k == 0 else f"base64 -d >> '{path}'")
-                    + f" <<'B64'\n{chunk}\nB64"
-                    for k, chunk in enumerate(chunks)
-                )
-                + (
-                    f"\nchmod 755 '{path}'\n"
-                    "mount -o remount,ro / 2>/dev/null\n"
-                    f"echo 'ok: {path}'\n"
-                )
-            )
-            res = await self.op_ssh(ip, script)
-            out.append(f"  {path}: {'ok' if 'ok:' in res else res[:90]}")
+            await self.op_ssh(ip, f"mkdir -p '{path.rsplit('/', 1)[0]}'")
+            await ssh_put(ip, port_t, password, path, data, executable=True)
+            out.append(f"  {path}: ok ({len(data)} байт)")
+        await self.op_ssh(ip, "mount -o remount,ro / 2>/dev/null")
         if room:
             res = await self.op_ssh(ip, script_room_sync(room))
             out.append(f"  room-sync: {res[:90]}")
