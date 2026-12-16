@@ -700,6 +700,10 @@ async def play_media(mass: MusicAssistant, player_id: str, uri: str | list[str])
     (используется «спотифай <артист>» → все топ-треки, как в java-версии).
     Перед включением НОВОЙ музыки очередь очищается, если включён тогл
     «Чистить очередь перед включением» (глобальный, дефолт ВКЛ).
+
+    Если плеер — член ИГРАЮЩЕЙ universal-группы, медиа включается на
+    ГРУППОВОМ плеере: канал/артист/радио услышат все члены группы
+    (кейс владельца 16.12 — «канал 2» включился только на Гостиной).
     """
     try:
         try:
@@ -708,9 +712,18 @@ async def play_media(mass: MusicAssistant, player_id: str, uri: str | list[str])
             option = QueueOption.PLAY
         except ImportError:  # standalone-загрузка вне MA (тесты)
             option = "play"
-        clear_queue_before(mass, player_id)
-        await mass.player_queues.play_media(player_id, uri, option)
-        _note_playing(player_id)
+        target = player_id
+        if universal_group_playing_for(mass, player_id):
+            grp = find_universal_group_with(mass, player_id)
+            if grp is not None:
+                target = str(grp.player_id)
+                LOGGER.info(
+                    "play_media: %s член играющей universal-группы — играю на группе %s",
+                    player_id, target,
+                )
+        clear_queue_before(mass, target)
+        await mass.player_queues.play_media(target, uri, option)
+        _note_playing(target)
         return True
     except Exception as exc:  # noqa: BLE001
         LOGGER.warning("MA play_media(%s, %s) failed: %s", player_id, uri, exc)

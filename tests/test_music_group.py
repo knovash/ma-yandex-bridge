@@ -337,6 +337,48 @@ def test_off_not_grouped_ungroup_then_stop() -> None:
     assert m.players.removed == []
 
 
+# --- play_media: прямое включение на играющей группе ----------------------------
+
+
+def test_play_media_redirects_to_playing_group() -> None:
+    """«Канал 2» в члене играющей группы → медиа на ГРУППОВОМ плеере."""
+    grp = _FakePlayer("ug1", "Grp", provider_id="universal_group",
+                      group_members=["pG", "pH"])
+    m = _FakeMass(
+        [grp, _FakePlayer("pH", "Душ")],
+        queues={"ug1": _FakeQueue(items=1, state="playing")},
+    )
+    ok = asyncio.run(ma_api.play_media(m, "pH", "radio://rp"))
+    assert ok is True
+    assert m.player_queues.played == [("ug1", "radio://rp")], (
+        "медиа включается на группе — услышат все члены"
+    )
+    assert m.player_queues.cleared == ["ug1"], "чистится очередь группы"
+
+
+def test_play_media_no_redirect_when_group_idle() -> None:
+    """Группа молчит → включение на самом плеере (без захвата группы)."""
+    grp = _FakePlayer("ug1", "Grp", provider_id="universal_group",
+                      group_members=["pG", "pH"])
+    m = _FakeMass([grp, _FakePlayer("pH", "Душ")])
+    ok = asyncio.run(ma_api.play_media(m, "pH", "radio://rp"))
+    assert ok is True
+    assert m.player_queues.played == [("pH", "radio://rp")]
+
+
+def test_play_media_no_redirect_not_member() -> None:
+    """Плеер не в группе → включение на самом плеере."""
+    grp = _FakePlayer("ug1", "Grp", provider_id="universal_group",
+                      group_members=["pG"])
+    m = _FakeMass(
+        [grp, _FakePlayer("pH", "Душ")],
+        queues={"ug1": _FakeQueue(items=1, state="playing")},
+    )
+    ok = asyncio.run(ma_api.play_media(m, "pH", "radio://rp"))
+    assert ok is True
+    assert m.player_queues.played == [("pH", "radio://rp")]
+
+
 # --- УДЯ on для члена играющей группы ------------------------------------------
 
 
