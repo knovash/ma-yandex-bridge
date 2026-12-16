@@ -780,6 +780,22 @@ class StationsManager:
         if token and yinfo is None:
             LOGGER.info("stations: yandexInfo недоступен — имена/комнаты УДЯ не обновляются")
         my_ip = await local_ip()
+        # приоритет — адрес, который MA уже публикует для стримов
+        # (mass.streams.base_url): он статичен и проверен игроками. UDP-проба
+        # local_ip() может вернуть DHCP-адрес другого интерфейса (хост с двумя
+        # адресами в одной LAN: .112 static wlan0 + .123 dynamic end1) —
+        # репойнт на него сломает станции при реклейме DHCP (кейс 16.12:
+        # bt.conf станций перезаписывался с .112 на .123).
+        try:
+            _burl = str(getattr(
+                getattr(getattr(self._ctx, "mass", None), "streams", None),
+                "base_url", "",
+            ) or "")
+            _bhost = _burl.split("//")[-1].split(":")[0].strip()
+            if _bhost:
+                my_ip = _bhost
+        except Exception:  # noqa: BLE001 — фолбэк на local_ip()
+            pass
         out: list[str] = []
         touched = False
         for st in root["stations"]:
