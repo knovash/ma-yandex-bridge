@@ -1235,6 +1235,37 @@ def test_stations_no_banner_on_success() -> None:
     assert "Задай ssh-пароль" not in page and "неверный" not in page
 
 
+def test_stations_op_feat_dispatch() -> None:
+    """op=feat:<донор> → mgr.features_install(ip, донор) (кнопка «фичи»
+    на станциях без установленного комплекта, кейс Спальни 16.12)."""
+    provider = _FakeProviderForPages()
+    calls: list[tuple[str, str]] = []
+
+    async def fake_features_install(ip: str, source_ip: str) -> str:
+        calls.append((ip, source_ip))
+        return f"фичи: {source_ip} → {ip}"
+
+    mgr = types.SimpleNamespace(
+        last_round_at="21:04", last_scan_at="", last_scan_rows=[],
+        features_install=fake_features_install,
+    )
+    srv = _server(_FakeCtx(provider=provider, players=[]))
+    srv.stations_mgr = mgr
+    import json as _json
+
+    class _Prov(_FakeProviderForPages):
+        def stations_raw(self) -> str:
+            return _json.dumps({"stations": [], "sshPassword": "1234"})
+
+    srv.ctx.provider = _Prov()
+    asyncio.run(srv._handle_stations(
+        _FakeRequest({"op": "feat:192.168.1.111", "ip": "192.168.1.122"},
+                     method="POST")))
+    assert calls == [("192.168.1.122", "192.168.1.111")], (
+        "op feat:<донор> диспетчерится в features_install(ip, донор)"
+    )
+
+
 if __name__ == "__main__":
     main()
 

@@ -871,6 +871,8 @@ class PhraseServer:
             return await mgr.bt_connect(ip)
         if op.startswith("btrm:"):
             return await mgr.bt_remove(ip, op.split(":", 1)[1])
+        if op.startswith("feat:"):
+            return await mgr.features_install(ip, op.split(":", 1)[1])
         if op.startswith("srv:"):
             _, key, state = op.split(":", 2)
             return await mgr.service(ip, key, state == "on")

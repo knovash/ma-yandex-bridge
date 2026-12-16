@@ -472,6 +472,17 @@ BT_CONNECT_CMD = (
     " >/dev/null 2>&1; sleep 1; echo ЗАПУЩЕНО"
 )
 
+# комплект фич рут-станции для переустановки на «чистой» станции
+# (features_install: base64-релей через сервер со станции-донора)
+FEATURE_FILES = (
+    "/data/opt/bin/commandslistener.sh",
+    "/data/opt/bin/whatplays.sh",
+    "/data/opt/bin/btrcv",
+    "/data/opt/bin/bt-listeners-start.sh",
+    "/data/opt/bin/bt-connect.sh",
+    "/etc/init.d/S97cmdlistener",
+)
+
 
 # ==================== разбор статуса и УДЯ-инфо ====================
 
@@ -779,23 +790,7 @@ class StationsManager:
         yinfo = await fetch_yandex_info(token) if token else None
         if token and yinfo is None:
             LOGGER.info("stations: yandexInfo недоступен — имена/комнаты УДЯ не обновляются")
-        my_ip = await local_ip()
-        # приоритет — адрес, который MA уже публикует для стримов
-        # (mass.streams.base_url): он статичен и проверен игроками. UDP-проба
-        # local_ip() может вернуть DHCP-адрес другого интерфейса (хост с двумя
-        # адресами в одной LAN: .112 static wlan0 + .123 dynamic end1) —
-        # репойнт на него сломает станции при реклейме DHCP (кейс 16.12:
-        # bt.conf станций перезаписывался с .112 на .123).
-        try:
-            _burl = str(getattr(
-                getattr(getattr(self._ctx, "mass", None), "streams", None),
-                "base_url", "",
-            ) or "")
-            _bhost = _burl.split("//")[-1].split(":")[0].strip()
-            if _bhost:
-                my_ip = _bhost
-        except Exception:  # noqa: BLE001 — фолбэк на local_ip()
-            pass
+        my_ip = await self._server_ip()
         out: list[str] = []
         touched = False
         for st in root["stations"]:
@@ -868,6 +863,88 @@ class StationsManager:
         apply_status_sync(root, st, res, None)
         await self._save(root)
         return res
+
+    async def _server_ip(self) -> str:
+        """Адрес моста для репойнта станций: приоритет — mass.streams.base_url
+        (его уже используют игроки для стримов), фолбэк — UDP-проба local_ip().
+
+        Хост может иметь несколько адресов в одной LAN (кейс 16.12: static
+        .112 на wlan0 + DHCP .123 на end1 — UDP-проба возвращает адрес
+        default-роута, который уедет при реклейме DHCP)."""
+        try:
+            burl = str(getattr(
+                getattr(getattr(self._ctx, "mass", None), "streams", None),
+                "base_url", "",
+            ) or "")
+            host = burl.split("//")[-1].split(":")[0].strip()
+            if host:
+                return host
+        except Exception:  # noqa: BLE001 — фолбэк на local_ip()
+            pass
+        return await local_ip()
+
+    async def features_install(self, ip: str, source_ip: str) -> str:
+        """Установить комплект фич на станцию, копируя его со станции-донора
+        (base64-релей через сервер — бинарники не портятся).
+
+        У моста нет эталонных «последних версий» — содержимое берётся с
+        донора (Гостиная/Душ: комплект проверен владельцем). Комната и
+        bt.conf цели настраиваются из её записи (room из УДЯ), сервисы
+        стартуются, статус обновляется."""
+        out: list[str] = [f"фичи: {source_ip or '?'} → {ip}"]
+        if not source_ip or source_ip == ip:
+            return "укажи станцию-донор: src=<ip рабочей станции>"
+        root = self._root()
+        st_t = find_by_ip(root["stations"], ip)
+        room = str((st_t or {}).get("room") or "")
+        server_ip = await self._server_ip()
+        out.append(f"  сервер: {server_ip}, комната цели: {room or '?'}")
+        for path in FEATURE_FILES:
+            b64 = (await self.op_ssh(
+                source_ip, f"base64 -w0 '{path}' 2>/dev/null"
+            )).strip()
+            if not b64:
+                out.append(f"  {path}: нет на доноре — пропущено")
+                continue
+            directory = path.rsplit("/", 1)[0]
+            chunks = [b64[i:i + 60000] for i in range(0, len(b64), 60000)]
+            script = (
+                "mount -o remount,rw / 2>/dev/null\n"
+                f"mkdir -p '{directory}'\n"
+                + "\n".join(
+                    (f"base64 -d > '{path}'" if k == 0 else f"base64 -d >> '{path}'")
+                    + f" <<'B64'\n{chunk}\nB64"
+                    for k, chunk in enumerate(chunks)
+                )
+                + (
+                    f"\nchmod 755 '{path}'\n"
+                    "mount -o remount,ro / 2>/dev/null\n"
+                    f"echo 'ok: {path}'\n"
+                )
+            )
+            res = await self.op_ssh(ip, script)
+            out.append(f"  {path}: {'ok' if 'ok:' in res else res[:90]}")
+        if room:
+            res = await self.op_ssh(ip, script_room_sync(room))
+            out.append(f"  room-sync: {res[:90]}")
+        bt_conf = f"server {server_ip}:8888\ndefault {room}\n"
+        res = await self.op_ssh(ip, (
+            "mount -o remount,rw / 2>/dev/null\n"
+            "mkdir -p /data/opt\n"
+            f"cat > /data/opt/bt.conf <<'BT'\n{bt_conf}\nBT\n"
+            "mount -o remount,ro / 2>/dev/null\n"
+            "sh /data/opt/bin/bt-listeners-start.sh 2>&1 | tail -2\n"
+            "if [ -f /etc/init.d/S97cmdlistener ]; then "
+            "/etc/init.d/S97cmdlistener restart 2>/dev/null || "
+            "/etc/init.d/S97cmdlistener start; fi\n"
+            "sleep 1\n"
+        ) + "\n" + script_status())
+        if st_t is not None:
+            apply_status_sync(root, st_t, res, None)
+            await self._save(root)
+        out.append(f"  bt.conf: {bt_conf.replace(chr(10), ' | ')}")
+        out.append(f"  статус: {res[:220]}")
+        return "\n".join(out)
 
     # --- список/скан ---
 
@@ -1021,12 +1098,13 @@ def _service_html(st: dict, key: str, title: str) -> str:
     return f"<span class='srv muted'>{title}:</span> {state} {btns}"
 
 
-def _station_row(n: int, st: dict) -> str:
+def _station_row(n: int, st: dict, feat_src: str = "") -> str:
     """Строка таблицы станции — №, статус, пульты, сервисы, кнопки
-    (обновить / убрать из списка)."""
+    (обновить / фичи с донора, если комплект не установлен / убрать)."""
     ip = st.get("ip", "")
     name = st.get("name") or ip
     services = st.get("services") or {}
+    wp_inst = bool((services.get("wp") or {}).get("inst"))
     at = _esc(st.get("statusAt") or "")
     mac = _esc(st.get("mac") or "?")
     serial = _esc(st.get("serial") or "?")
@@ -1066,6 +1144,11 @@ def _station_row(n: int, st: dict) -> str:
 
     buttons = (
         _sbtn("", ip, "upd", "обновить")
+        + (
+            _sbtn("", ip, f"feat:{feat_src}", f"фичи (с {feat_src})")
+            if (feat_src and feat_src != ip and not wp_inst)
+            else ""
+        )
         + _sbtn("", ip, "rm", "убрать из списка", warn=True)
     )
 
@@ -1109,8 +1192,14 @@ def render_page(mgr: StationsManager, root: dict, out_text: str = "",
         else f"<span class='bad'>asyncssh не установлен ({_esc(SSH_IMPORT_ERROR)}) — "
         "в контейнере MA: /app/venv/bin/python -m pip install asyncssh</span>"
     )
+    feat_src = ""
+    for st in root["stations"]:
+        if (st.get("services") or {}).get("wp", {}).get("run"):
+            feat_src = str(st.get("ip") or "")
+            break
     stations_html = "".join(
-        _station_row(i + 1, st) for i, st in enumerate(root["stations"])
+        _station_row(i + 1, st, feat_src if st.get("ip") != feat_src else "")
+        for i, st in enumerate(root["stations"])
     )
     scan_html = ""
     if mgr.last_scan_rows:
