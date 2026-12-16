@@ -236,12 +236,17 @@ async def ssh_put(ip: str, port: int, password: str, remote_path: str,
             known_hosts=None,
             connect_timeout=SSH_CONNECT_TIMEOUT,
         ) as conn:
-            res = await asyncio.wait_for(conn.run(cmd, input=data), SSH_RUN_TIMEOUT)
+            res = await asyncio.wait_for(
+                conn.run(cmd, input=data, encoding=None), SSH_RUN_TIMEOUT
+            )
     except asyncio.TimeoutError:
         return f"таймаут ssh ({SSH_RUN_TIMEOUT}с): {remote_path}"
     except Exception as exc:  # noqa: BLE001
         return f"SSH PUT ERROR ({remote_path}): {exc}"
-    res_text = str(res.stdout or "").strip()
+    out = res.stdout or b""
+    if isinstance(out, bytes):
+        out = out.decode("utf-8", "replace")
+    res_text = str(out).strip()
     return res_text if res_text else f"залит: {remote_path}"
 
 # ==================== скрипты станций (порт java script*) ====================
