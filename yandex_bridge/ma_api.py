@@ -437,6 +437,10 @@ async def music_on(
                         "очередь %s перенесена на группу",
                         name, g_pid, player_id, g_pid,
                     )
+                if grp_pid:
+                    # fake power: idle-grace плагина не распустит группу на
+                    # паузах перезапуска потока (смена канала/трека)
+                    await _group_power_on(mass, grp_pid)
                 _note_playing(player_id)
                 return True
             except Exception as exc:  # noqa: BLE001 — фолбэк на перенос
@@ -692,6 +696,21 @@ def clear_queue_before(mass: MusicAssistant, player_id: str) -> None:
         LOGGER.warning("MA clear queue(%s) failed: %s", player_id, exc)
 
 
+async def _group_power_on(mass: MusicAssistant, grp_pid: str) -> None:
+    """Включить fake power у universal-группы.
+
+    Плагин UGP пропускает idle-grace релиз при powered=True: без этого
+    любая пауза перезапуска потока (смена канала = PLAYING→IDLE на ~5–9 c
+    AirPlay-старта) заставляет таймер ~10 c «распустить» группу
+    (кейсы владельца 16.12 10:49 и 10:54 — группа развалилась при
+    переключении канала). Лучше всего-effort: power не критичен.
+    """
+    try:
+        await mass.players.cmd_power(grp_pid, True)
+    except Exception as exc:  # noqa: BLE001 — power не критичен для сессии
+        LOGGER.debug("group power(%s, True) failed: %s", grp_pid, exc)
+
+
 async def play_media(mass: MusicAssistant, player_id: str, uri: str | list[str]) -> bool:
     """Играть медиа по uri на плеере (queue_id плеера == player_id).
 
@@ -704,6 +723,8 @@ async def play_media(mass: MusicAssistant, player_id: str, uri: str | list[str])
     Если плеер — член ИГРАЮЩЕЙ universal-группы, медиа включается на
     ГРУППОВОМ плеере: канал/артист/радио услышат все члены группы
     (кейс владельца 16.12 — «канал 2» включился только на Гостиной).
+    У группы очередь НЕ чистится (clear стопит сессию → idle-grace
+    распускает группу) и включается fake power (см. _group_power_on).
     """
     try:
         try:
@@ -721,7 +742,10 @@ async def play_media(mass: MusicAssistant, player_id: str, uri: str | list[str])
                     "play_media: %s член играющей universal-группы — играю на группе %s",
                     player_id, target,
                 )
-        clear_queue_before(mass, target)
+        if target != player_id:
+            await _group_power_on(mass, target)
+        else:
+            clear_queue_before(mass, target)
         await mass.player_queues.play_media(target, uri, option)
         _note_playing(target)
         return True

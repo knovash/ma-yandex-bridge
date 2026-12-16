@@ -116,6 +116,7 @@ class _FakePlayers:
         self.play_calls: list[str] = []
         self.stop_calls: list[str] = []
         self.ungroup_calls: list[str] = []
+        self.power_calls: list[tuple[str, bool]] = []
         self.created: list[tuple] = []
         self.removed: list[str] = []
         self.fail_create = False  # имитация «UGP не установлен»
@@ -134,6 +135,9 @@ class _FakePlayers:
 
     async def cmd_ungroup(self, pid: str) -> None:
         self.ungroup_calls.append(pid)
+
+    async def cmd_power(self, pid: str, powered: bool) -> None:
+        self.power_calls.append((pid, powered))
 
     async def create_group_player(self, provider: str, name: str,
                                   members: list[str], dynamic: bool = True):
@@ -189,6 +193,9 @@ def test_on_other_playing_creates_universal_group() -> None:
         "очередь G перенесена на группу: группа стартует у всех членов"
     )
     assert m.players.play_calls == [], "своя очередь не запускается"
+    assert m.players.power_calls == [("ug1", True)], (
+        "fake power группе: idle-grace не распустит её"
+    )
 
 
 def test_on_other_playing_extends_existing_group() -> None:
@@ -210,6 +217,7 @@ def test_on_other_playing_extends_existing_group() -> None:
     assert m.config.saved == [("ug1", {"group_members": ["pG", "pH"]})], (
         "статичный состав группы дополнен (иначе idle откатит состав)"
     )
+    assert m.players.power_calls == [("ug1", True)], "fake power группе"
 
 
 def test_on_existing_playing_group_no_transfer() -> None:
@@ -231,6 +239,7 @@ def test_on_existing_playing_group_no_transfer() -> None:
     assert m.config.saved == [("ug1", {"group_members": ["pG", "pH"]})], (
         "статичный состав дополнен и при живой сессии"
     )
+    assert m.players.power_calls == [("ug1", True)], "fake power группе"
 
 
 def test_on_group_player_playing_extends_it() -> None:
@@ -243,6 +252,7 @@ def test_on_group_player_playing_extends_it() -> None:
     assert grp.set_calls == [{"add": ["pH"], "remove": []}]
     assert m.players.created == []
     assert m.player_queues.transfers == [], "играющая группа — без переноса"
+    assert m.players.power_calls == [("ug1", True)], "fake power группе"
 
 
 def test_on_ugp_missing_falls_back_to_transfer() -> None:
@@ -255,6 +265,7 @@ def test_on_ugp_missing_falls_back_to_transfer() -> None:
     ok = asyncio.run(ma_api.music_on(m, "pH"))
     assert ok is True
     assert m.player_queues.transfers == [("pG", "pH", None)]
+    assert m.players.power_calls == [], "группы нет — power не вызывается"
 
 
 def test_on_idle_empty_queue_plays_first_favorite() -> None:
@@ -353,7 +364,10 @@ def test_play_media_redirects_to_playing_group() -> None:
     assert m.player_queues.played == [("ug1", "radio://rp")], (
         "медиа включается на группе — услышат все члены"
     )
-    assert m.player_queues.cleared == ["ug1"], "чистится очередь группы"
+    assert m.player_queues.cleared == [], (
+        "очередь группы НЕ чистится: clear стопит сессию → idle-grace"
+    )
+    assert m.players.power_calls == [("ug1", True)], "fake power группе"
 
 
 def test_play_media_no_redirect_when_group_idle() -> None:

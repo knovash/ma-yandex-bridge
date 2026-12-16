@@ -86,6 +86,7 @@ class _FakePlayers:
         self.prev_calls: list[str] = []
         self.group_calls: list[tuple[str, str]] = []
         self.ungroup_calls: list[str] = []
+        self.power_calls: list[tuple[str, bool]] = []
         self.created: list[tuple] = []
         self.removed: list[str] = []
 
@@ -112,6 +113,9 @@ class _FakePlayers:
 
     async def cmd_ungroup(self, pid: str) -> None:
         self.ungroup_calls.append(pid)
+
+    async def cmd_power(self, pid: str, powered: bool) -> None:
+        self.power_calls.append((pid, powered))
 
     async def cmd_stop(self, pid: str) -> None:
         self.stop_calls.append(pid)
@@ -450,6 +454,7 @@ def test_alice_vkluchi_muzyku_group_join() -> None:
     assert mass.player_queues.transfers == [("p2", "ug1", None)], (
         "очередь G перенесена на группу — группа стартует у обоих"
     )
+    assert mass.players.power_calls == [("ug1", True)], "fake power группе"
 
 
 def test_alice_vykluchi_muzyku_ungroup() -> None:
