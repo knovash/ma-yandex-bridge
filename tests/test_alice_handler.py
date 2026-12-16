@@ -49,12 +49,31 @@ class _State:
 
 class _FakePlayer:
     def __init__(self, pid: str, name: str, playback: str = "idle",
-                 available: bool = True, volume: int = 10) -> None:
+                 available: bool = True, volume: int = 10,
+                 provider_id: str = "airplay",
+                 group_members: list[str] | None = None) -> None:
         self.player_id = pid
         self.name = name
         self.available = available
         self.volume_level = volume
         self.playback_state = _State(playback)
+        self.provider_id = provider_id
+        self.group_members = list(group_members or [])
+        self.set_calls: list[dict] = []
+
+    async def set_members(self, player_ids_to_add=None,
+                          player_ids_to_remove=None) -> None:
+        """Universal Group Player: смена членов группы (16.12)."""
+        self.set_calls.append({
+            "add": list(player_ids_to_add or []),
+            "remove": list(player_ids_to_remove or []),
+        })
+        if player_ids_to_add:
+            self.group_members.extend(player_ids_to_add)
+        if player_ids_to_remove:
+            self.group_members = [
+                m for m in self.group_members if m not in player_ids_to_remove
+            ]
 
 
 class _FakePlayers:
@@ -62,10 +81,13 @@ class _FakePlayers:
         self._players = {p.player_id: p for p in players}
         self.volume_calls: list[tuple[str, int]] = []
         self.play_calls: list[str] = []
+        self.stop_calls: list[str] = []
         self.next_calls: list[str] = []
         self.prev_calls: list[str] = []
         self.group_calls: list[tuple[str, str]] = []
         self.ungroup_calls: list[str] = []
+        self.created: list[tuple] = []
+        self.removed: list[str] = []
 
     def all_players(self) -> list[_FakePlayer]:
         return list(self._players.values())
@@ -90,6 +112,24 @@ class _FakePlayers:
 
     async def cmd_ungroup(self, pid: str) -> None:
         self.ungroup_calls.append(pid)
+
+    async def cmd_stop(self, pid: str) -> None:
+        self.stop_calls.append(pid)
+
+    async def create_group_player(self, provider: str, name: str,
+                                  members: list[str], dynamic: bool = True):
+        """Universal Group Player: создание группы (16.12)."""
+        self.created.append((provider, name, list(members), dynamic))
+        grp = _FakePlayer(
+            f"ug{len(self.created)}", name, provider_id="universal_group",
+            group_members=list(members),
+        )
+        self._players[grp.player_id] = grp
+        return grp
+
+    async def remove_group_player(self, pid: str) -> None:
+        self.removed.append(pid)
+        self._players.pop(pid, None)
 
 
 class _FakeArtist:
@@ -371,7 +411,8 @@ def test_select_speaker_translit() -> None:
 
 def test_alice_vkluchi_muzyku_bound() -> None:
     """«включи музыку» на привязанной станции = turnOnMusic (on=True):
-    своя очередь есть → обычный play, озвучка — «включаю»."""
+    другой плеер не играет → своя очередь/избранное; здесь очереди нет и
+    избранного нет → обычный play, озвучка — «включаю»."""
     mass = _mass()
     mass.player_queues.queue = _FakeQueue(_FakeQueueItem("Personal Jesus", "Depeche Mode"))
     ctx = _ctx(mass)
@@ -381,6 +422,45 @@ def test_alice_vkluchi_muzyku_bound() -> None:
     assert mass.player_queues.cleared == [], (
         "простое «включи музыку» очередь НЕ чистит (resume)"
     )
+
+
+def test_alice_vkluchi_muzyku_group_join() -> None:
+    """«включи музыку» при играющем другом плеере (16.12, Universal Group
+    Player): H подключается К ИГРАЮЩИМ — создаётся universal-группа [G, H],
+    перенос очереди не выполняется."""
+    mass = _mass()
+    mass.players._players = {
+        "p1": _FakePlayer("p1", "Душ-спикер"),
+        "p2": _FakePlayer("p2", "Гараж-спикер", playback="playing"),
+    }
+    ctx = _ctx(mass)
+    asyncio.run(handle_alice(_envelope("это комната Душ"), ctx))
+    resp = asyncio.run(handle_alice(_envelope("включи музыку"), ctx))
+    assert resp["response"]["text"] == "включаю"
+    assert mass.players.created == [
+        ("universal_group", "Гараж-спикер + Душ-спикер", ["p2", "p1"], True)
+    ], "H подключён universal-группой к играющему G"
+    assert mass.player_queues.transfers == []
+
+
+def test_alice_vykluchi_muzyku_ungroup() -> None:
+    """«выключи музыку» при членстве в universal-группе (16.12): H исключается
+    (остальные продолжают играть), затем стоп на H."""
+    grp = _FakePlayer("ug1", "Группа", provider_id="universal_group",
+                      group_members=["p1", "p2", "p3"])
+    mass = _mass()
+    mass.players._players = {
+        "p1": _FakePlayer("p1", "Душ-спикер"),
+        "p2": _FakePlayer("p2", "Гараж-спикер", playback="playing"),
+        "ug1": grp,
+    }
+    ctx = _ctx(mass)
+    asyncio.run(handle_alice(_envelope("это комната Душ"), ctx))
+    resp = asyncio.run(handle_alice(_envelope("выключи музыку"), ctx))
+    assert resp["response"]["text"] == "выключаю"
+    assert grp.set_calls == [{"add": [], "remove": ["p1"]}], "H исключён из группы"
+    assert mass.players.removed == [], "в группе остались ≥2 — группа живёт"
+    assert mass.players.stop_calls == ["p1"]
 
 
 def test_alice_prefix_skaz_raz_stripped() -> None:

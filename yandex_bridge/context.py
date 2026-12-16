@@ -426,27 +426,22 @@ class MassBridgeContext(BridgeContext):
                     self._last_channel[room] = int(value or 0)
                 return done
             if instance == "on":
-                # v2 «включи музыку» (спецификация 2026-12-14): ВСЕГДА сначала
-                # время-громкость (громкость по времени, если плеер не играл
-                # дольше окна из настроек); затем: есть другой играющий G →
-                # transfer_queue(G → H, auto_play=None); нет → своя очередь
-                # (play) или первое из избранного, если очередь пуста.
+                # v3 «включи/выключи музыку» (Universal Group Player,
+                # спецификация 2026-12-16): время-громкость; затем
+                # on=true: другой играющий G (протокол неважен) → H
+                # подключается К ИГРАЮЩИМ universal-группой (создать/расширить;
+                # фолбэк — прежний перенос очереди), иначе своя очередь
+                # (play) или первое из избранного, если очередь пуста;
+                # on=false: H выходит из группы (остальные играют) + стоп.
                 if timevol_mod is not None:
                     await timevol_mod.apply_for_player(self, player_id)
                 if value:
-                    playing_other = self._find_playing_other(player_id)
-                    if playing_other:
-                        await self.mass.player_queues.transfer_queue(
-                            playing_other, player_id, None
-                        )
-                        return True
                     source = channel_source(getattr(self.provider, "channel_source", None))
                     order_by = radio_order_key(getattr(self.provider, "radio_order", None))
-                    return await ma_api.play_or_first_favorite(
+                    return await ma_api.music_on(
                         self.mass, player_id, source=source, order_by=order_by
                     )
-                # выключение = СТОП (спецификация 2026-12-14)
-                return await ma_api.stop(self.mass, player_id)
+                return await ma_api.music_off(self.mass, player_id)
             if instance == "pause":
                 return await ma_api.play_pause(self.mass, player_id)
         except Exception as exc:  # noqa: BLE001
