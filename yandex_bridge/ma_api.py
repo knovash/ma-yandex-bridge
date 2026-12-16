@@ -483,14 +483,16 @@ async def music_off(mass: MusicAssistant, player_id: str) -> bool:
                     # уход члена обрывает общий UGP-поток, но teardown членов
                     # идёт АСИНХРОННО: сразу после set_members группа ещё
                     # числится «playing» и PLAY игнорируется («Ignore PLAY
-                    # request … player is already playing», кейс владельца
-                    # 11:26), затем поток умирает и оставшиеся замолкают.
-                    # Ждём завершения teardown и возобновляем по факту
-                    # (две попытки с интервалом)
+                    # request … player is already playing», кейс 11:26).
+                    # Проверка «играет ли группа» НЕНАДЁЖНА: очередь радио-
+                    # элемента застревает в playing при мёртвых аудиосессиях
+                    # (кейс 11:34 — resume не вызван), а контроллер сбрасывает
+                    # power группы при выходе члена → idle-grace снова активен.
+                    # Поэтому: безусловно включаем power и шлём PLAY дважды
+                    # (T+2 c и T+4 c) — MA игнорирует лишние PLAY сам.
                     for _attempt in range(2):
                         await asyncio.sleep(2)
-                        if _is_effectively_playing(mass, grp_pid):
-                            break
+                        await _group_power_on(mass, grp_pid)
                         try:
                             await mass.players.cmd_play(grp_pid)
                         except Exception as exc:  # noqa: BLE001 — resume не критичен
