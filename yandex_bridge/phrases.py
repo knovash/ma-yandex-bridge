@@ -448,8 +448,13 @@ class PhraseServer:
         try:
             seen = []
             for pr in self.ctx.mass.providers:
-                pid = getattr(pr, "provider_id", "?")
-                seen.append(str(pid))
+                pid = str(
+                    getattr(pr, "provider_id", "")
+                    or getattr(pr, "instance_id", "")
+                    or getattr(getattr(pr, "manifest", None), "id", "")
+                    or "?"
+                )
+                seen.append(pid)
                 if pid == "universal_group":
                     ugp = True
             LOGGER.info("UGP check: providers=%s", seen)
