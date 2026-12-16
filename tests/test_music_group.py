@@ -255,8 +255,8 @@ def test_on_group_player_playing_extends_it() -> None:
     assert m.players.power_calls == [("ug1", True)], "fake power группе"
 
 
-def test_on_ugp_missing_falls_back_to_transfer() -> None:
-    """UGP не установлен/ошибка создания → прежний перенос очереди G → H."""
+def test_on_ugp_missing_solo_play_group_untouched() -> None:
+    """UGP не установлен → автономное включение H, очередь группы не трогаем."""
     m = _FakeMass([
         _FakePlayer("pG", "Гостиная", playback="playing"),
         _FakePlayer("pH", "Душ"),
@@ -264,7 +264,35 @@ def test_on_ugp_missing_falls_back_to_transfer() -> None:
     m.players.fail_create = True
     ok = asyncio.run(ma_api.music_on(m, "pH"))
     assert ok is True
-    assert m.player_queues.transfers == [("pG", "pH", None)]
+    assert m.player_queues.transfers == [], (
+        "перенос очереди убивал играющую группу — больше не делаем"
+    )
+    assert m.players.play_calls == ["pH"], "автономное включение H (избранное пусто)"
+
+
+def test_on_join_fails_solo_play_group_intact() -> None:
+    """Подключение сломанного плеера к группе не удалось (AirPlay down):
+    группа с G не затрагивается, H включается автономно."""
+
+    class _BrokenGrp(_FakePlayer):
+        async def set_members(self, player_ids_to_add=None,
+                              player_ids_to_remove=None) -> None:
+            raise RuntimeError("Playback failed to start")
+
+    grp = _BrokenGrp("ug1", "Гостиная + Веранда", provider_id="universal_group",
+                     group_members=["pG"])
+    m = _FakeMass([
+        _FakePlayer("pG", "Гостиная", playback="playing"),
+        grp,
+        _FakePlayer("pH", "Улица"),
+    ])
+    ok = asyncio.run(ma_api.music_on(m, "pH"))
+    assert ok is True
+    assert m.player_queues.transfers == [], (
+        "кейс 16.12 12:10: перенос очереди группы на сломанную Улицу убивал группу"
+    )
+    assert grp.group_members == ["pG"], "группа не изменилась"
+    assert m.players.play_calls == ["pH"], "H включается автономно"
     assert m.players.power_calls == [], "группы нет — power не вызывается"
 
 

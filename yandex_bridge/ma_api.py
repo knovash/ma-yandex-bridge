@@ -443,14 +443,19 @@ async def music_on(
                     await _group_power_on(mass, grp_pid)
                 _note_playing(player_id)
                 return True
-            except Exception as exc:  # noqa: BLE001 — фолбэк на перенос
+            except Exception as exc:  # noqa: BLE001 — фолбэк без переноса
                 LOGGER.warning(
-                    "music_on: universal_group не сработал (%s) — перенос очереди %s → %s",
-                    exc, g_pid, player_id,
+                    "music_on: universal_group не сработал (%s) — автономное "
+                    "включение %s, группа не затрагивается",
+                    exc, player_id,
                 )
-                await mass.player_queues.transfer_queue(g_pid, player_id, None)
-                _note_playing(player_id)
-                return True
+                # прежний фолбэк transfer_queue(G → H) убивал играющую группу:
+                # подключение НЕРАБОТАЮЩЕГО плеера (кейс 16.12 12:10 — Улица
+                # с broken AirPlay) переносило очередь всей группы на него и
+                # группа разваливалась. Теперь очередь группы не трогаем.
+                return await play_or_first_favorite(
+                    mass, player_id, source=source, order_by=order_by
+                )
         # нет играющих: своя очередь (play) или первое из избранного
         return await play_or_first_favorite(
             mass, player_id, source=source, order_by=order_by
