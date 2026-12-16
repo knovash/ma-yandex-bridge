@@ -446,11 +446,15 @@ class PhraseServer:
         clear_q = self._clear_queue_enabled()
         ugp = False
         try:
+            seen = []
             for pr in self.ctx.mass.providers:
-                if getattr(pr, "provider_id", "") == "universal_group":
+                pid = getattr(pr, "provider_id", "?")
+                seen.append(str(pid))
+                if pid == "universal_group":
                     ugp = True
-                    break
-        except Exception:  # noqa: BLE001 — sim/standalone без mass
+            LOGGER.info("UGP check: providers=%s", seen)
+        except Exception as exc:  # noqa: BLE001 — sim/standalone без mass
+            LOGGER.warning("UGP check failed: %s", exc)
             ugp = False
         ugp_cell = (
             "<b style='color:green'>установлен</b> — группы колонок создаются "
