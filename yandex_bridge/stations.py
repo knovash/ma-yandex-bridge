@@ -208,7 +208,10 @@ async def ssh_run_bytes(ip: str, port: int, password: str, script: str,
             known_hosts=None,
             connect_timeout=SSH_CONNECT_TIMEOUT,
         ) as conn:
-            res = await asyncio.wait_for(conn.run("sh -s", input=script), timeout)
+            res = await asyncio.wait_for(
+                conn.run("sh -s", input=script.encode("utf-8"), encoding=None),
+                timeout,
+            )
     except Exception:  # noqa: BLE001 — релей не должен падать
         return b""
     return bytes(res.stdout or b"")
