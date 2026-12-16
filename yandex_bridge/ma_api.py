@@ -356,11 +356,18 @@ async def music_on(
             grp = find_universal_group_with(mass, g_pid)
             try:
                 if grp is not None:
+                    grp_pid = str(grp.player_id)
                     if (
                         player_id not in _group_members_of(grp)
-                        and player_id != str(grp.player_id)
+                        and player_id != grp_pid
                     ):
                         await grp.set_members(player_ids_to_add=[player_id])
+                    if not _is_effectively_playing(mass, grp_pid):
+                        # группа не играет (G играл СВОИМ плеером) → переносим
+                        # текущую очередь G НА ГРУППУ: группа стартует и играет
+                        # у всех членов (set_members подключает только к идущей
+                        # сессии, кейс владельца 16.12 — Душ молчал)
+                        await mass.player_queues.transfer_queue(g_pid, grp_pid, None)
                     LOGGER.info(
                         "music_on: %s подключён к universal-группе «%s» (играет %s)",
                         player_id, getattr(grp, "name", ""), g_pid,
@@ -369,12 +376,20 @@ async def music_on(
                     name = (
                         f"{_player_name(mass, g_pid)} + {_player_name(mass, player_id)}"
                     )
-                    await mass.players.create_group_player(
+                    grp = await mass.players.create_group_player(
                         "universal_group", name, [g_pid, player_id], dynamic=True
                     )
+                    grp_pid = str(getattr(grp, "player_id", "") or "")
+                    if not grp_pid:
+                        grp = find_universal_group_with(mass, g_pid)
+                        grp_pid = str(getattr(grp, "player_id", "") or "")
+                    # новая группа без сессии → перенос очереди G на группу
+                    if grp_pid:
+                        await mass.player_queues.transfer_queue(g_pid, grp_pid, None)
                     LOGGER.info(
-                        "music_on: universal-группа «%s» создана ([%s, %s])",
-                        name, g_pid, player_id,
+                        "music_on: universal-группа «%s» создана ([%s, %s]) — "
+                        "очередь %s перенесена на группу",
+                        name, g_pid, player_id, g_pid,
                     )
                 _note_playing(player_id)
                 return True
@@ -406,6 +421,7 @@ async def music_off(mass: MusicAssistant, player_id: str) -> bool:
     try:
         grp = find_universal_group_with(mass, player_id)
         if grp is not None and str(grp.player_id) != player_id:
+            grp_pid = str(grp.player_id)
             rest = [m for m in _group_members_of(grp) if m != player_id]
             try:
                 if len(rest) >= 2:
@@ -415,7 +431,20 @@ async def music_off(mass: MusicAssistant, player_id: str) -> bool:
                         player_id, getattr(grp, "name", ""), rest,
                     )
                 else:
-                    await mass.players.remove_group_player(str(grp.player_id))
+                    # остался один член: вернуть ему очередь группы (продолжит
+                    # играть СВОИМ плеером — удаление группы иначе заглушило бы
+                    # его) и удалить группу
+                    if _is_effectively_playing(mass, grp_pid):
+                        try:
+                            await mass.player_queues.transfer_queue(
+                                grp_pid, rest[0], None
+                            )
+                        except Exception as exc:  # noqa: BLE001 — не блокируем выход
+                            LOGGER.warning(
+                                "music_off: перенос очереди группы на %s не удался: %s",
+                                rest[0], exc,
+                            )
+                    await mass.players.remove_group_player(grp_pid)
                     LOGGER.info(
                         "music_off: universal-группа «%s» удалена (после выхода %s)",
                         getattr(grp, "name", ""), player_id,

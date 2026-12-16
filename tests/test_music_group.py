@@ -176,7 +176,9 @@ def test_on_other_playing_creates_universal_group() -> None:
     assert m.players.created == [
         ("universal_group", "Гостиная + Душ", ["pG", "pH"], True)
     ]
-    assert m.player_queues.transfers == [], "перенос очереди не нужен"
+    assert m.player_queues.transfers == [("pG", "ug1", None)], (
+        "очередь G перенесена на группу: группа стартует у всех членов"
+    )
     assert m.players.play_calls == [], "своя очередь не запускается"
 
 
@@ -193,6 +195,27 @@ def test_on_other_playing_extends_existing_group() -> None:
     assert ok is True
     assert grp.set_calls == [{"add": ["pH"], "remove": []}]
     assert m.players.created == []
+    assert m.player_queues.transfers == [("pG", "ug1", None)], (
+        "группа молчала (G играл своим плеером) → очередь G на группу"
+    )
+
+
+def test_on_existing_playing_group_no_transfer() -> None:
+    """Группа УЖЕ играет (своя сессия) → только добавить H, без переноса."""
+    grp = _FakePlayer("ug1", "Гостиная + Веранда", provider_id="universal_group",
+                      group_members=["pG"])
+    m = _FakeMass(
+        [
+            _FakePlayer("pG", "Гостиная", playback="idle"),
+            grp,
+            _FakePlayer("pH", "Душ"),
+        ],
+        queues={"ug1": _FakeQueue(items=2, state="playing")},
+    )
+    ok = asyncio.run(ma_api.music_on(m, "pH"))
+    assert ok is True
+    assert grp.set_calls == [{"add": ["pH"], "remove": []}]
+    assert m.player_queues.transfers == [], "сессия группы идёт — не трогаем"
 
 
 def test_on_group_player_playing_extends_it() -> None:
@@ -204,6 +227,7 @@ def test_on_group_player_playing_extends_it() -> None:
     assert ok is True
     assert grp.set_calls == [{"add": ["pH"], "remove": []}]
     assert m.players.created == []
+    assert m.player_queues.transfers == [], "играющая группа — без переноса"
 
 
 def test_on_ugp_missing_falls_back_to_transfer() -> None:
@@ -270,9 +294,15 @@ def test_off_last_but_one_removes_group() -> None:
     """H в universal-группе из 2 → после выхода остался 1 → группа удаляется."""
     grp = _FakePlayer("ug1", "Гостиная + Душ", provider_id="universal_group",
                       group_members=["pG", "pH"])
-    m = _FakeMass([grp, _FakePlayer("pH", "Душ")])
+    m = _FakeMass(
+        [grp, _FakePlayer("pH", "Душ")],
+        queues={"ug1": _FakeQueue(items=2, state="playing")},
+    )
     ok = asyncio.run(ma_api.music_off(m, "pH"))
     assert ok is True
+    assert m.player_queues.transfers == [("ug1", "pG", None)], (
+        "очередь группы возвращена оставшемуся — он продолжит играть"
+    )
     assert m.players.removed == ["ug1"], "группа из одного не нужна"
     assert m.players.stop_calls == ["pH"]
 

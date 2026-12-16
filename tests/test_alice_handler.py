@@ -440,7 +440,9 @@ def test_alice_vkluchi_muzyku_group_join() -> None:
     assert mass.players.created == [
         ("universal_group", "Гараж-спикер + Душ-спикер", ["p2", "p1"], True)
     ], "H подключён universal-группой к играющему G"
-    assert mass.player_queues.transfers == []
+    assert mass.player_queues.transfers == [("p2", "ug1", None)], (
+        "очередь G перенесена на группу — группа стартует у обоих"
+    )
 
 
 def test_alice_vykluchi_muzyku_ungroup() -> None:
