@@ -475,8 +475,8 @@ def test_alice_vykluchi_muzyku_ungroup() -> None:
     assert grp.set_calls == [{"add": [], "remove": ["p1"]}], "H исключён из группы"
     assert mass.players.removed == [], "в группе остались ≥2 — группа живёт"
     assert mass.players.stop_calls == ["p1"]
-    assert mass.players.play_calls == ["ug1", "ug1"], (
-        "группа возобновлена для оставшихся (2 попытки)"
+    assert mass.players.play_calls == [], (
+        "очереди у группы нет — resume не требуется"
     )
     assert mass.config.saved_player == [("ug1", {"group_members": ["p2", "p3"]})], (
         "выключенный плеер исключён и из статичного состава группы"

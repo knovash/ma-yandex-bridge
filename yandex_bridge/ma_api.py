@@ -480,21 +480,40 @@ async def music_off(mass: MusicAssistant, player_id: str) -> bool:
                     # членов к статике — иначе выключенный плеер «вернётся» в
                     # группу (кейс владельца 16.12)
                     await _persist_group_members(mass, grp_pid)
-                    # уход члена обрывает общий UGP-поток, но teardown членов
-                    # идёт АСИНХРОННО: сразу после set_members группа ещё
-                    # числится «playing» и PLAY игнорируется («Ignore PLAY
-                    # request … player is already playing», кейс 11:26).
-                    # Проверка «играет ли группа» НЕНАДЁЖНА: очередь радио-
-                    # элемента застревает в playing при мёртвых аудиосессиях
-                    # (кейс 11:34 — resume не вызван), а контроллер сбрасывает
-                    # power группы при выходе члена → idle-grace снова активен.
-                    # Поэтому: безусловно включаем power и шлём PLAY дважды
-                    # (T+2 c и T+4 c) — MA игнорирует лишние PLAY сам.
-                    for _attempt in range(2):
-                        await asyncio.sleep(2)
+                    # уход члена обрывает общий UGP-поток, а teardown членов
+                    # асинхронный (1.4–5.5 с) и PLAY-команды игнорируются
+                    # застрявшим «playing» («Ignore PLAY … already playing»,
+                    # кейсы 11:26 и 11:47). Надёжный способ пересобрать сессию —
+                    # queue-level play_media текущего элемента группы: тот же
+                    # путь, что переключение канала на группе (работает всегда),
+                    # он отменяет grace, пересобирает членов и пересоздаёт поток.
+                    await asyncio.sleep(2)
+                    cur_uri = ""
+                    try:
+                        _q = mass.player_queues.get_active_queue(grp_pid)
+                        _cur = getattr(_q, "current_item", None) if _q else None
+                        cur_uri = str(getattr(_cur, "uri", "") or "")
+                    except Exception:  # noqa: BLE001 — нет очереди → нечего resume
+                        cur_uri = ""
+                    if cur_uri:
                         await _group_power_on(mass, grp_pid)
                         try:
-                            await mass.players.cmd_play(grp_pid)
+                            try:
+                                from music_assistant_models.enums import (  # noqa: PLC0415
+                                    QueueOption,
+                                )
+
+                                option = QueueOption.PLAY
+                            except ImportError:  # standalone (тесты)
+                                option = "play"
+                            await mass.player_queues.play_media(
+                                grp_pid, cur_uri, option
+                            )
+                            LOGGER.info(
+                                "music_off: сессия группы «%s» пересобрана "
+                                "(перезапуск %s) для %s",
+                                getattr(grp, "name", grp_pid), cur_uri, rest,
+                            )
                         except Exception as exc:  # noqa: BLE001 — resume не критичен
                             LOGGER.warning(
                                 "music_off: resume группы %s не удался: %s", grp_pid, exc

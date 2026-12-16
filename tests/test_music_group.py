@@ -318,9 +318,8 @@ def test_off_member_removed_group_survives() -> None:
         "выключенный плеер исключён и из статичного состава "
         "(иначе idle откатит состав и он «вернётся»)"
     )
-    assert m.players.play_calls == ["ug1", "ug1"], (
-        "уход члена обрывает UGP-поток — возобновляем группу для оставшихся "
-        "(2 попытки: teardown членов асинхронный)"
+    assert m.players.play_calls == [], (
+        "нет очереди у группы — resume не нужен"
     )
 
 
@@ -340,6 +339,29 @@ def test_off_last_but_one_removes_group() -> None:
     assert m.players.removed == ["ug1"], "группа из одного не нужна"
     assert m.players.stop_calls == ["pH"]
     assert m.config.saved == [], "группа удалена — конфиг не пишем"
+
+
+def test_off_resume_replays_group_current_item() -> None:
+    """Выход члена обрывает UGP-поток → сессия группы пересобирается
+    перезапуском текущего элемента очереди (как переключение канала)."""
+    grp = _FakePlayer("ug1", "Grp", provider_id="universal_group",
+                      group_members=["pG", "pH", "pX"])
+    m = _FakeMass(
+        [grp, _FakePlayer("pH", "Душ")],
+        queues={"ug1": _FakeQueue(
+            items=1, state="playing",
+            current_item=type("CI", (), {"uri": "library://radio/57"})(),
+        )},
+    )
+    ok = asyncio.run(ma_api.music_off(m, "pH"))
+    assert ok is True
+    assert grp.set_calls == [{"add": [], "remove": ["pH"]}]
+    assert m.player_queues.played == [("ug1", "library://radio/57")], (
+        "сессия группы пересобрана перезапуском текущего элемента"
+    )
+    assert m.players.play_calls == [], "cmd_play не нужен (play_media надёжнее)"
+    assert m.players.power_calls == [("ug1", True)], "fake power перед resume"
+    assert m.players.removed == [], "остались ≥2 — группа живёт"
 
 
 def test_off_not_grouped_ungroup_then_stop() -> None:
