@@ -148,10 +148,9 @@ async def _whats_say_prepare(ctx, room: str) -> tuple[str, str] | None:
     except Exception:  # noqa: BLE001 — cookies/сеть: фолбэк на старый alice_id
         alice = None
     if not alice:
-        # порядок: quasar lookup → карта «комната → УДЯ-id» (валидные УДЯ-id;
-        # сценарии «SA voice <УДЯ-id>» уже существуют) → биндинг app-id
-        # (в проде создание сценария с app-id даёт 404 DEVICE_NOT_FOUND)
-        alice = alice_say.VOICE_ROOM_MAP.get(str(room).strip().lower())
+        # резолв УДЯ-id станции: RAW voice_map (комнаты пользователя)
+        # → дефолт (комнаты владельца)
+        alice = alice_say.voice_room_id(ctx, room)
     if not alice:
         alice = _alice_id_for_room(ctx, room)
     if not alice:

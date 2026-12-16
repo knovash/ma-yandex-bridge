@@ -73,6 +73,7 @@ try:
         CONF_SKILL_ID,
         CONF_SKILL_ID,
         CONF_CLEAR_QUEUE,
+        CONF_VOICE_MAP,
         CLEAR_QUEUE_DEFAULT,
         CONF_TIMEVOL_WINDOW,
         TIMEVOL_WINDOW_DEFAULT_MIN,
@@ -114,6 +115,7 @@ except ImportError:  # standalone-загрузка модуля по файлу 
         CONF_REMOTE_VOLUME_STEP,
         CONF_SKILL_ID,
         CONF_CLEAR_QUEUE,
+        CONF_VOICE_MAP,
         CONF_TIMEVOL_WINDOW,
         CONF_YANDEX_UID,
         DEFAULT_CHANNEL_SOURCE,
@@ -307,6 +309,7 @@ class PhraseServer:
         app.router.add_post("/ya_qr_start", self._handle_ya_qr_start)
         app.router.add_post("/ya_qr_code", self._handle_ya_qr_code)
         app.router.add_post("/ya_cookies_save", self._handle_ya_cookies_save)
+        app.router.add_post("/voice_map_save", self._handle_voice_map_save)
         app.router.add_get("/", self._handle_root)
         app.router.add_post("/factory_reset", self._handle_factory_reset)
         app.router.add_get("/command_table", self._handle_command_table)
@@ -441,6 +444,31 @@ class PhraseServer:
             iot_status = 0  # запроса не было — предупреждение про 401 не показываем
         window_min = self._timevol_window_min()
         clear_q = self._clear_queue_enabled()
+        ugp = False
+        try:
+            seen = []
+            for pr in self.ctx.mass.providers:
+                pid = str(
+                    getattr(pr, "provider_id", "")
+                    or getattr(pr, "instance_id", "")
+                    or getattr(getattr(pr, "manifest", None), "id", "")
+                    or "?"
+                )
+                seen.append(pid)
+                if pid == "universal_group":
+                    ugp = True
+            LOGGER.info("UGP check: providers=%s", seen)
+        except Exception as exc:  # noqa: BLE001 — sim/standalone без mass
+            LOGGER.warning("UGP check failed: %s", exc)
+            ugp = False
+        ugp_cell = (
+            "<b style='color:green'>установлен</b> — группы колонок создаются "
+            "в MA UI (Players → создать группу)"
+            if ugp
+            else "<b style='color:#b8860b'>не установлен</b> — плагин MA: "
+            "объединение колонок разных протоколов в группы "
+            "(Settings → Providers → Universal Group Player)"
+        )
 
         connected = bool(getattr(getattr(provider, "_connector", None), "connected", False))
         cloud_cell = (
@@ -520,6 +548,7 @@ class PhraseServer:
 <tr><td><b>Плееры MA</b></td><td>{self._players_html(yandex_rooms, iot_devices)}</td></tr>
 <tr><td><b>Время-громкость: окно, мин</b></td><td><form method='POST' action='/timevol_window' style='display:inline'><input name='window' type='number' min='1' max='120' value='{window_min}' style='width:4em'> <button class='btn'>Сохранить</button></form><small> если плеер молчал дольше этого окна — при «включи музыку» ставится громкость по времени</small></td></tr>
 <tr><td><b>Чистить очередь перед включением</b></td><td><form method='POST' action='/clear_queue' style='display:inline'><input type='hidden' name='present' value='1'><label><input type='checkbox' name='enabled' value='1'{' checked' if clear_q else ''}> чистить очередь плеера перед включением новой музыки</label> <button class='btn'>Сохранить</button></form><small> артист/альбом/избранное/радио/диск — очередь заменяется; просто «включи музыку» очередь сохраняет</small></td></tr>
+<tr><td><b>Universal Group Player</b></td><td>{ugp_cell}</td></tr>
 </table>{reset_note}
 <form method='POST' action='/factory_reset' style='margin-top:10px'>
  <button class='btn'>Полный сброс данных</button>
@@ -1165,6 +1194,19 @@ class PhraseServer:
         LOGGER.info("ya_login: submit_code → %s", status)
         raise web.HTTPFound("/ya_cookies")
 
+    async def _handle_voice_map_save(self, request: web.Request) -> web.Response:
+        """POST /voice_map_save — карта «комната → УДЯ-id станции» (JSON)."""
+        form = await request.post()
+        raw = str(form.get("voice_map") or "").strip()
+        provider = getattr(self.ctx, "provider", None)
+        setter = getattr(provider, "_update_config_value", None)
+        if not callable(setter):
+            return web.Response(text="провайдера нет — карта не сохранена (sim)",
+                                content_type="text/plain")
+        setter(CONF_VOICE_MAP, raw, immediate=True)
+        LOGGER.info("voice_map: сохранено (%s симв)", len(raw))
+        raise web.HTTPFound("/ya_cookies")
+
     async def _handle_ya_cookies_save(self, request: web.Request) -> web.Response:
         """POST /ya_cookies_save — ручная вставка кук (PageYaCookies.save sa_client).
 
@@ -1218,6 +1260,16 @@ class PhraseServer:
             )
         prefill = html_mod.escape(_login_from_cookies(raw))
         current = html_mod.escape(raw) if set_now else ""
+        vm_getter = getattr(provider, "voice_map_raw", None)
+        voice_map_raw = str(vm_getter() or "").strip() if callable(vm_getter) else ""
+        voice_map_show = (
+            html_mod.escape(voice_map_raw)
+            if voice_map_raw
+            else html_mod.escape(json.dumps(
+                {k: v for k, v in sorted(alice_say.VOICE_ROOM_MAP.items())},
+                ensure_ascii=False, indent=1,
+            ))
+        )
         inner = (
             "<fieldset><legend><b>Ключ из cookie Яндекса</b></legend>"
             f"<p>{status}</p>"
@@ -1229,6 +1281,18 @@ class PhraseServer:
             "<button type=submit>Сохранить</button> "
             "<small>(применяется сразу, рестарт не нужен; чтобы сбросить — "
             "очистите поле)</small>"
+            "</form>"
+            "</fieldset>"
+            "<fieldset><legend><b>Карта озвучки: комната → УДЯ-id станции</b></legend>"
+            "<p>Для кнопки «Что играет»: на станции комнаты произносится список "
+            "всех играющих плееров. УДЯ-id станции видны в именах сценариев "
+            "«SA voice <УДЯ-id>» в вашем аккаунте.</p>"
+            "<form method=post action=/voice_map_save>"
+            "<textarea name=voice_map rows=7 cols=90 "
+            "placeholder='JSON: {\"комната\": \"УДЯ-id станции\", …} — пусто = дефолт'>"
+            f"{voice_map_show}</textarea><br>"
+            "<button type=submit>Сохранить карту</button> "
+            "<small>(применяется сразу, рестарт не нужен; JSON, ключи — имена комнат)</small>"
             "</form>"
             "</fieldset>"
             "<fieldset><legend><b>Войти по коду с телефона (временно не работает)</b></legend>"
@@ -2121,17 +2185,19 @@ async def _room_command(ctx, action: str, room: str | None, value: str | None) -
         st = ma_api.player_state(mass, pid)
         if st["playback"] == "playing":
             return "MA: пауза" if await ma_api.pause(mass, pid) else "ERROR ma pause"
-        # включение плеера: перед стартом — пресет «Время-Громкость» (wake sa_client)
+        # включение плеера: пресет «Время-Громкость» + правила «включи музыку»
+        # v3 (Universal Group Player: подключение к играющим / своя очередь /
+        # первое из избранного)
         await timevol_mod.apply_for_player(ctx, pid)
-        return "MA: играем" if await ma_api.play_or_first_favorite(
+        return "MA: играем" if await ma_api.music_on(
             mass, pid,
             source=channel_source(getattr(ctx.provider, "channel_source", None)),
             order_by=radio_order_key(getattr(ctx.provider, "radio_order", None)),
         ) else "ERROR ma play"
     if action == "play":
-        # включение плеера: перед стартом — пресет «Время-Громкость»
+        # включение плеера: пресет «Время-Громкость» + правила «включи музыку» v3
         await timevol_mod.apply_for_player(ctx, pid)
-        return "MA: играем" if await ma_api.play_or_first_favorite(
+        return "MA: играем" if await ma_api.music_on(
             mass, pid,
             source=channel_source(getattr(ctx.provider, "channel_source", None)),
             order_by=radio_order_key(getattr(ctx.provider, "radio_order", None)),

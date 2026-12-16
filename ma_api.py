@@ -268,6 +268,201 @@ async def play_or_first_favorite(
     return await play_media(mass, player_id, uri)
 
 
+# --- Universal Group Player: правила «включи/выключи музыку» (16.12.2026) ----
+
+
+def _provider_id_of(pl) -> str:
+    """provider_id инстанса-владельца плеера ('universal_group', 'airplay', …).
+
+    Смотрим и атрибут плеера, и его провайдер-инстанс — состав атрибутов
+    зависит от версии MA; всё отсутствует → ''.
+    """
+    prov = getattr(pl, "provider", None)
+    return str(
+        getattr(pl, "provider_id", "")
+        or getattr(prov, "provider_id", "")
+        or getattr(prov, "instance_id", "")
+        or ""
+    )
+
+
+def _is_universal_group(pl) -> bool:
+    """Плеер — универсальная группа (плагин Universal Group Player)."""
+    return _provider_id_of(pl) == "universal_group"
+
+
+def _group_members_of(pl) -> list[str]:
+    """Члены группового плеера (group_members; не группа → [])."""
+    try:
+        return [str(m) for m in (getattr(pl, "group_members", None) or [])]
+    except TypeError:  # noqa: BLE001 — group_members не итерируется
+        return []
+
+
+def _player_name(mass: MusicAssistant, player_id: str) -> str:
+    """Имя плеера (для имени новой группы и логов); нет — player_id."""
+    try:
+        pl = mass.players.get_player(player_id)
+        return str(getattr(pl, "name", "") or player_id)
+    except Exception:  # noqa: BLE001 — standalone/тесты
+        return player_id
+
+
+def find_universal_group_with(mass: MusicAssistant, member_pid: str):
+    """Universal-группа, в которой состоит member_pid (или он сам — группа).
+
+    universal_group-плеер, чьи group_members содержат member_pid, либо сам
+    member_pid является universal_group-плеером. Не нашли → None.
+    """
+    try:
+        players = list(mass.players.all_players())
+    except Exception:  # noqa: BLE001 — standalone/тесты
+        return None
+    for pl in players:
+        if not getattr(pl, "available", True) or not _is_universal_group(pl):
+            continue
+        pid = str(pl.player_id)
+        if pid == member_pid or member_pid in _group_members_of(pl):
+            return pl
+    return None
+
+
+async def music_on(
+    mass: MusicAssistant, player_id: str,
+    source: str = "favorite_radios", order_by: str = "sort_name",
+) -> bool:
+    """«включи музыку» v3 — Universal Group Player (спецификация 16.12.2026).
+
+    1) другой плеер G уже играет (протокол неважен: airplay, dlna…) → H
+       подключается К ИГРАЮЩИМ: universal-группа с G существует — H добавляется
+       в члены (set_members), иначе создаётся новая группа (create_group_player
+       provider=universal_group, members=[G, H], dynamic=True); G продолжает
+       играть. UGP не установлен/ошибка → прежний перенос очереди (transfer);
+    2) нет играющих, очередь H пуста → ПЕРВОЕ из избранного (источник
+       каналов — настройка, см. play_or_first_favorite);
+    3) нет играющих, очередь H не пуста → просто play (продолжить очередь).
+    Время-громкость применяет вызывающий (do_command/_room_command) как раньше.
+    """
+    try:
+        g_pid = None
+        for pl in mass.players.all_players():
+            pid = str(pl.player_id)
+            if pid == player_id or not getattr(pl, "available", True):
+                continue
+            if _is_effectively_playing(mass, pid):
+                g_pid = pid
+                break
+        if g_pid:
+            grp = find_universal_group_with(mass, g_pid)
+            try:
+                if grp is not None:
+                    grp_pid = str(grp.player_id)
+                    if (
+                        player_id not in _group_members_of(grp)
+                        and player_id != grp_pid
+                    ):
+                        await grp.set_members(player_ids_to_add=[player_id])
+                    if not _is_effectively_playing(mass, grp_pid):
+                        # группа не играет (G играл СВОИМ плеером) → переносим
+                        # текущую очередь G НА ГРУППУ: группа стартует и играет
+                        # у всех членов (set_members подключает только к идущей
+                        # сессии, кейс владельца 16.12 — Душ молчал)
+                        await mass.player_queues.transfer_queue(g_pid, grp_pid, None)
+                    LOGGER.info(
+                        "music_on: %s подключён к universal-группе «%s» (играет %s)",
+                        player_id, getattr(grp, "name", ""), g_pid,
+                    )
+                else:
+                    name = (
+                        f"{_player_name(mass, g_pid)} + {_player_name(mass, player_id)}"
+                    )
+                    grp = await mass.players.create_group_player(
+                        "universal_group", name, [g_pid, player_id], dynamic=True
+                    )
+                    grp_pid = str(getattr(grp, "player_id", "") or "")
+                    if not grp_pid:
+                        grp = find_universal_group_with(mass, g_pid)
+                        grp_pid = str(getattr(grp, "player_id", "") or "")
+                    # новая группа без сессии → перенос очереди G на группу
+                    if grp_pid:
+                        await mass.player_queues.transfer_queue(g_pid, grp_pid, None)
+                    LOGGER.info(
+                        "music_on: universal-группа «%s» создана ([%s, %s]) — "
+                        "очередь %s перенесена на группу",
+                        name, g_pid, player_id, g_pid,
+                    )
+                _note_playing(player_id)
+                return True
+            except Exception as exc:  # noqa: BLE001 — фолбэк на перенос
+                LOGGER.warning(
+                    "music_on: universal_group не сработал (%s) — перенос очереди %s → %s",
+                    exc, g_pid, player_id,
+                )
+                await mass.player_queues.transfer_queue(g_pid, player_id, None)
+                _note_playing(player_id)
+                return True
+        # нет играющих: своя очередь (play) или первое из избранного
+        return await play_or_first_favorite(
+            mass, player_id, source=source, order_by=order_by
+        )
+    except Exception as exc:  # noqa: BLE001 — включение не должно падать
+        LOGGER.warning("music_on(%s) failed: %s", player_id, exc)
+        return False
+
+
+async def music_off(mass: MusicAssistant, player_id: str) -> bool:
+    """«выключи музыку» v2 — Universal Group Player (спецификация 16.12.2026).
+
+    H сначала выходит из группы (остальные продолжают играть): universal-группа
+    — set_members(remove); если в группе останется меньше двух членов, группа
+    удаляется (remove_group_player); синхрогруппа (airplay и т.п.) —
+    cmd_ungroup. Затем stop(H).
+    """
+    try:
+        grp = find_universal_group_with(mass, player_id)
+        if grp is not None and str(grp.player_id) != player_id:
+            grp_pid = str(grp.player_id)
+            rest = [m for m in _group_members_of(grp) if m != player_id]
+            try:
+                if len(rest) >= 2:
+                    await grp.set_members(player_ids_to_remove=[player_id])
+                    LOGGER.info(
+                        "music_off: %s исключён из universal-группы «%s» (остались %s)",
+                        player_id, getattr(grp, "name", ""), rest,
+                    )
+                else:
+                    # остался один член: вернуть ему очередь группы (продолжит
+                    # играть СВОИМ плеером — удаление группы иначе заглушило бы
+                    # его) и удалить группу
+                    if _is_effectively_playing(mass, grp_pid):
+                        try:
+                            await mass.player_queues.transfer_queue(
+                                grp_pid, rest[0], None
+                            )
+                        except Exception as exc:  # noqa: BLE001 — не блокируем выход
+                            LOGGER.warning(
+                                "music_off: перенос очереди группы на %s не удался: %s",
+                                rest[0], exc,
+                            )
+                    await mass.players.remove_group_player(grp_pid)
+                    LOGGER.info(
+                        "music_off: universal-группа «%s» удалена (после выхода %s)",
+                        getattr(grp, "name", ""), player_id,
+                    )
+            except Exception as exc:  # noqa: BLE001 — деградация до стопа
+                LOGGER.warning(
+                    "music_off: выход из universal-группы не удался (%s)", exc
+                )
+        else:
+            # не universal-группа: синхрогруппа — выходим (остальные играют);
+            # не в группе cmd_ungroup безвреден
+            await ungroup(mass, player_id)
+        return await stop(mass, player_id)
+    except Exception as exc:  # noqa: BLE001
+        LOGGER.warning("music_off(%s) failed: %s", player_id, exc)
+        return False
+
+
 async def switch_here(mass, ctx, target_room: str) -> str:
     """«Переключи сюда»/«переключи музыку в X» v3 (спецификация 2026-12-14):
     ПРОСТО transfer_queue(играющий источник → цель, auto_play=None) —
