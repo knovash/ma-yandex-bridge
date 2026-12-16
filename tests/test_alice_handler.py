@@ -240,13 +240,17 @@ class _FakeQueues:
         self.cleared.append(queue_id)
 
 class _FakeConfig:
-    """mass.config: RAW-чтение alice_rooms (как ya_cookies/stations)."""
+    """mass.config: RAW-чтение alice_rooms + запись конфига групп (UGP)."""
 
     def __init__(self) -> None:
         self.store: dict[str, str] = {}
+        self.saved_player: list[tuple[str, dict]] = []
 
     def get_raw_provider_config_value(self, instance_id: str, key: str, default=None):
         return self.store.get(key, default)
+
+    async def save_player_config(self, player_id: str, values: dict) -> None:
+        self.saved_player.append((player_id, dict(values)))
 
 
 class _FakeMass:
@@ -466,6 +470,9 @@ def test_alice_vykluchi_muzyku_ungroup() -> None:
     assert grp.set_calls == [{"add": [], "remove": ["p1"]}], "H исключён из группы"
     assert mass.players.removed == [], "в группе остались ≥2 — группа живёт"
     assert mass.players.stop_calls == ["p1"]
+    assert mass.config.saved_player == [("ug1", {"group_members": ["p2", "p3"]})], (
+        "выключенный плеер исключён и из статичного состава группы"
+    )
 
 
 def test_query_group_member_on() -> None:

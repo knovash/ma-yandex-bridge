@@ -152,6 +152,14 @@ class _FakePlayers:
         self._players.pop(pid, None)
 
 
+class _FakeConfig:
+    def __init__(self) -> None:
+        self.saved: list[tuple[str, dict]] = []
+
+    async def save_player_config(self, player_id: str, values: dict) -> None:
+        self.saved.append((player_id, dict(values)))
+
+
 class _FakeMass:
     def __init__(self, players: list[_FakePlayer],
                  queues: dict[str, _FakeQueue] | None = None,
@@ -160,6 +168,7 @@ class _FakeMass:
         self.player_queues = _FakeQueues(queues)
         self.music = type("M", (), {})()
         self.music.radios = _FakeRadios(radios or [])
+        self.config = _FakeConfig()
 
 
 # --- включи музыку -------------------------------------------------------------
@@ -198,6 +207,9 @@ def test_on_other_playing_extends_existing_group() -> None:
     assert m.player_queues.transfers == [("pG", "ug1", None)], (
         "группа молчала (G играл своим плеером) → очередь G на группу"
     )
+    assert m.config.saved == [("ug1", {"group_members": ["pG", "pH"]})], (
+        "статичный состав группы дополнен (иначе idle откатит состав)"
+    )
 
 
 def test_on_existing_playing_group_no_transfer() -> None:
@@ -216,6 +228,9 @@ def test_on_existing_playing_group_no_transfer() -> None:
     assert ok is True
     assert grp.set_calls == [{"add": ["pH"], "remove": []}]
     assert m.player_queues.transfers == [], "сессия группы идёт — не трогаем"
+    assert m.config.saved == [("ug1", {"group_members": ["pG", "pH"]})], (
+        "статичный состав дополнен и при живой сессии"
+    )
 
 
 def test_on_group_player_playing_extends_it() -> None:
@@ -288,6 +303,10 @@ def test_off_member_removed_group_survives() -> None:
     assert grp.set_calls == [{"add": [], "remove": ["pH"]}]
     assert grp.group_members == ["pG", "pX"], "остальные продолжают играть"
     assert m.players.removed == [] and m.players.stop_calls == ["pH"]
+    assert m.config.saved == [("ug1", {"group_members": ["pG", "pX"]})], (
+        "выключенный плеер исключён и из статичного состава "
+        "(иначе idle откатит состав и он «вернётся»)"
+    )
 
 
 def test_off_last_but_one_removes_group() -> None:
@@ -305,6 +324,7 @@ def test_off_last_but_one_removes_group() -> None:
     )
     assert m.players.removed == ["ug1"], "группа из одного не нужна"
     assert m.players.stop_calls == ["pH"]
+    assert m.config.saved == [], "группа удалена — конфиг не пишем"
 
 
 def test_off_not_grouped_ungroup_then_stop() -> None:

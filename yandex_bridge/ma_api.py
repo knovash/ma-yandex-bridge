@@ -341,6 +341,34 @@ def universal_group_playing_for(mass: MusicAssistant, player_id: str) -> bool:
     return _is_effectively_playing(mass, str(grp.player_id))
 
 
+try:  # ключ статичного состава universal-групп в конфиге плеера
+    from music_assistant.constants import (  # noqa: PLC0415
+        CONF_GROUP_MEMBERS as _CONF_GROUP_MEMBERS,
+    )
+except Exception:  # noqa: BLE001 — standalone-загрузка вне MA (тесты)
+    _CONF_GROUP_MEMBERS = "group_members"
+
+
+async def _persist_group_members(mass: MusicAssistant, grp_pid: str) -> None:
+    """Синхронизировать СТАТИЧНЫЙ состав universal-группы с текущим живым.
+
+    Плагин при idle группы (idle-grace ~10 c) «откатывает» членов к
+    статичной конфигурации CONF_GROUP_MEMBERS: изменения только через
+    set_members теряются (кейс владельца 16.12 — выключенный в УДЯ Душ
+    «вернулся» в группу, динамически добавленная Веранда исчезла).
+    Вызывать ПОСЛЕ set_members — пишем актуальный живой состав.
+    """
+    try:
+        grp = mass.players.get_player(grp_pid)
+        members = _group_members_of(grp)
+        await mass.config.save_player_config(grp_pid, {_CONF_GROUP_MEMBERS: members})
+        LOGGER.info(
+            "persist group_members «%s»: %s", getattr(grp, "name", grp_pid), members
+        )
+    except Exception as exc:  # noqa: BLE001 — конфиг не ломает сессию
+        LOGGER.warning("persist group_members(%s) failed: %s", grp_pid, exc)
+
+
 async def music_on(
     mass: MusicAssistant, player_id: str,
     source: str = "favorite_radios", order_by: str = "sort_name",
@@ -376,6 +404,10 @@ async def music_on(
                         and player_id != grp_pid
                     ):
                         await grp.set_members(player_ids_to_add=[player_id])
+                        # статичный состав тоже дополняем: плагин на idle
+                        # откатывает членов к статике — иначе подключённый
+                        # плеер выпадет из группы через ~10 c
+                        await _persist_group_members(mass, grp_pid)
                     if not _is_effectively_playing(mass, grp_pid):
                         # группа не играет (G играл СВОИМ плеером) → переносим
                         # текущую очередь G НА ГРУППУ: группа стартует и играет
@@ -440,6 +472,10 @@ async def music_off(mass: MusicAssistant, player_id: str) -> bool:
             try:
                 if len(rest) >= 2:
                     await grp.set_members(player_ids_to_remove=[player_id])
+                    # статичный состав тоже уменьшаем: плагин на idle откатывает
+                    # членов к статике — иначе выключенный плеер «вернётся» в
+                    # группу (кейс владельца 16.12)
+                    await _persist_group_members(mass, grp_pid)
                     LOGGER.info(
                         "music_off: %s исключён из universal-группы «%s» (остались %s)",
                         player_id, getattr(grp, "name", ""), rest,
