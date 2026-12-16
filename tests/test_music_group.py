@@ -317,6 +317,47 @@ def test_off_not_grouped_ungroup_then_stop() -> None:
     assert m.players.removed == []
 
 
+# --- УДЯ on для члена играющей группы ------------------------------------------
+
+
+def test_ugp_playing_for_member() -> None:
+    """УДЯ on=true: член играющей universal-группы (Веранда-кейс 16.12)."""
+    grp = _FakePlayer("ug1", "Grp", provider_id="universal_group",
+                      group_members=["pG", "pH"])
+    m = _FakeMass(
+        [grp, _FakePlayer("pH", "Душ")],
+        queues={"ug1": _FakeQueue(items=1, state="playing")},
+    )
+    assert ma_api.universal_group_playing_for(m, "pH") is True
+
+
+def test_ugp_playing_for_not_member() -> None:
+    """Не член группы → on по собственному состоянию (False)."""
+    grp = _FakePlayer("ug1", "Grp", provider_id="universal_group",
+                      group_members=["pG"])
+    m = _FakeMass(
+        [grp, _FakePlayer("pH", "Душ")],
+        queues={"ug1": _FakeQueue(items=1, state="playing")},
+    )
+    assert ma_api.universal_group_playing_for(m, "pH") is False
+
+
+def test_ugp_playing_false_when_group_idle() -> None:
+    """Группа не играет → False (член не «включён»)."""
+    grp = _FakePlayer("ug1", "Grp", provider_id="universal_group",
+                      group_members=["pG", "pH"])
+    m = _FakeMass([grp, _FakePlayer("pH", "Душ")])
+    assert ma_api.universal_group_playing_for(m, "pH") is False
+
+
+def test_ugp_playing_false_for_group_itself() -> None:
+    """Сам групповой плеер → False (у него своё состояние)."""
+    grp = _FakePlayer("ug1", "Grp", playback="playing",
+                      provider_id="universal_group", group_members=["pG"])
+    m = _FakeMass([grp])
+    assert ma_api.universal_group_playing_for(m, "ug1") is False
+
+
 if __name__ == "__main__":
     import inspect
 

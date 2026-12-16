@@ -327,6 +327,20 @@ def find_universal_group_with(mass: MusicAssistant, member_pid: str):
     return None
 
 
+def universal_group_playing_for(mass: MusicAssistant, player_id: str) -> bool:
+    """Член ли плеер universal-группы, которая СЕЙЧАС играет.
+
+    Для УДЯ on=true: член группы играет поток группы, а его СОБСТВЕННЫЙ
+    плеер/очередь может быть idle (особенно UPnP/DLNA, кейс владельца
+    16.12 — Веранда в группе «Гостиная + Душ + Веранда» показывала
+    «выключено»).
+    """
+    grp = find_universal_group_with(mass, player_id)
+    if grp is None or str(grp.player_id) == player_id:
+        return False
+    return _is_effectively_playing(mass, str(grp.player_id))
+
+
 async def music_on(
     mass: MusicAssistant, player_id: str,
     source: str = "favorite_radios", order_by: str = "sort_name",

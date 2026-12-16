@@ -368,7 +368,14 @@ class MassBridgeContext(BridgeContext):
         player_id = self.resolve_player_id(room)
         if not player_id or self.mass is None:
             return {"volume": 0, "playback": "idle", "available": False, "powered": False}
-        return ma_api.player_state(self.mass, player_id)
+        st = ma_api.player_state(self.mass, player_id)
+        if st.get("playback") != "playing" and ma_api.universal_group_playing_for(
+            self.mass, player_id
+        ):
+            # член играющей universal-группы: собственный плеер может быть
+            # idle (UPnP/DLNA) — для УДЯ on=true играет поток группы
+            st["playback"] = "playing"
+        return st
 
     async def do_command(self, room: str, instance: str, value, relative: bool) -> bool:
         player_id = self.resolve_player_id(room)

@@ -199,8 +199,10 @@ class _FakeMusic:
 
 
 class _FakeQueue:
-    def __init__(self, current_item) -> None:
+    def __init__(self, current_item, items=None, state=None) -> None:
         self.current_item = current_item
+        self.items = items  # MA 2.x: int; None → «пусто» (queue_has_items)
+        self.state = _State(state) if state is not None else None
 
 
 class _FakeQueueItem:
@@ -215,6 +217,7 @@ class _FakeQueues:
         self.played: list[tuple[str, object]] = []
         self.transfers: list[tuple[str, str, bool]] = []
         self.queue: _FakeQueue | None = None
+        self.queues: dict[str, _FakeQueue] = {}  # per-player (universal-группы)
         self.repeats: dict[str, str] = {}
         self.shuffles: dict[str, bool] = {}
 
@@ -231,7 +234,7 @@ class _FakeQueues:
         self.shuffles[player_id] = enabled
 
     def get_active_queue(self, player_id: str):  # СИНХРОННЫЙ, как в MA
-        return self.queue
+        return self.queues.get(player_id, self.queue)
 
     def clear(self, queue_id: str, skip_stop: bool = False) -> None:
         self.cleared.append(queue_id)
@@ -463,6 +466,30 @@ def test_alice_vykluchi_muzyku_ungroup() -> None:
     assert grp.set_calls == [{"add": [], "remove": ["p1"]}], "H исключён из группы"
     assert mass.players.removed == [], "в группе остались ≥2 — группа живёт"
     assert mass.players.stop_calls == ["p1"]
+
+
+def test_query_group_member_on() -> None:
+    """УДЯ /query: член играющей universal-группы = on (Веранда-кейс 16.12:
+    UPnP/DLNA-член с собственным idle играет поток группы)."""
+    grp = _FakePlayer("ug1", "Группа", provider_id="universal_group",
+                      group_members=["p1", "p2"])
+    mass = _mass()
+    mass.players._players = {
+        "p1": _FakePlayer("p1", "Душ-спикер"),
+        "p2": _FakePlayer("p2", "Гараж-спикер"),
+        "ug1": grp,
+    }
+    mass.player_queues.queues = {
+        "ug1": _FakeQueue(_FakeQueueItem("Personal Jesus", "Depeche Mode"),
+                           items=1, state="playing"),
+    }
+    ctx = _ctx(mass)
+    st = asyncio.run(ctx.get_state("Душ"))
+    assert st["playback"] == "playing", (
+        "член играющей universal-группы: УДЯ on=true"
+    )
+    st2 = asyncio.run(ctx.get_state("Гараж"))
+    assert st2["playback"] == "playing", "p2 тоже член той же группы"
 
 
 def test_alice_prefix_skaz_raz_stripped() -> None:
