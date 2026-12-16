@@ -318,6 +318,7 @@ class PhraseServer:
         app.router.add_post("/btremote", self._handle_btremote)
         app.router.add_get("/stations", self._handle_stations)
         app.router.add_post("/stations", self._handle_stations)
+        app.router.add_post("/player_rename", self._handle_player_rename)
         app.router.add_get("/tasker", self._handle_tasker)
         app.router.add_post("/tasker_save", self._handle_tasker_save)
         app.router.add_post("/tasker_hide", self._handle_tasker_hide)
@@ -876,6 +877,26 @@ class PhraseServer:
         if op.startswith("srvrm:"):
             return await mgr.service_remove(ip, op.split(":", 1)[1])
         return f"неизвестная операция: {op}"
+
+    async def _handle_player_rename(self, request: web.Request) -> web.Response:
+        """POST /player_rename — кастомное имя плеера MA (форма в таблице
+        плееров на General). display_name = config.name || имя анонса —
+        переименование переживает рестарты и смену анонса станции."""
+        form = await request.post()
+        player_id = str(form.get("player_id") or "").strip()
+        name = str(form.get("name") or "").strip()[:50]
+        back = str(form.get("back") or "/")
+        if not back.startswith("/"):
+            back = "/"
+        mass = getattr(self.ctx, "mass", None)
+        if mass is None or not player_id or not name:
+            raise web.HTTPFound(back)
+        try:
+            await mass.config.save_player_config(player_id, {"name": name})
+            LOGGER.info("player_rename: %s → %s", player_id, name)
+        except Exception as exc:  # noqa: BLE001 — страница переживает всё
+            LOGGER.warning("player_rename(%s) failed: %s", player_id, exc)
+        raise web.HTTPFound(back)
 
     async def _handle_tasker(self, request: web.Request) -> web.Response:
         """GET /tasker — «Tasker»: настройки виджетов (порт SettingsTasker
@@ -1561,7 +1582,10 @@ class PhraseServer:
         if mass is None:
             return "-"
         try:
-            players = sorted(mass.players.all_players(), key=lambda p: p.name)
+            players = sorted(
+                mass.players.all_players(),
+                key=lambda p: str(getattr(p, "display_name", None) or p.name or ""),
+            )
         except Exception:  # noqa: BLE001
             return "-"
         if not players:
@@ -1636,9 +1660,18 @@ class PhraseServer:
             hid = p.player_id in tasker_hidden
             task_btn = "Показать" if hid else "Скрыть"
             task_title = "вернуть в виджеты Tasker" if hid else "не показывать в Tasker"
+            disp_name = str(getattr(p, "display_name", None) or p.name or p.player_id)
             rows.append(
-                f"<tr><td><b>{html_mod.escape(p.name)}</b><br>"
-                f"<small style='color:#888'>{html_mod.escape(p.player_id)}</small></td>"
+                f"<tr><td><b>{html_mod.escape(disp_name)}</b><br>"
+                f"<small style='color:#888'>{html_mod.escape(p.player_id)}</small><br>"
+                f"<form method='POST' action='/player_rename' style='display:inline'>"
+                f"<input type='hidden' name='player_id' value='{html_mod.escape(p.player_id)}'>"
+                f"<input type='hidden' name='back' value='/'>"
+                f"<input type='text' name='name' size='10' "
+                f"value='{html_mod.escape(disp_name)}' title='кастомное имя плеера в MA'> "
+                f"<button type='submit' class='btn-s' "
+                f"title='переименовать (display_name = config.name || имя анонса)'>✎</button>"
+                f"</form></td>"
                 f"<td>{html_mod.escape(_playback_str(p))}</td>"
                 f"<td>{int(getattr(p, 'volume_level', 0) or 0)}</td>"
                 f"<td><form method='POST' action='/timevol' style='display:inline'>"
