@@ -873,6 +873,8 @@ class PhraseServer:
             return await mgr.bt_remove(ip, op.split(":", 1)[1])
         if op.startswith("feat:"):
             return await mgr.features_install(ip, op.split(":", 1)[1])
+        if op == "run":
+            return await mgr.op_ssh(ip, str(form.get("script") or "").strip())
         if op.startswith("srv:"):
             _, key, state = op.split(":", 2)
             return await mgr.service(ip, key, state == "on")

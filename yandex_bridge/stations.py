@@ -1186,6 +1186,26 @@ def _station_row(n: int, st: dict, feat_src: str = "") -> str:
     )
 
 
+def _station_terminal_form(stations: list[dict]) -> str:
+    """Форма «выполнить на станции» (отладка: произвольный скрипт по SSH,
+    вывод в pre#out). Только для рутованных станций с известным паролем."""
+    opts = "".join(
+        f"<option value='{_esc(st.get('ip') or '')}'>"
+        f"{_esc(st.get('name') or st.get('ip'))}</option>"
+        for st in stations
+    )
+    return (
+        "<fieldset><legend><b>Выполнить на станции (SSH)</b></legend>"
+        "<form method='POST' action='/stations' class='panel'>"
+        f"<select name='ip'>{opts}</select> "
+        "<input type='hidden' name='op' value='run'> "
+        "<input type='text' name='script' size='60' placeholder='ps | grep -i listener' "
+        "style='font-family:ui-monospace,monospace'> "
+        "<button type='submit' class='btn-s'>выполнить</button>"
+        "</form><small>Вывод — в журнале ниже. Скрипты фич: /data/opt/bin/.</small></fieldset>"
+    )
+
+
 # светлые стили страницы (поверх каркаса _page_shell): таблицы станций/скана,
 # статусы ok/bad/off, кнопка-«опасная», лог операций
 PAGE_INNER_STYLE = """
@@ -1286,5 +1306,6 @@ def render_page(mgr: StationsManager, root: dict, out_text: str = "",
         "добавить станцию по ip: <input type='text' name='ip' size='15' placeholder='192.168.1.123'>"
         "<button class='btn-s'>добавить</button> "
         "<span class='muted'>формат прежний совместим: «имя;ip» или просто ip</span></form>"
+        + _station_terminal_form(root["stations"])
     )
 
