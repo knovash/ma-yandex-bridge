@@ -480,6 +480,17 @@ async def music_off(mass: MusicAssistant, player_id: str) -> bool:
                     # членов к статике — иначе выключенный плеер «вернётся» в
                     # группу (кейс владельца 16.12)
                     await _persist_group_members(mass, grp_pid)
+                    # уход члена обрывает общий UGP-поток: оставшиеся могут
+                    # замолчать при живой очереди группы (кейс владельца
+                    # 16.12 11:12 — «группа есть, но не играет»). cmd_play
+                    # при живой сессии безвреден, при оборванном потоке
+                    # пересобирает сессию для оставшихся
+                    try:
+                        await mass.players.cmd_play(grp_pid)
+                    except Exception as exc:  # noqa: BLE001 — resume не критичен
+                        LOGGER.warning(
+                            "music_off: resume группы %s не удался: %s", grp_pid, exc
+                        )
                     LOGGER.info(
                         "music_off: %s исключён из universal-группы «%s» (остались %s)",
                         player_id, getattr(grp, "name", ""), rest,

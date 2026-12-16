@@ -318,6 +318,9 @@ def test_off_member_removed_group_survives() -> None:
         "выключенный плеер исключён и из статичного состава "
         "(иначе idle откатит состав и он «вернётся»)"
     )
+    assert m.players.play_calls == ["ug1"], (
+        "уход члена обрывает UGP-поток — возобновляем группу для оставшихся"
+    )
 
 
 def test_off_last_but_one_removes_group() -> None:
