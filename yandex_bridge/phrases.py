@@ -2090,6 +2090,7 @@ async def handle_phrase(ctx, params: dict) -> str:
         "play_pause", "volume_up", "volume_dn",
         "channel", "next_channel", "prev_channel",
         "volume_get", "bind_player", "repeat_toggle", "shuffle_toggle",
+        "repeat_on", "repeat_off", "shuffle_on", "shuffle_off",
     ):
         return await _room_command(ctx, action, room, value)
 
@@ -2310,17 +2311,26 @@ async def _room_command(ctx, action: str, room: str | None, value: str | None) -
         # value — целевая комната (если известна), иначе текущая комната станции
         target = value if value in ctx.rooms else room
         return await ma_api.switch_here(ctx.mass, ctx, target)
-    if action in ("repeat_toggle", "shuffle_toggle"):
-        # тумблеры для станционного скрипта v6 (целые слова «повтор»/«рандом»):
-        # состояние очереди читает мост — LMS-jstat станции больше не нужен
-        key = "repeat" if action == "repeat_toggle" else "shuffle"
-        on = not ma_api.queue_flags(mass, pid)[key]
-        setter = ma_api.repeat_set if action == "repeat_toggle" else ma_api.shuffle_set
+    if action in (
+        "repeat_toggle", "shuffle_toggle", "repeat_on", "repeat_off",
+        "shuffle_on", "shuffle_off",
+    ):
+        # тумблеры станционного скрипта v6/v7 (целые слова «повтор»/«рандом»):
+        # состояние очереди читает мост — LMS-jstat станции больше не нужен.
+        # _on/_off — явные set-команды java-контракта (stateForRun «Повтор»/
+        # «Рандом», их шлют Tasker-виджеты и пульты; кейс владельца 17.12
+        # 07:40-41: «ERROR unknown action: shuffle_on»).
+        is_repeat = action.startswith("repeat")
+        if action.endswith("_toggle"):
+            on = not ma_api.queue_flags(mass, pid)[("repeat" if is_repeat else "shuffle")]
+        else:
+            on = action.endswith("_on")
+        setter = ma_api.repeat_set if is_repeat else ma_api.shuffle_set
         if await setter(mass, pid, on):
-            if action == "repeat_toggle":
+            if is_repeat:
                 return "повтор включён" if on else "повтор выключен"
             return "рандом включён" if on else "рандом выключен"
-        return "ERROR ma toggle"
+        return "ERROR ma repeat" if is_repeat else "ERROR ma shuffle"
     if action == "volume_get":
         # чтение громкости (паритет «какая громкость» навыка «Раз Два»)
         return f"громкость {ma_api.player_state(mass, pid)['volume']}"

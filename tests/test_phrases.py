@@ -476,6 +476,47 @@ def test_cmd_repeat_shuffle_toggle() -> None:
     assert mass.player_queues.shuffles == {"p1": True}
 
 
+def test_cmd_repeat_shuffle_set() -> None:
+    """Явные set-команды java-контракта (repeat_on/repeat_off/shuffle_on/
+    shuffle_off) — их шлют Tasker-виджеты и пульты (кейс владельца 17.12
+    07:40-41: «ERROR unknown action: shuffle_on» / «repeat_on»)."""
+    mass = _FakeMass([_FakePlayer("p1", "Душ-спикер")])
+    text = asyncio.run(handle_phrase(_ctx(mass), {"action": "shuffle_on", "room": "Душ"}))
+    assert text == "рандом включён"
+    assert mass.player_queues.shuffles == {"p1": True}
+    text = asyncio.run(handle_phrase(_ctx(mass), {"action": "shuffle_off", "room": "Душ"}))
+    assert text == "рандом выключен"
+    assert mass.player_queues.shuffles == {"p1": False}
+    text = asyncio.run(handle_phrase(_ctx(mass), {"action": "repeat_on", "room": "Душ"}))
+    assert text == "повтор включён"
+    assert mass.player_queues.repeats == {"p1": "all"}
+    text = asyncio.run(handle_phrase(_ctx(mass), {"action": "repeat_off", "room": "Душ"}))
+    assert text == "повтор выключен"
+    assert mass.player_queues.repeats == {"p1": "off"}
+
+
+def test_spotify_artist_retries_after_empty_search() -> None:
+    """Пустой первый поиск при Spotify Rate Limiter (кейс владельца 17.12
+    07:42: «включи nine inch nails» → 429 → «не нашла артиста») — мост
+    повторяет запрос один раз после паузы; второй поиск с артистом играет."""
+    mass = _FakeMass([_FakePlayer("p1", "Душ-спикер")])
+    full = _FakeResults(artists=[_FakeArtist("Nine Inch Nails", "spotify://nin")])
+    calls: list[str] = []
+
+    async def flaky_search(search_query, media_types=None, limit=None, **kwargs):
+        calls.append(search_query)
+        return full if len(calls) > 1 else _FakeResults()
+
+    mass.music.search = flaky_search
+    ma_api._SEARCH_RETRY_PAUSE_S = 0.05
+    text = asyncio.run(handle_phrase(_ctx(mass), {
+        "action": "spotify_artist", "room": "Душ", "value": "nine inch nails",
+    }))
+    assert text == "Nine Inch Nails"
+    assert calls == ["nine inch nails", "nine inch nails"], "поиск должен повториться один раз"
+    assert mass.player_queues.played == [("p1", "spotify://nin")]
+
+
 def test_unknown_room_includes_players_list() -> None:
     _, ctx = _search_ctx()
     text = asyncio.run(handle_phrase(ctx, {

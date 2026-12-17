@@ -27,6 +27,12 @@ if TYPE_CHECKING:
 
 LOGGER = logging.getLogger(__name__)
 
+# Пауза перед повтором пустого поиска: Spotify Rate Limiter (429) отдаёт
+# пустой результат с первого раза при серии поисков (кейс владельца 17.12,
+# 07:42 «включи nine inch nails»), провайдер ретраит сам с бэкоффом ~13 с —
+# мост даёт запросу второй шанс одним повтором после этой паузы.
+_SEARCH_RETRY_PAUSE_S = 12
+
 # «Время-Громкость»: отметки активности воспроизведения (saveLastTime sa_client —
 # условие «играл ≤5 мин назад → включается на текущей громкости»). Опционально:
 # харнессы тестов грузят ma_api по файлу без sys.path моста — тогда None.
@@ -1014,22 +1020,31 @@ async def artist_top_tracks_play(mass: MusicAssistant, player_id: str, query: st
     не играли). Дальше как в java-порте: топ пуст/без uri → артист целиком.
     Возврат — текст для озвучки станцией.
     """
-    try:
-        results = await mass.music.search(
-            query, media_types=_media_types(["ARTIST"]), limit=5
-        )
-    except Exception as exc:  # noqa: BLE001
-        LOGGER.warning("ma search(%s) failed: %s", query, exc)
-        return f"ERROR ma search: {exc}"
     artist = None
-    for candidate in list(getattr(results, "artists", []) or []):
-        if _artist_playable(mass, candidate):
-            artist = candidate
+    for attempt in (1, 2):
+        try:
+            results = await mass.music.search(
+                query, media_types=_media_types(["ARTIST"]), limit=5
+            )
+        except Exception as exc:  # noqa: BLE001
+            LOGGER.warning("ma search(%s) failed: %s", query, exc)
+            return f"ERROR ma search: {exc}"
+        for candidate in list(getattr(results, "artists", []) or []):
+            if _artist_playable(mass, candidate):
+                artist = candidate
+                break
+            LOGGER.info(
+                "MA artist «%s» пропущен: нет живого провайдер-маппинга (провайдер выключен?)",
+                _item_text(candidate, query),
+            )
+        if artist is not None or attempt == 2:
             break
+        # пусто с первого раза — ретрай (Spotify Rate Limiter, кейс NIN 17.12)
         LOGGER.info(
-            "MA artist «%s» пропущен: нет живого провайдер-маппинга (провайдер выключен?)",
-            _item_text(candidate, query),
+            "ma search(%s): пусто — повтор через %s с (rate limit?)",
+            query, _SEARCH_RETRY_PAUSE_S,
         )
+        await asyncio.sleep(_SEARCH_RETRY_PAUSE_S)
     if artist is None:
         return f"не нашла артиста «{query}»"
     name = _item_text(artist, query)
@@ -1076,15 +1091,25 @@ async def search_first_play(
     media_type: «track» | «album» | «playlist» | «radio» — имя поля SearchResults
     в ед. числе (для radio поле тоже «radio», без «s»: media_items/__init__.py).
     """
-    try:
-        results = await mass.music.search(
-            query, media_types=_media_types([media_type.upper()]), limit=5
-        )
-    except Exception as exc:  # noqa: BLE001
-        LOGGER.warning("ma search(%s, %s) failed: %s", query, media_type, exc)
-        return f"ERROR ma search: {exc}"
     field = "radio" if media_type == "radio" else f"{media_type}s"
-    items = list(getattr(results, field, []) or [])
+    items: list = []
+    for attempt in (1, 2):
+        try:
+            results = await mass.music.search(
+                query, media_types=_media_types([media_type.upper()]), limit=5
+            )
+        except Exception as exc:  # noqa: BLE001
+            LOGGER.warning("ma search(%s, %s) failed: %s", query, media_type, exc)
+            return f"ERROR ma search: {exc}"
+        items = list(getattr(results, field, []) or [])
+        if items or attempt == 2:
+            break
+        # пусто с первого раза — ретрай (Spotify Rate Limiter, кейс NIN 17.12)
+        LOGGER.info(
+            "ma search(%s, %s): пусто — повтор через %s с (rate limit?)",
+            query, media_type, _SEARCH_RETRY_PAUSE_S,
+        )
+        await asyncio.sleep(_SEARCH_RETRY_PAUSE_S)
     if not items:
         return f"ERROR ma search: «{query}» не найдено"
     item = items[0]
