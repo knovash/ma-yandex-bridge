@@ -1275,11 +1275,15 @@ def _station_row(n: int, st: dict, feat_src: str = "") -> str:
     wp = _service_html(st, "wp", "лок.команды", service_files_available("wp"))
     bt = _service_html(st, "bt", "BT-пульт", service_files_available("bt"))
 
+    # донорная кнопка «фичи (с <ip>)» — только если комплекта НЕТ в репо
+    # (когда wp/bt покрываются репо — установка из station_features, донор не нужен)
+    repo_ready = service_files_available("wp") and service_files_available("bt")
+
     buttons = (
         _sbtn("", ip, "upd", "обновить")
         + (
             _sbtn("", ip, f"feat:{feat_src}", f"фичи (с {feat_src})")
-            if (feat_src and feat_src != ip and not wp_inst)
+            if (feat_src and feat_src != ip and not wp_inst and not repo_ready)
             else ""
         )
         + _sbtn("", ip, "rm", "убрать из списка", warn=True)
