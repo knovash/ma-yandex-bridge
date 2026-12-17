@@ -1291,7 +1291,10 @@ class PhraseServer:
             op = str(form.get("op") or "").strip()
             ip = str(form.get("ip") or "").strip()
             try:
-                out_text = await self._stations_op(mgr, op, ip, form)
+                out_text = await self._stations_op(
+                    mgr, op, ip, form,
+                    server_ip=str(request.host or "").split(":")[0],
+                )
             except Exception as exc:  # noqa: BLE001 — ошибка операции видна на странице
                 LOGGER.exception("stations op %s failed", op)
                 out_text = f"ОШИБКА: {exc}"
@@ -1305,7 +1308,9 @@ class PhraseServer:
             content_type="text/html",
         )
 
-    async def _stations_op(self, mgr, op: str, ip: str, form) -> str:
+    async def _stations_op(
+        self, mgr, op: str, ip: str, form, server_ip: str = ""
+    ) -> str:
         """Диспетчер POST-операций страницы /stations (по op= из формы)."""
         if op == "pwd":
             root = mgr._root()
@@ -1335,6 +1340,10 @@ class PhraseServer:
             return await mgr.service(ip, key, state == "on")
         if op.startswith("srvrm:"):
             return await mgr.service_remove(ip, op.split(":", 1)[1])
+        if op.startswith("inst:"):
+            return await mgr.features_install_repo(
+                ip, op.split(":", 1)[1], server_ip
+            )
         return f"неизвестная операция: {op}"
 
     async def _handle_player_rename(self, request: web.Request) -> web.Response:

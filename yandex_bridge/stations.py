@@ -28,6 +28,7 @@ import logging
 import re
 import socket
 from datetime import datetime
+from pathlib import Path
 
 import aiohttp
 
@@ -512,6 +513,41 @@ FEATURE_FILES = (
     "/etc/init.d/S97cmdlistener",
 )
 
+# Актуальные версии фич — в РЕПОЗИТОРИИ (station_features/, сняты со станций
+# 17.12: wp с Веранды/Гостиной, bt с Гостиной/Веранды, S99btkeys с Веранды).
+# «установить» ставит фичу из этих файлов — донор не нужен.
+STATION_FEATURE_DIR = Path(__file__).parent / "station_features"
+
+# сервис → ((файл в station_features/<svc>/, путь на станции, exec), …)
+SERVICE_FILES: dict[str, tuple[tuple[str, str, bool], ...]] = {
+    "wp": (
+        ("commandslistener.sh", "/data/opt/bin/commandslistener.sh", True),
+        ("alice_ipc_mon", "/data/opt/bin/alice_ipc_mon", True),
+        ("tcpcat", "/data/opt/bin/tcpcat", True),
+        ("S97cmdlistener", "/etc/init.d/S97cmdlistener", True),
+    ),
+    "bt": (
+        ("btrcv", "/data/opt/bin/btrcv", True),
+        ("bt-listeners-start.sh", "/data/opt/bin/bt-listeners-start.sh", True),
+        ("bt-connect.sh", "/data/opt/bin/bt-connect.sh", True),
+        ("btkeys-grab.sh", "/data/opt/bin/btkeys-grab.sh", True),
+        ("S99btkeys", "/etc/init.d/S99btkeys", True),
+    ),
+    "sq": (
+        ("squeezelite", "/data/opt/bin/squeezelite", True),
+        ("S98squeeze", "/etc/init.d/S98squeeze", True),
+    ),
+    "ap": (),  # файлы фичи в репо не хранятся (ни на одной станции не установлена)
+}
+
+
+def service_files_available(service: str) -> bool:
+    """Есть ли в репо ПОЛНЫЙ комплект файлов фичи (для кнопки «установить»)."""
+    manifest = SERVICE_FILES.get(service) or ()
+    return bool(manifest) and all(
+        (STATION_FEATURE_DIR / service / base).exists() for base, _, _ in manifest
+    )
+
 
 # ==================== разбор статуса и УДЯ-инфо ====================
 
@@ -971,6 +1007,71 @@ class StationsManager:
         out.append(f"  статус: {res[:220]}")
         return "\n".join(out)
 
+    async def features_install_repo(
+        self, ip: str, service: str, server_ip: str | None = None
+    ) -> str:
+        """Установить фичу ИЗ РЕПОЗИТОРИЯ (station_features/<svc>/).
+
+        Не зависит от станции-донора: файлы — актуальные версии, снятые
+        в репо 17.12 (wp/bt). После записи — bt.conf/room-sync (wp/bt),
+        старт init, обновление статуса станции.
+        """
+        service = (service or "").strip()
+        manifest = SERVICE_FILES.get(service) or ()
+        if not manifest:
+            return (
+                f"установка из репо недоступна для фичи {service!r}: файлы не "
+                "хранятся в репо (ни на одной станции не была установлена — "
+                "используй «фичи (с донора)»)"
+            )
+        missing = [
+            base for base, _, _ in manifest
+            if not (STATION_FEATURE_DIR / service / base).exists()
+        ]
+        if missing:
+            return f"в репо нет файлов: {', '.join(missing)}"
+        root = self._root()
+        st_t = find_by_ip(root["stations"], ip)
+        room = str((st_t or {}).get("room") or "")
+        server_ip = server_ip or await self._server_ip()
+        password = root["sshPassword"]
+        port_t = (st_t or {}).get("port", SSH_PORT) if st_t else SSH_PORT
+        out: list[str] = [
+            f"фичи ({service}) из репо → {ip}; комната: {room or '?'}"
+        ]
+        await self.op_ssh(ip, "mount -o remount,rw / 2>/dev/null")
+        for base, path, executable in manifest:
+            data = (STATION_FEATURE_DIR / service / base).read_bytes()
+            await self.op_ssh(ip, f"mkdir -p '{path.rsplit('/', 1)[0]}'")
+            await ssh_put(ip, port_t, password, path, data, executable)
+            out.append(f"  {path}: ok ({len(data)} байт)")
+        await self.op_ssh(ip, "mount -o remount,ro / 2>/dev/null")
+        if service in ("wp", "bt") and room:
+            res = await self.op_ssh(ip, script_room_sync(room))
+            out.append(f"  room-sync: {res[:90]}")
+        bt_conf = f"server {server_ip}:8888\ndefault {room}\n"
+        if service in ("wp", "bt"):
+            tail = (
+                "mount -o remount,rw / 2>/dev/null\n"
+                "mkdir -p /data/opt\n"
+                f"cat > /data/opt/bt.conf <<'BT'\n{bt_conf}\nBT\n"
+                # SAC слушателя — тоже на актуальный адрес моста (в репо-снапшоте
+                # командlistener-а остался адрес донорской станции)
+                f"sed -i 's|http://[0-9.]*:8888|http://{server_ip}:8888|g' "
+                "/data/opt/bin/commandslistener.sh\n"
+                "mount -o remount,ro / 2>/dev/null\n"
+            )
+        else:
+            tail = ""
+        res = await self.op_ssh(ip, tail + script_service(service, True) + "\n" + script_status())
+        if st_t is not None:
+            apply_status_sync(root, st_t, res, None)
+            await self._save(root)
+        if service in ("wp", "bt"):
+            out.append(f"  bt.conf: {bt_conf.replace(chr(10), ' | ')}")
+        out.append(f"  статус: {res[:220]}")
+        return "\n".join(out)
+
     # --- список/скан ---
 
     async def add_station(self, ip_or_line: str) -> str:
@@ -1105,20 +1206,27 @@ def _sbtn(name: str, ip: str, args: str, label: str, warn: bool = False) -> str:
     )
 
 
-def _service_html(st: dict, key: str, title: str) -> str:
+def _service_html(st: dict, key: str, title: str, installable: bool = False) -> str:
     """Сервисная ячейка: «работает/остановлен/не установлен» + кнопки
-    вкл/выкл/удалить (только для установленного) — порт java-ячеек сервисов."""
+    вкл/выкл/удалить (у установленного) или «установить» (у отсутствующего,
+    если файлы фичи есть в репо) — порт java-ячеек сервисов."""
     info = (st.get("services") or {}).get(key) or {}
     ip = st.get("ip", "")
     if not info.get("inst"):
-        return f"<span class='off'>{title}: не установлен</span>"
+        if installable:
+            btn = _sbtn("", ip, f"inst:{key}", "установить")
+            return f"<span class='off'>{title}: не установлен</span> {btn}"
+        return (
+            f"<span class='off'>{title}: не установлен "
+            "<span class='muted'>(файлы в репо отсутствуют — установка донором)</span></span>"
+        )
     state = (
         "<span class='ok'>работает</span>" if info.get("run") else "<span class='bad'>остановлен</span>"
     )
     btns = (
         _sbtn("", ip, f"srv:{key}:off", "стоп")
         + _sbtn("", ip, f"srv:{key}:on", "старт")
-        + _sbtn("", ip, f"srvrm:{key}", "удалить фичу", warn=True)
+        + _sbtn("", ip, f"srvrm:{key}", "удалить", warn=True)
     )
     return f"<span class='srv muted'>{title}:</span> {state} {btns}"
 
@@ -1161,11 +1269,11 @@ def _station_row(n: int, st: dict, feat_src: str = "") -> str:
     if player:
         bt_cell += f"<br><span class='muted'>рулит плеером: <b>{_esc(player)}</b></span>"
 
-    # сервисные ячейки
-    sq = _service_html(st, "sq", "squeezelite")
-    ap = _service_html(st, "ap", "AirPlay")
-    wp = _service_html(st, "wp", "лок.команды")
-    bt = _service_html(st, "bt", "BT-пульт")
+    # сервисные ячейки («установить» — только если комплект файлов в репо)
+    sq = _service_html(st, "sq", "squeezelite", service_files_available("sq"))
+    ap = _service_html(st, "ap", "AirPlay", service_files_available("ap"))
+    wp = _service_html(st, "wp", "лок.команды", service_files_available("wp"))
+    bt = _service_html(st, "bt", "BT-пульт", service_files_available("bt"))
 
     buttons = (
         _sbtn("", ip, "upd", "обновить")

@@ -255,6 +255,8 @@ class _FakeRequest:
     """request.post() → dict (для POST /rooms); request.method для роутов
     GET/POST (btremote/volstep в bridge-версии phrases.py)."""
 
+    host = "192.168.1.112:8123"  # для server_ip (репойнт станций)
+
     def __init__(self, form: dict[str, str] | None = None,
                  method: str = "GET") -> None:
         self._form = form or {}
@@ -1276,13 +1278,69 @@ def test_stations_no_banner_on_success() -> None:
     assert "Задай ssh-пароль" not in page and "неверный" not in page
 
 
+def test_stations_service_cells_install_and_labels() -> None:
+    """Ячейка сервиса: не установлен + файлы в репо → кнопка «установить»;
+    у установленного — стоп/старт/удалить (переименовано из «удалить фичу»);
+    без файлов в репо — пометка «установка донором». Плюс manifest из репо."""
+    from pathlib import Path as _P
+    stations = _load("stations_for_cells", BRIDGE / "stations.py", package=True)
+
+    not_inst = {"services": {"wp": {}}}
+    html = stations._service_html(not_inst, "wp", "лок.команды", installable=True)
+    assert "не установлен" in html and ">установить<" in html
+    assert "inst:wp" in html
+    html_no = stations._service_html(not_inst, "wp", "лок.команды", installable=False)
+    assert "файлы в репо отсутствуют" in html_no
+
+    inst = {"services": {"wp": {"inst": True, "run": True}}}
+    html_ok = stations._service_html(inst, "wp", "лок.команды")
+    assert ">стоп<" in html_ok and ">старт<" in html_ok and ">удалить<" in html_ok
+    assert "удалить фичу" not in html_ok, "кнопка переименована в «удалить»"
+
+    assert stations.SERVICE_FILES["wp"][0][1] == "/data/opt/bin/commandslistener.sh"
+    assert stations.SERVICE_FILES["ap"] == (), "у AirPlay файлов в репо нет"
+    assert stations.service_files_available("wp") and stations.service_files_available("bt")
+    assert not stations.service_files_available("sq") and not stations.service_files_available("ap")
+    assert (_P(stations.STATION_FEATURE_DIR) / "wp" / "commandslistener.sh").exists()
+
+
+def test_stations_op_inst_dispatch() -> None:
+    """op=inst:<service> → mgr.features_install_repo(ip, service) — установка
+    фичи из репо (кнопка «установить» на не-установленной фиче)."""
+    provider = _FakeProviderForPages()
+    calls: list[tuple[str, str]] = []
+
+    async def fake_features_install_repo(ip: str, service: str, server_ip: str = "") -> str:
+        calls.append((ip, service))
+        return f"установлено {service} на {ip}"
+
+    mgr = types.SimpleNamespace(
+        last_round_at="21:04", last_scan_at="", last_scan_rows=[],
+        features_install_repo=fake_features_install_repo,
+    )
+    srv = _server(_FakeCtx(provider=provider, players=[]))
+    srv.stations_mgr = mgr
+    import json as _json
+
+    class _Prov(_FakeProviderForPages):
+        def stations_raw(self) -> str:
+            return _json.dumps({"stations": [], "sshPassword": "1234"})
+
+    srv.ctx.provider = _Prov()
+    asyncio.run(srv._handle_stations(
+        _FakeRequest({"op": "inst:wp", "ip": "192.168.1.117"}, method="POST")))
+    assert calls == [("192.168.1.117", "wp")], (
+        "op inst:<service> диспетчерится в features_install_repo(ip, service)"
+    )
+
+
 def test_stations_op_feat_dispatch() -> None:
     """op=feat:<донор> → mgr.features_install(ip, донор) (кнопка «фичи»
     на станциях без установленного комплекта, кейс Спальни 16.12)."""
     provider = _FakeProviderForPages()
     calls: list[tuple[str, str]] = []
 
-    async def fake_features_install(ip: str, source_ip: str) -> str:
+    async def fake_features_install(ip: str, source_ip: str, server_ip: str = "") -> str:
         calls.append((ip, source_ip))
         return f"фичи: {source_ip} → {ip}"
 
