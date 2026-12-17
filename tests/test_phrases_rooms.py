@@ -1542,6 +1542,27 @@ def test_stations_server_ip_prefers_request_host() -> None:
         stations.local_ip = orig
 
 
+def test_stations_wp_script_phrases_trimmed() -> None:
+    """commandslistener v8 (репо): урезанные триггеры — без «включи колонку»,
+    «найди файл», «диск», «установи/ограничение/громкость», «какая громкость»;
+    установщик не перезаписывает bt.conf целиком (бонды пультов сохраняются).
+    """
+    script = (BRIDGE / "station_features" / "wp" / "commandslistener.sh").read_text(
+        encoding="utf-8")
+    for gone in ("включи колонку", "найди файл", '"диск', "ограничение",
+                 "установи лимит", "какая громкость", "какое ограничение"):
+        assert gone not in script, f"лишний триггер в репо-скрипте: {gone}"
+    for kept in ("выбери колонку", '"файл "*', '"лимит "*', '"какой лимит"*',
+                 "hook_bind", "hook_find_file", "hook_volume", "hook_volume_get",
+                 "v8"):
+        assert kept in script, f"нужный триггер отсутствует: {kept}"
+    src = (BRIDGE / "stations.py").read_text(encoding="utf-8")
+    assert "sed -i 's|^server .*|server" in src and "cat > /data/opt/bt.conf" not in src, (
+        "установка wp/bt обновляет в bt.conf только server/default — "
+        "строки привязок пультов не затираются"
+    )
+
+
 if __name__ == "__main__":
     main()
 

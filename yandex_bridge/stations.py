@@ -991,7 +991,15 @@ class StationsManager:
             tail = (
                 "mount -o remount,rw / 2>/dev/null\n"
                 "mkdir -p /data/opt\n"
-                f"cat > /data/opt/bt.conf <<'BT'\n{bt_conf}\nBT\n"
+                # существующий bt.conf: обновить только строки server/default —
+                # строки привязок пультов (кейс Гостиной: G20S PRO) сохранить;
+                # нового файла — создать целиком
+                "if [ -f /data/opt/bt.conf ]; then\n"
+                f"  sed -i 's|^server .*|server {server_ip}:8888|' /data/opt/bt.conf\n"
+                f"  sed -i 's|^default .*|default {room}|' /data/opt/bt.conf\n"
+                "else\n"
+                f"  printf 'server {server_ip}:8888\\ndefault {room}\\n' > /data/opt/bt.conf\n"
+                "fi\n"
                 # SAC слушателя — тоже на актуальный адрес моста (в репо-снапшоте
                 # командlistener-а остался адрес донорской станции)
                 f"sed -i 's|http://[0-9.]*:8888|http://{server_ip}:8888|g' "
