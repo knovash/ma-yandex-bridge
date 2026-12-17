@@ -503,19 +503,10 @@ BT_CONNECT_CMD = (
 )
 
 # комплект фич рут-станции для переустановки на «чистой» станции
-# (features_install: base64-релей через сервер со станции-донора)
-FEATURE_FILES = (
-    "/data/opt/bin/commandslistener.sh",
-    "/data/opt/bin/whatplays.sh",
-    "/data/opt/bin/btrcv",
-    "/data/opt/bin/bt-listeners-start.sh",
-    "/data/opt/bin/bt-connect.sh",
-    "/etc/init.d/S97cmdlistener",
-)
-
 # Актуальные версии фич — в РЕПОЗИТОРИИ (station_features/, сняты со станций
-# 17.12: wp с Веранды/Гостиной, bt с Гостиной/Веранды, S99btkeys с Веранды).
-# «установить» ставит фичу из этих файлов — донор не нужен.
+# 17.12: wp с Веранды/Гостиной, bt с Гостиной/Веранды; sq/ap — из
+# sa_client/alice-root-wizard payloads). «установить» ставит фичу из этих
+# файлов — донор не нужен.
 STATION_FEATURE_DIR = Path(__file__).parent / "station_features"
 
 # сервис → ((файл в station_features/<svc>/, путь на станции, exec), …)
@@ -537,7 +528,11 @@ SERVICE_FILES: dict[str, tuple[tuple[str, str, bool], ...]] = {
         ("squeezelite", "/data/opt/bin/squeezelite", True),
         ("S98squeeze", "/etc/init.d/S98squeeze", True),
     ),
-    "ap": (),  # файлы фичи в репо не хранятся (ни на одной станции не установлена)
+    "ap": (
+        ("airplay.asoundrc", "/data/opt/airplay/.asoundrc", False),
+        ("airplay-shairport-sync.conf", "/data/opt/airplay/shairport-sync.conf", False),
+        ("S99zairplay-lite1", "/etc/init.d/S99zairplay-lite1", True),
+    ),
 }
 
 
@@ -955,123 +950,6 @@ class StationsManager:
             pass
         return await local_ip()
 
-    async def features_install(self, ip: str, source_ip: str) -> str:
-        """Установить комплект фич на станцию, копируя его со станции-донора
-        (base64-релей через сервер — бинарники не портятся).
-
-        У моста нет эталонных «последних версий» — содержимое берётся с
-        донора (Гостиная/Душ: комплект проверен владельцем). Комната и
-        bt.conf цели настраиваются из её записи (room из УДЯ), сервисы
-        стартуются, статус обновляется."""
-        out: list[str] = [f"фичи: {source_ip or '?'} → {ip}"]
-        if not source_ip or source_ip == ip:
-            return "укажи станцию-донор: src=<ip рабочей станции>"
-        root = self._root()
-        st_t = find_by_ip(root["stations"], ip)
-        room = str((st_t or {}).get("room") or "")
-        server_ip = await self._server_ip()
-        out.append(f"  сервер: {server_ip}, комната цели: {room or '?'}")
-        password = root["sshPassword"]
-        port_t = (st_t or {}).get("port", SSH_PORT) if st_t else SSH_PORT
-        await self.op_ssh(ip, "mount -o remount,rw / 2>/dev/null")
-        for path in FEATURE_FILES:
-            data = await self.op_ssh_bytes(
-                source_ip, f"cat '{path}' 2>/dev/null"
-            )
-            if not data:
-                out.append(f"  {path}: нет на доноре — пропущено")
-                continue
-            await self.op_ssh(ip, f"mkdir -p '{path.rsplit('/', 1)[0]}'")
-            await ssh_put(ip, port_t, password, path, data, executable=True)
-            out.append(f"  {path}: ok ({len(data)} байт)")
-        await self.op_ssh(ip, "mount -o remount,ro / 2>/dev/null")
-        if room:
-            res = await self.op_ssh(ip, script_room_sync(room))
-            out.append(f"  room-sync: {res[:90]}")
-        bt_conf = f"server {server_ip}:8888\ndefault {room}\n"
-        res = await self.op_ssh(ip, (
-            "mount -o remount,rw / 2>/dev/null\n"
-            "mkdir -p /data/opt\n"
-            f"cat > /data/opt/bt.conf <<'BT'\n{bt_conf}\nBT\n"
-            "mount -o remount,ro / 2>/dev/null\n"
-            "sh /data/opt/bin/bt-listeners-start.sh 2>&1 | tail -2\n"
-            "if [ -f /etc/init.d/S97cmdlistener ]; then "
-            "/etc/init.d/S97cmdlistener restart 2>/dev/null || "
-            "/etc/init.d/S97cmdlistener start; fi\n"
-            "sleep 1\n"
-        ) + "\n" + script_status())
-        if st_t is not None:
-            apply_status_sync(root, st_t, res, None)
-            await self._save(root)
-        out.append(f"  bt.conf: {bt_conf.replace(chr(10), ' | ')}")
-        out.append(f"  статус: {res[:220]}")
-        return "\n".join(out)
-
-    async def features_install_repo(
-        self, ip: str, service: str, server_ip: str | None = None
-    ) -> str:
-        """Установить фичу ИЗ РЕПОЗИТОРИЯ (station_features/<svc>/).
-
-        Не зависит от станции-донора: файлы — актуальные версии, снятые
-        в репо 17.12 (wp/bt). После записи — bt.conf/room-sync (wp/bt),
-        старт init, обновление статуса станции.
-        """
-        service = (service or "").strip()
-        manifest = SERVICE_FILES.get(service) or ()
-        if not manifest:
-            return (
-                f"установка из репо недоступна для фичи {service!r}: файлы не "
-                "хранятся в репо (ни на одной станции не была установлена — "
-                "используй «фичи (с донора)»)"
-            )
-        missing = [
-            base for base, _, _ in manifest
-            if not (STATION_FEATURE_DIR / service / base).exists()
-        ]
-        if missing:
-            return f"в репо нет файлов: {', '.join(missing)}"
-        root = self._root()
-        st_t = find_by_ip(root["stations"], ip)
-        room = str((st_t or {}).get("room") or "")
-        server_ip = server_ip or await self._server_ip()
-        password = root["sshPassword"]
-        port_t = (st_t or {}).get("port", SSH_PORT) if st_t else SSH_PORT
-        out: list[str] = [
-            f"фичи ({service}) из репо → {ip}; комната: {room or '?'}"
-        ]
-        await self.op_ssh(ip, "mount -o remount,rw / 2>/dev/null")
-        for base, path, executable in manifest:
-            data = (STATION_FEATURE_DIR / service / base).read_bytes()
-            await self.op_ssh(ip, f"mkdir -p '{path.rsplit('/', 1)[0]}'")
-            await ssh_put(ip, port_t, password, path, data, executable)
-            out.append(f"  {path}: ok ({len(data)} байт)")
-        await self.op_ssh(ip, "mount -o remount,ro / 2>/dev/null")
-        if service in ("wp", "bt") and room:
-            res = await self.op_ssh(ip, script_room_sync(room))
-            out.append(f"  room-sync: {res[:90]}")
-        bt_conf = f"server {server_ip}:8888\ndefault {room}\n"
-        if service in ("wp", "bt"):
-            tail = (
-                "mount -o remount,rw / 2>/dev/null\n"
-                "mkdir -p /data/opt\n"
-                f"cat > /data/opt/bt.conf <<'BT'\n{bt_conf}\nBT\n"
-                # SAC слушателя — тоже на актуальный адрес моста (в репо-снапшоте
-                # командlistener-а остался адрес донорской станции)
-                f"sed -i 's|http://[0-9.]*:8888|http://{server_ip}:8888|g' "
-                "/data/opt/bin/commandslistener.sh\n"
-                "mount -o remount,ro / 2>/dev/null\n"
-            )
-        else:
-            tail = ""
-        res = await self.op_ssh(ip, tail + script_service(service, True) + "\n" + script_status())
-        if st_t is not None:
-            apply_status_sync(root, st_t, res, None)
-            await self._save(root)
-        if service in ("wp", "bt"):
-            out.append(f"  bt.conf: {bt_conf.replace(chr(10), ' | ')}")
-        out.append(f"  статус: {res[:220]}")
-        return "\n".join(out)
-
     # --- список/скан ---
 
     async def add_station(self, ip_or_line: str) -> str:
@@ -1231,13 +1109,12 @@ def _service_html(st: dict, key: str, title: str, installable: bool = False) -> 
     return f"<span class='srv muted'>{title}:</span> {state} {btns}"
 
 
-def _station_row(n: int, st: dict, feat_src: str = "") -> str:
+def _station_row(n: int, st: dict) -> str:
     """Строка таблицы станции — №, статус, пульты, сервисы, кнопки
     (обновить / фичи с донора, если комплект не установлен / убрать)."""
     ip = st.get("ip", "")
     name = st.get("name") or ip
     services = st.get("services") or {}
-    wp_inst = bool((services.get("wp") or {}).get("inst"))
     at = _esc(st.get("statusAt") or "")
     mac = _esc(st.get("mac") or "?")
     serial = _esc(st.get("serial") or "?")
@@ -1281,11 +1158,6 @@ def _station_row(n: int, st: dict, feat_src: str = "") -> str:
 
     buttons = (
         _sbtn("", ip, "upd", "обновить")
-        + (
-            _sbtn("", ip, f"feat:{feat_src}", f"фичи (с {feat_src})")
-            if (feat_src and feat_src != ip and not wp_inst and not repo_ready)
-            else ""
-        )
         + _sbtn("", ip, "rm", "убрать из списка", warn=True)
     )
 
@@ -1349,14 +1221,8 @@ def render_page(mgr: StationsManager, root: dict, out_text: str = "",
         else f"<span class='bad'>asyncssh не установлен ({_esc(SSH_IMPORT_ERROR)}) — "
         "в контейнере MA: /app/venv/bin/python -m pip install asyncssh</span>"
     )
-    feat_src = ""
-    for st in root["stations"]:
-        if (st.get("services") or {}).get("wp", {}).get("run"):
-            feat_src = str(st.get("ip") or "")
-            break
     stations_html = "".join(
-        _station_row(i + 1, st, feat_src if st.get("ip") != feat_src else "")
-        for i, st in enumerate(root["stations"])
+        _station_row(i + 1, st) for i, st in enumerate(root["stations"])
     )
     scan_html = ""
     if mgr.last_scan_rows:

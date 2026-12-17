@@ -1298,9 +1298,10 @@ def test_stations_service_cells_install_and_labels() -> None:
     assert "удалить фичу" not in html_ok, "кнопка переименована в «удалить»"
 
     assert stations.SERVICE_FILES["wp"][0][1] == "/data/opt/bin/commandslistener.sh"
-    assert stations.SERVICE_FILES["ap"] == (), "у AirPlay файлов в репо нет"
-    assert stations.service_files_available("wp") and stations.service_files_available("bt")
-    assert not stations.service_files_available("sq") and not stations.service_files_available("ap")
+    assert stations.SERVICE_FILES["ap"][0][1] == "/data/opt/airplay/.asoundrc"
+    assert all(stations.service_files_available(k) for k in ("wp", "bt", "sq", "ap")), (
+        "все четыре фичи — из репо (station_features)"
+    )
     assert (_P(stations.STATION_FEATURE_DIR) / "wp" / "commandslistener.sh").exists()
 
 
@@ -1331,37 +1332,6 @@ def test_stations_op_inst_dispatch() -> None:
         _FakeRequest({"op": "inst:wp", "ip": "192.168.1.117"}, method="POST")))
     assert calls == [("192.168.1.117", "wp")], (
         "op inst:<service> диспетчерится в features_install_repo(ip, service)"
-    )
-
-
-def test_stations_op_feat_dispatch() -> None:
-    """op=feat:<донор> → mgr.features_install(ip, донор) (кнопка «фичи»
-    на станциях без установленного комплекта, кейс Спальни 16.12)."""
-    provider = _FakeProviderForPages()
-    calls: list[tuple[str, str]] = []
-
-    async def fake_features_install(ip: str, source_ip: str, server_ip: str = "") -> str:
-        calls.append((ip, source_ip))
-        return f"фичи: {source_ip} → {ip}"
-
-    mgr = types.SimpleNamespace(
-        last_round_at="21:04", last_scan_at="", last_scan_rows=[],
-        features_install=fake_features_install,
-    )
-    srv = _server(_FakeCtx(provider=provider, players=[]))
-    srv.stations_mgr = mgr
-    import json as _json
-
-    class _Prov(_FakeProviderForPages):
-        def stations_raw(self) -> str:
-            return _json.dumps({"stations": [], "sshPassword": "1234"})
-
-    srv.ctx.provider = _Prov()
-    asyncio.run(srv._handle_stations(
-        _FakeRequest({"op": "feat:192.168.1.111", "ip": "192.168.1.122"},
-                     method="POST")))
-    assert calls == [("192.168.1.122", "192.168.1.111")], (
-        "op feat:<донор> диспетчерится в features_install(ip, донор)"
     )
 
 

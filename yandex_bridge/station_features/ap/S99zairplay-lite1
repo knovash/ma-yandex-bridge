@@ -1,0 +1,52 @@
+#!/bin/sh
+# AirPlay 2 на Станции Лайт 1 (Micro): Entware-dbus -> avahi -> nqptp -> shairport-sync.
+# Адаптация рецепта Лайт 2 (contrib/airplay-lite2) — bt-proxy на Micro невозможен
+# (нет classic-BT в maind), поэтому шина D-Bus — системная Entware.
+# Грабли (wiki YSE, devices/station-lite + recipes/airplay#lite1):
+#  - avahi host-name = имя, которое публикует maind (иначе спираль переименований)
+#  - publish-addresses=no
+#  - output_rate=48000 (в shairport-sync.conf)
+#  - автозапуск проверяет ПРОЦЕСС dbus-daemon, а не сокет-файл
+A=/data/opt/airplay
+export DBUS_SYSTEM_BUS_ADDRESS=unix:path=/opt/var/run/dbus/system_bus_socket HOME=$A
+dbus_running() { for p in /proc/[0-9]*/cmdline; do grep -q '^/opt/bin/dbus-daemon' "$p" 2>/dev/null && return 0; done; return 1; }
+start() {
+  [ -x $A/bin/shairport-sync ] || return 0
+  [ -f /tmp/airplay-supervisor.pid ] && kill -0 "$(cat /tmp/airplay-supervisor.pid)" 2>/dev/null && return 0
+  i=0
+  while [ $i -lt 120 ] && ! ip -4 addr show wlan0 2>/dev/null | grep -q inet; do sleep 1; i=$((i+1)); done
+  # Entware-dbus: проверяем процесс (сокет на /data переживает ребут и протухает);
+  # S20dbus не годится — путает нативный dbus станции со своим («already running»)
+  i=0
+  while [ $i -lt 30 ] && ! dbus_running; do
+    rm -f /opt/var/run/dbus/dbus.pid /opt/var/run/dbus/system_bus_socket
+    /opt/bin/dbus-daemon --system >>/tmp/dbus.log 2>&1; sleep 1; i=$((i+1))
+  done
+  dbus_running || return 1
+  rm -f /opt/var/run/avahi-daemon/pid
+  /opt/sbin/avahi-daemon -D --no-drop-root 2>>/tmp/avahi.log
+  start-stop-daemon -S -b -x $A/bin/nqptp 2>/dev/null || $A/bin/nqptp -d 2>>/tmp/nqptp.log
+  # softvol-регулятор «AirPlay» появляется при первом открытии устройства
+  aplay -q -D airplay -t raw -f S16_LE -r 48000 -c 2 -d 1 /dev/zero 2>/dev/null
+  # сборка без libdaemon (-d/-j не работают); при загрузке shairport может выйти, если поднялся
+  # раньше, чем всё вокруг готово, — перезапускать; setsid — чтобы пережил выход shell
+  setsid /bin/sh -c '
+    while :; do
+      /data/opt/airplay/bin/shairport-sync -c /data/opt/airplay/shairport-sync.conf >> /tmp/shairport.log 2>&1
+      sleep 3
+    done
+  ' < /dev/null > /dev/null 2>&1 &
+  echo $! > /tmp/airplay-supervisor.pid
+}
+stop() {
+  [ -f /tmp/airplay-supervisor.pid ] && kill "$(cat /tmp/airplay-supervisor.pid)" 2>/dev/null
+  rm -f /tmp/airplay-supervisor.pid
+  killall shairport-sync nqptp 2>/dev/null
+  /opt/sbin/avahi-daemon -k 2>/dev/null
+}
+case "$1" in
+  start) start & ;;
+  stop) stop ;;
+  restart) stop; sleep 2; start ;;
+esac
+exit 0
