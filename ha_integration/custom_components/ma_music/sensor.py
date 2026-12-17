@@ -53,6 +53,7 @@ class MaMusicNowPlayingSensor(CoordinatorEntity, SensorEntity):
             value = value[3:].strip()
         return value[:255] or None
 
+    @property
     def extra_state_attributes(self) -> dict[str, Any]:
         """Атрибут: какой плеер опрашивается."""
         return {"player": self._runtime.player or None}

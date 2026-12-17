@@ -19,7 +19,7 @@ rest_command в конфигах HA: вся логика живёт в коде 
 
 Список плееров — живой: интеграция раз в 5 минут читает
 `http://<хост-MA>:8888/rooms.json` (комнаты «Комнаты УДЯ» + все плееры MA)
-и обновляет опции селекта. Сенсор `sensor.now_playing` раз в минуту
+и обновляет опции селекта. Сенсор `sensor.dom_ma_music_now_playing` раз в минуту
 спрашивает «что играет».
 
 ## Установка
@@ -30,8 +30,8 @@ rest_command в конфигах HA: вся логика живёт в коде 
 2. Настройки → Устройства и сервисы → **Добавить интеграцию** →
    **MA Music (мост ma_client)** → адрес моста (предзаполнен
    `192.168.1.112:8888`) → Подтвердить.
-3. Появятся сущности: `select.player`, `text.artist`, `button.play`,
-   `sensor.now_playing` (устройство **MA Music**).
+3. Появятся сущности: `select.dom_ma_music_player`, `text.dom_ma_music_artist`, `button.dom_ma_music_play`,
+   `sensor.dom_ma_music_now_playing` (устройство **MA Music**).
 
 ## Дашборд dashboards/music.yaml
 
@@ -44,21 +44,21 @@ views:
       - type: entities
         title: Поиск в Spotify
         entities:
-          - entity: select.player
+          - entity: select.dom_ma_music_player
             name: Плеер / комната
             icon: mdi:speaker
-          - entity: text.artist
+          - entity: text.dom_ma_music_artist
             name: Исполнитель
             icon: mdi:artist
       - type: button
-        entity: button.play
+        entity: button.dom_ma_music_play
         name: Включить на плеере
         icon: mdi:play-circle
         show_state: false
       - type: entities
         title: Сейчас играет
         entities:
-          - entity: sensor.now_playing
+          - entity: sensor.dom_ma_music_now_playing
             name: Что играет
             icon: mdi:music-note
 ```

@@ -79,6 +79,7 @@ class MaMusicPlayerSelect(CoordinatorEntity, SelectEntity):
         if self.coordinator:
             await self.coordinator.async_request_refresh()
 
+    @property
     def extra_state_attributes(self) -> dict[str, Any]:
         """Атрибут: полный список источников опций."""
         return {"rooms_json": self._runtime.options}
