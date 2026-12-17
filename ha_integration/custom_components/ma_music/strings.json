@@ -1,0 +1,19 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "MA Music (мост ma_client)",
+        "description": "Адрес PhraseServer моста в формате host:port (по умолчанию порт 8888). Комнаты и плееры подтянутся из моста автоматически.",
+        "data": {
+          "host": "Адрес моста (host:port)"
+        }
+      }
+    },
+    "error": {
+      "cannot_connect": "Не удалось подключиться к мосту (нет ответа /rooms.json)"
+    },
+    "abort": {
+      "already_configured": "Этот мост уже добавлен"
+    }
+  }
+}

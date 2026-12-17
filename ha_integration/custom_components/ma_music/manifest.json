@@ -1,0 +1,12 @@
+{
+  "domain": "ma_music",
+  "name": "MA Music (мост ma_client)",
+  "codeowners": ["@knovash"],
+  "config_flow": true,
+  "dependencies": [],
+  "documentation": "https://github.com/knovash/ma-yandex-bridge",
+  "iot_class": "local_polling",
+  "issue_tracker": "https://github.com/knovash/ma-yandex-bridge/issues",
+  "requirements": [],
+  "version": "1.0.0"
+}
