@@ -1550,7 +1550,8 @@ def test_stations_wp_script_phrases_trimmed() -> None:
     script = (BRIDGE / "station_features" / "wp" / "commandslistener.sh").read_text(
         encoding="utf-8")
     for gone in ("включи колонку", "найди файл", '"диск', "ограничение",
-                 "установи лимит", "какая громкость", "какое ограничение"):
+                 "установи лимит", "какая громкость", "какое ограничение",
+                 '"канал "*'):
         assert gone not in script, f"лишний триггер в репо-скрипте: {gone}"
     for kept in ("выбери колонку", '"файл "*', '"лимит "*', '"какой лимит"*',
                  "hook_bind", "hook_find_file", "hook_volume", "hook_volume_get",

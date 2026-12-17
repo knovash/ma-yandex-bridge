@@ -2783,8 +2783,10 @@ async def _room_command(ctx, action: str, room: str | None, value: str | None) -
     if action == "switch_here":
         return await ma_api.switch_here(ctx.mass, ctx, room)
     if action == "switch_room":
-        # value — целевая комната (если известна), иначе текущая комната станции
-        target = value if value in ctx.rooms else room
+        # value — целевая комната ИЛИ имя плеера: switch_here сам разрулит
+        # (комната, неточная комната, имя колонки — фаззи, как в избранном);
+        # пусто (пульт без хвоста) — текущая комната станции
+        target = (value or "").strip() or room
         return await ma_api.switch_here(ctx.mass, ctx, target)
     if action in (
         "repeat_toggle", "shuffle_toggle", "repeat_on", "repeat_off",

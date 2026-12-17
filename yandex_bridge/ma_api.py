@@ -590,7 +590,9 @@ async def switch_here(mass, ctx, target_room: str) -> str:
                     target_pid = pl.player_id
                     break
     if not target_pid:
-        return f"ERROR ma transfer: комната не найдена (room={target_room})"
+        # формулировка с «нет такой…» — скрипт станции её ОЗВУЧИВАЕТ
+        # (hook_switch_room: case «нет такой*»)
+        return f"нет такой комнаты или плеера: {wanted}"
     src_room = src_pid = None
     src_stopped: tuple[str, str] | None = None
     # источник ищется по ВСЕМ доступным плеерам, а не только по комнатам:

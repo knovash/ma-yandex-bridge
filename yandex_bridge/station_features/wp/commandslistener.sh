@@ -205,12 +205,6 @@ dispatch(){ KIND=$1; PH=$2
     "избранное"|"Избранное") log 'избранное: ждём название'; return 1 ;;
     "радио "*|"Радио "*) cancel_say; hook_radio "${PH#радио }"; return 0 ;;
     "радио"|"Радио") log 'радио: ждём название'; return 1 ;;
-    "канал "*|"Канал "*)
-      cancel_say
-      W=${PH#* }
-      case "$W" in *[!0-9]*) hook_favorite "$W";; *) hook_channel "$W";; esac
-      return 0 ;;
-    "канал"|"Канал") log 'канал: ждём название'; return 1 ;;
     "лимит "*|"Лимит "*)
       cancel_say; hook_volume "$PH"; return 0 ;;
     "лимит"|"Лимит")
