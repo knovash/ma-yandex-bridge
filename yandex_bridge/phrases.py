@@ -49,6 +49,7 @@ import re
 import socket
 import time
 import uuid
+from pathlib import Path
 
 import aiohttp
 from aiohttp import web
@@ -282,6 +283,186 @@ async function musGo(kind) {
 """
 
 
+_MUSIC_HA_DEFAULTS = {
+    "ha_host": "192.168.1.112",
+    "ssh_port": "22",
+    "ssh_user": "root",
+    "ssh_password": "",
+    "container": "homeassistant",
+}
+
+
+def _music_ha_settings() -> dict:
+    """Настройки установки «Музыки» в HA (data/music_ha.json рядом с модулем)."""
+    path = Path(__file__).parent / "data" / "music_ha.json"
+    try:
+        return json.loads(path.read_text(encoding="utf-8"))
+    except Exception:  # noqa: BLE001 — нет файла/битый json → дефолты
+        return dict(_MUSIC_HA_DEFAULTS)
+
+
+def _music_ha_settings_from_form(form) -> dict:
+    """Настройки из формы страницы /music (+ сохранение в data/music_ha.json).
+
+    Пустой пароль в форме = оставить сохранённый (не затирать).
+    """
+    saved = _music_ha_settings()
+    st = {}
+    for key in _MUSIC_HA_DEFAULTS:
+        value = str(form.get(key) or "").strip()
+        if key == "ssh_password" and not value:
+            value = saved.get("ssh_password") or ""
+        st[key] = value
+    st["ssh_port"] = st.get("ssh_port") or "22"
+    st["ssh_user"] = st.get("ssh_user") or "root"
+    st["container"] = st.get("container") or "homeassistant"
+    path = Path(__file__).parent / "data" / "music_ha.json"
+    path.write_text(json.dumps(st, ensure_ascii=False, indent=2), encoding="utf-8")
+    return st
+
+
+def _music_ha_unpack_script() -> str:
+    """Скрипт на хосте HA: распаковать код интеграции + рестарт HA."""
+    return (
+        "tar xzf /tmp/ma_music.tar.gz.bak -C /usr/share/hassio/homeassistant/custom_components && "
+        "rm -f /tmp/ma_music.tar.gz.bak && "
+        "docker restart homeassistant && echo UNPACK_OK"
+    )
+
+
+def _music_ha_dashboard_script() -> str:
+    """Скрипт на хосте HA: забрать готовые yaml + рестарт HA."""
+    return (
+        "mkdir -p /usr/share/hassio/homeassistant/dashboards && "
+        "cp /tmp/music.yaml /usr/share/hassio/homeassistant/dashboards/music.yaml && "
+        "cp /tmp/configuration.yaml.new /usr/share/hassio/homeassistant/configuration.yaml && "
+        "rm -f /tmp/music.yaml /tmp/configuration.yaml.new && "
+        "docker restart homeassistant && echo DASHBOARD_OK"
+    )
+
+
+def _music_ha_insert_dashboard_registration(cfg: str) -> tuple[str, str]:
+    """Добавить регистрацию lovelace-music в текст configuration.yaml.
+
+    Возвращает (новый текст, сообщение); идемпотентно.
+    """
+    if "lovelace-music" in cfg:
+        return cfg, "регистрация lovelace-music уже есть в configuration.yaml"
+    block = (
+        "    lovelace-music:\n"
+        "      mode: yaml\n"
+        "      title: Музыка\n"
+        "      icon: mdi:music\n"
+        "      show_in_sidebar: true\n"
+        "      filename: dashboards/music.yaml\n"
+    )
+    anchor = "  dashboards:\n"
+    if anchor in cfg:
+        return cfg.replace(anchor, anchor + block, 1), "регистрация lovelace-music добавлена"
+    return (
+        cfg.rstrip() + "\n\nlovelace:\n  dashboards:\n" + block,
+        "регистрация lovelace-music добавлена (секция lovelace создана)",
+    )
+
+
+_MUSIC_DASHBOARD_YAML = """title: Музыка
+views:
+  - title: Музыка
+    path: music
+    cards:
+      - type: entities
+        title: Поиск в Spotify
+        entities:
+          - entity: select.dom_ma_music_player
+            name: Плеер / комната
+            icon: mdi:speaker
+          - entity: text.dom_ma_music_artist
+            name: Исполнитель
+            icon: mdi:artist
+      - type: button
+        entity: button.dom_ma_music_play
+        name: Включить на плеере
+        icon: mdi:play-circle
+        show_state: false
+      - type: entities
+        title: Сейчас играет
+        entities:
+          - entity: sensor.dom_ma_music_now_playing
+            name: Что играет
+            icon: mdi:music-note
+"""
+
+
+def _music_ha_fieldset(ha: dict, bridge_addr: str) -> str:
+    """Блок «Установка в Home Assistant» на странице /music.
+
+    Шаг 1 — код интеграции ma_music на хост HA (ssh_put tar.gz +
+    tar xzf в /config/custom_components + рестарт HA);
+    шаг 2 — пользователь добавляет интеграцию через UI HA
+    (Настройки → Устройства → MA Music, адрес моста {bridge_addr});
+    шаг 3 — дашборд: dashboards/music.yaml + регистрация lovelace-music.
+    """
+
+    def esc(key: str) -> str:
+        return html_mod.escape(str(ha.get(key) or _MUSIC_HA_DEFAULTS.get(key, "")))
+
+    return (
+        '<fieldset><legend><b>Установка в Home Assistant (SSH на хост HA)</b></legend>'
+        '<p style="margin:4px 0 10px"><small>'
+        "Шаг 1 «Распаковать дашборд» — код интеграции ma_music в "
+        "/config/custom_components + рестарт HA. "
+        "Шаг 2 — в HA: Настройки → Устройства → Добавить интеграцию → "
+        "<b>MA Music (мост ma_client)</b> → адрес моста <b>"
+        + html_mod.escape(bridge_addr)
+        + "</b> → Подтвердить (диалог сам проверит мост). "
+        "Шаг 3 «Создать дашборд» — dashboards/music.yaml + пункт «Музыка» "
+        "в сайдбаре HA.</small></p>"
+        '<form id="mus_ha_form">'
+        '<div class="mus-row"><span class="mus-lbl">Адрес HA-хоста</span>'
+        '<input id="mus_ha_host" name="ha_host" class="mus-q" value="'
+        + esc("ha_host")
+        + '"></div>'
+        '<div class="mus-row"><span class="mus-lbl">SSH порт / логин</span>'
+        '<input id="mus_ha_port" name="ssh_port" class="mus-q" style="max-width:90px" value="'
+        + esc("ssh_port")
+        + '">'
+        '<input id="mus_ha_user" name="ssh_user" class="mus-q" style="max-width:120px" value="'
+        + esc("ssh_user")
+        + '"></div>'
+        '<div class="mus-row"><span class="mus-lbl">Пароль SSH хоста</span>'
+        '<input id="mus_ha_pwd" name="ssh_password" type="password" class="mus-q" value="'
+        + esc("ssh_password")
+        + '"></div>'
+        '<div class="mus-row"><span class="mus-lbl">Контейнер HA</span>'
+        '<input id="mus_ha_container" name="container" class="mus-q" value="'
+        + esc("container")
+        + '"></div>'
+        '<div class="mus-row">'
+        '<button type="button" class="btn" onclick="musHa(\'unpack\')">1. Распаковать дашборд</button>'
+        '<button type="button" class="btn" onclick="musHa(\'dashboard\')">2. Создать дашборд</button>'
+        "</div>"
+        '<div id="mus_ha_out" class="mus-out">&nbsp;</div>'
+        "</form>"
+        "<script>\n"
+        "async function musHa(kind) {\n"
+        '  var out = document.getElementById("mus_ha_out");\n'
+        '  var fd = new FormData(document.getElementById("mus_ha_form"));\n'
+        '  out.textContent = kind === "unpack"\n'
+        '    ? "распаковка кода интеграции на хост HA и рестарт HA…"\n'
+        '    : "создание дашборда и рестарт HA…";\n'
+        "  try {\n"
+        '    var r = await fetch("/music_ha_" + kind, {method: "POST", body: fd});\n'
+        "    var j = await r.json();\n"
+        '    out.textContent = (j.ok ? "✔ " : "⚠ ") + (j.result || j.error || "");\n'
+        "  } catch (e) {\n"
+        '    out.textContent = "⚠ " + e;\n'
+        "  }\n"
+        "}\n"
+        "</script>"
+        "</fieldset>"
+    )
+
+
 def _page_shell(active: str, subheader: str, inner: str) -> str:
     """Каркас страницы как в java sa_client (PageIndex.pageOuter): тёмная шапка,
     ряд закладок .lms-tabs (активная подсвечена), подзаголовок страницы и белый
@@ -366,6 +547,8 @@ class PhraseServer:
         app.router.add_get("/command_table", self._handle_command_table)
         app.router.add_get("/music", self._handle_music)
         app.router.add_get("/rooms.json", self._handle_rooms)
+        app.router.add_post("/music_ha_unpack", self._handle_music_ha_unpack)
+        app.router.add_post("/music_ha_dashboard", self._handle_music_ha_dashboard)
         app.router.add_get("/btremote", self._handle_btremote)
         app.router.add_get("/btreceiver", self._handle_btreceiver)
         app.router.add_post("/btremote", self._handle_btremote)
@@ -800,6 +983,12 @@ class PhraseServer:
             + _MUSIC_JS
             + "</fieldset>"
         )
+        ha = _music_ha_settings()
+        try:
+            bridge_ip = await stations_mod.local_ip()
+        except Exception:  # noqa: BLE001 — без сети адрес по умолчанию
+            bridge_ip = ""
+        inner += _music_ha_fieldset(ha, f"{bridge_ip or '192.168.1.112'}:{self.port}")
         return web.Response(
             text=_page_shell("/music", "Музыка — поиск и включение", inner),
             content_type="text/html",
@@ -816,6 +1005,65 @@ class PhraseServer:
             for p in _all_players(self.ctx)
         } - {""})
         return web.json_response({"rooms": rooms, "players": players})
+
+    async def _handle_music_ha_unpack(self, request: web.Request) -> web.Response:
+        """POST /music_ha_unpack — шаг 1: код интеграции ma_music (tar.gz)
+        → на хост HA → /config/custom_components + рестарт HA."""
+        form = await request.post()
+        st = _music_ha_settings_from_form(form)
+        tar = Path(__file__).parent / "ma_music.tar.gz.bak"
+        if not tar.exists():
+            return web.json_response(
+                {"ok": False, "error": "архив ma_music.tar.gz.bak не найден в плагине"}
+            )
+        port = int(st["ssh_port"] or 22)
+        err = await stations_mod.ssh_put(
+            st["ha_host"], port, st["ssh_password"],
+            "/tmp/ma_music.tar.gz.bak", tar.read_bytes(), False,
+        )
+        if "залит" not in err:
+            return web.json_response({"ok": False, "error": err})
+        out = await stations_mod.ssh_run(
+            st["ha_host"], port, st["ssh_password"],
+            _music_ha_unpack_script(), 120,
+        )
+        ok = "UNPACK_OK" in out
+        return web.json_response({"ok": ok, "result": out.strip()[-400:]})
+
+    async def _handle_music_ha_dashboard(self, request: web.Request) -> web.Response:
+        """POST /music_ha_dashboard — шаг 2: dashboards/music.yaml +
+        регистрация lovelace-music в configuration.yaml + рестарт HA."""
+        form = await request.post()
+        st = _music_ha_settings_from_form(form)
+        port = int(st["ssh_port"] or 22)
+        current = await stations_mod.ssh_run(
+            st["ha_host"], port, st["ssh_password"],
+            "cat /usr/share/hassio/homeassistant/configuration.yaml", 30,
+        )
+        if not current.strip():
+            return web.json_response(
+                {"ok": False,
+                 "error": "не удалось прочитать configuration.yaml на хосте HA"}
+            )
+        new_cfg, msg = _music_ha_insert_dashboard_registration(current)
+        err1 = await stations_mod.ssh_put(
+            st["ha_host"], port, st["ssh_password"],
+            "/tmp/music.yaml", _MUSIC_DASHBOARD_YAML.encode(), False,
+        )
+        err2 = await stations_mod.ssh_put(
+            st["ha_host"], port, st["ssh_password"],
+            "/tmp/configuration.yaml.new", new_cfg.encode(), False,
+        )
+        if "залит" not in err1 or "залит" not in err2:
+            return web.json_response({"ok": False, "error": f"{err1} / {err2}"})
+        out = await stations_mod.ssh_run(
+            st["ha_host"], port, st["ssh_password"],
+            _music_ha_dashboard_script(), 120,
+        )
+        ok = "DASHBOARD_OK" in out
+        return web.json_response(
+            {"ok": ok, "result": (f"{msg}; " if ok else "") + out.strip()[-400:]}
+        )
 
     async def _handle_btremote(self, request: web.Request) -> web.Response:
         """GET/POST /btremote — раскладка кнопок BT-пультов рутованных станций

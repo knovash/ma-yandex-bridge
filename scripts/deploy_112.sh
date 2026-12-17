@@ -38,6 +38,13 @@ if [ "$LOCAL_MD" != "$REMOTE_MD" ]; then
 fi
 echo "$REMOTE_MD"
 
+# архив custom integration ma_music — для кнопки «Распаковать дашборд»
+# на странице /music (data/ не деплоится, поэтому архив отдельно)
+if [ -f yandex_bridge/ma_music.tar.gz.bak ]; then
+  cat yandex_bridge/ma_music.tar.gz.bak | $SSH "docker exec -i $C sh -c 'cat > $DEST/ma_music.tar.gz.bak'"
+  echo 'ma_music.tar.gz.bak → контейнер'
+fi
+
 if [ "${1:-}" != "--no-restart" ]; then
   echo "=== рестарт контейнера"
   $SSH "docker restart $C"
