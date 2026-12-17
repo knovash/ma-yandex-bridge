@@ -1564,10 +1564,10 @@ def test_stations_wp_script_phrases_trimmed() -> None:
 
 
 def test_stations_wp_commands_list_matches_script() -> None:
-    """ПРАВИЛО: меняем фичу (commandslistener.sh) — обновляем список команд
+    """ПРАВИЛО: меняем фичу (commandslistener.sh) — обновляем таблицу команд
     на странице /stations (WP_COMMANDS). Тест ловит расхождение в обе стороны:
-    каждое базовое слово кейзов dispatch() должно быть в списке на странице,
-    и каждый триггер из списка должен существовать в скрипте.
+    каждое базовое слово кейзов dispatch() должно быть в таблице на странице,
+    и каждый триггер из таблицы должен существовать в скрипте.
     """
     import re as _re
 
@@ -1579,9 +1579,7 @@ def test_stations_wp_commands_list_matches_script() -> None:
         m.group(1).split()[0].lower().rstrip("*")
         for m in _re.finditer(r'"([А-Яа-яA-Za-z][^"]*?)\*?"', body)
     }
-    page_text = " ".join(
-        ph for _, phrases in stations.WP_COMMANDS for ph in phrases
-    ).lower()
+    page_text = " ".join(ph for ph, _ in stations.WP_COMMANDS).lower()
     missing_on_page = sorted(
         w for w in script_words if w not in page_text
     )
@@ -1589,10 +1587,7 @@ def test_stations_wp_commands_list_matches_script() -> None:
         "в dispatch() есть триггеры, которых нет в WP_COMMANDS на /stations: "
         + ", ".join(missing_on_page)
     )
-    page_words = {
-        ph.split()[0].lower()
-        for _, phrases in stations.WP_COMMANDS for ph in phrases
-    }
+    page_words = {ph.split()[0].lower() for ph, _ in stations.WP_COMMANDS}
     missing_in_script = sorted(w for w in page_words if w not in script_words)
     assert not missing_in_script, (
         "WP_COMMANDS рекламирует триггеры, которых нет в dispatch(): "
@@ -1605,7 +1600,10 @@ def test_stations_wp_commands_list_matches_script() -> None:
         root,
     )
     assert "Голосовые команды лок.команд" in html, "блок команд на /stations"
-    assert "выбери колонку" in html and "лимит" in html, "триггеры в блоке"
+    assert "<th>Фраза</th><th>Что делает</th>" in html, "таблица Фраза/Что делает"
+    assert "«Алиса, что играет»" in html, "префикс «Алиса,» в каждой фразе"
+    assert "«Алиса, выбери колонку Имя»" in html and "«Алиса, лимит N»" in html
+    assert "class='cmdt'" in html, "команды — таблицей, основным шрифтом"
     assert html.index("Голосовые команды лок.команд") < html.index("<table class='st'>"), (
         "блок команд стоит после описания и ПЕРЕД таблицей станций"
     )
