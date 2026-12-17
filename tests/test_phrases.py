@@ -601,6 +601,31 @@ def test_favorite_name_not_found() -> None:
     assert mass.player_queues.played == []
 
 
+def test_search_room_accepts_player_name() -> None:
+    """room может быть именем ПЛЕЕРА MA, а не только комнатой УДЯ (кейс
+    владельца 17.12: HA-дашборд «Музыка» шлёт название плеера в поле room)."""
+    mass = _FakeMass(
+        [_FakePlayer("p1", "Душ-спикер")],
+        search_results=_FakeResults(artists=[_FakeArtist("Kraftwerk", "spotify://artist/kw")]),
+        top_by_id={("a1", "spotify"): [_FakeTrack("Das Model", "spotify://t1")]},
+    )
+    text = asyncio.run(handle_phrase(_ctx(mass), {
+        "action": "spotify_artist", "room": "Душ-спикер", "value": "kraftwerk",
+    }))
+    assert text == "Kraftwerk", text
+    assert mass.player_queues.played == [("p1", ["spotify://t1"])]
+
+
+def test_whats_playing_room_accepts_player_name() -> None:
+    """«что играет» по имени плеера — тот же фолбэк, что и для поиска."""
+    mass = _FakeMass([_FakePlayer("p1", "Душ-спикер", playback="playing")])
+    mass.player_queues.queue = _FakeQueue(_FakeQueueItem("Das Model", "Kraftwerk"))
+    text = asyncio.run(handle_phrase(_ctx(mass), {
+        "action": "whats_playing", "room": "Душ-спикер",
+    }))
+    assert "Das Model" in text
+
+
 def test_toggle_music_pauses_when_playing() -> None:
     mass = _FakeMass([_FakePlayer("p1", "Душ-спикер", playback="playing")])
     text = asyncio.run(handle_phrase(_ctx(mass), {"action": "toggle_music", "room": "Душ"}))

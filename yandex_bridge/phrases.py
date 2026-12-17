@@ -2277,6 +2277,10 @@ async def _search_play(ctx, action: str, room: str | None, value: str | None) ->
 async def _search_play_do(ctx, action: str, room: str | None, value: str | None) -> str:
     """MA-комната → player_id → ma_api."""
     pid = ctx.resolve_player_id(room) if room else None
+    if not pid and room:
+        # имя/id плеера MA напрямую (кейс владельца 17.12: HA-дашборд «Музыка»
+        # шлёт название ПЛЕЕРА в поле room — «Улица», «HomePod1» и т.п.)
+        pid = _player_ref(ctx, room)
     if not pid:
         return f"ERROR: комната не найдена или плеер недоступен (room={room})\n{_players_text(ctx)}"
     query = _strip_optional_vkluchi(
@@ -2332,6 +2336,10 @@ async def _room_command(ctx, action: str, room: str | None, value: str | None) -
     """Команды «в комнате» (в т.ч. кнопки BT-пульта): toggle/play_pause/play/pause,
     next/prev/volume/volume_up/dn/channel(±)/whats_playing/switch."""
     pid = ctx.resolve_player_id(room) if room else None
+    if not pid and room:
+        # имя/id плеера MA напрямую (кейс владельца 17.12: HA-дашборд «Музыка»
+        # шлёт название ПЛЕЕРА в поле room — «Улица», «HomePod1» и т.п.)
+        pid = _player_ref(ctx, room)
     if not pid:
         return f"ERROR: комната не найдена или плеер недоступен (room={room})\n{_players_text(ctx)}"
     mass = ctx.mass
