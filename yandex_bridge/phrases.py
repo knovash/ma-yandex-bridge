@@ -166,7 +166,7 @@ PAGE_TITLE = "Music Assistant Yandex Bridge"
 # ряд закладок в шапке (как pageOuter java sa_client): Настройки = статус/настройки моста
 PAGE_TABS = (
     ("/", "Настройки"),
-    ("/music", "Музыка"),
+    ("/music", "Дашборд HA"),
     ("/settings_buttons", "Кнопки действия"),
     ("/razdva", "Раз Два"),
     ("/ya_cookies", "Cookies"),
@@ -174,7 +174,7 @@ PAGE_TABS = (
     ("/stations", "root Ястанции"),
     ("/btremote", "BT remote"),
     ("/command_table", "Таблица команд"),
-    ("/requests", "История голосовых запросов"),
+    ("/requests", "История"),
 )
 
 # Таблица команд на :8888 — 1:1 как comparison_commands.xlsx владельца:

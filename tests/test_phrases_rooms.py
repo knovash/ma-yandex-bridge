@@ -647,13 +647,14 @@ def test_page_shell_tabs_on_all_pages() -> None:
         assert 'class="lms-header"' in page and "Music Assistant Yandex Bridge" in page
         for href, title in (
             ("/", "Настройки"),
+            ("/music", "Дашборд HA"),
             ("/settings_buttons", "Кнопки действия"),
             ("/tasker", "Tasker"),
             ("/stations", "root Ястанции"),
             ("/btremote", "BT remote"),
             ("/ya_cookies", "Cookies"),
             ("/razdva", "Раз Два"),
-            ("/requests", "История голосовых запросов"),
+            ("/requests", "История"),
         ):
             assert f'href="{href}">{title}</a>' in page
     for href, page in pages.items():
@@ -765,8 +766,8 @@ def test_music_page_search_play_dashboard() -> None:
     ctx = _FakeCtx(provider=_FakeProvider(), players=[])
     ctx.rooms = {"Улица": "p1", "Гостиная": "p2"}
     page = asyncio.run(_server(ctx)._handle_music(_FakeRequest())).text
-    # вкладка в шапке и подзаголовок
-    assert 'href="/music"' in page and "Музыка" in page
+    # вкладка в шапке (переименована в «Дашборд HA») и подзаголовок
+    assert 'href="/music">Дашборд HA</a>' in page and "Музыка — поиск и включение" in page
     # селектор комнаты из ctx.rooms (escape) + три поля поиска
     assert '<option value="Улица">Улица</option>' in page
     assert '<option value="Гостиная">Гостиная</option>' in page
@@ -1088,9 +1089,9 @@ def main() -> None:
     for t in tests:
         t()
     print(
-        f"OK: {len(tests)} тестов (:8888 — 9 закладок: Настройки/Кнопки действия/"
-        "Tasker/root Ястанции/BT remote/Cookies/Раз Два/Таблица команд/"
-        "История голосовых запросов) прошли"
+        f"OK: {len(tests)} тестов (:8888 — 9 закладок: Настройки/Дашборд HA/Кнопки "
+        "действия/Раз Два/Cookies/Tasker/root Ястанции/BT remote/"
+        "Таблица команд/История) прошли"
     )
 
 
