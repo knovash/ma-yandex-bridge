@@ -1563,6 +1563,54 @@ def test_stations_wp_script_phrases_trimmed() -> None:
     )
 
 
+def test_stations_wp_commands_list_matches_script() -> None:
+    """ПРАВИЛО: меняем фичу (commandslistener.sh) — обновляем список команд
+    на странице /stations (WP_COMMANDS). Тест ловит расхождение в обе стороны:
+    каждое базовое слово кейзов dispatch() должно быть в списке на странице,
+    и каждый триггер из списка должен существовать в скрипте.
+    """
+    import re as _re
+
+    stations = _stations_module()
+    script = (BRIDGE / "station_features" / "wp" / "commandslistener.sh").read_text(
+        encoding="utf-8")
+    body = script.split("dispatch(){", 1)[1].split("\n}", 1)[0]
+    script_words = {
+        m.group(1).split()[0].lower().rstrip("*")
+        for m in _re.finditer(r'"([А-Яа-яA-Za-z][^"]*?)\*?"', body)
+    }
+    page_text = " ".join(
+        ph for _, phrases in stations.WP_COMMANDS for ph in phrases
+    ).lower()
+    missing_on_page = sorted(
+        w for w in script_words if w not in page_text
+    )
+    assert not missing_on_page, (
+        "в dispatch() есть триггеры, которых нет в WP_COMMANDS на /stations: "
+        + ", ".join(missing_on_page)
+    )
+    page_words = {
+        ph.split()[0].lower()
+        for _, phrases in stations.WP_COMMANDS for ph in phrases
+    }
+    missing_in_script = sorted(w for w in page_words if w not in script_words)
+    assert not missing_in_script, (
+        "WP_COMMANDS рекламирует триггеры, которых нет в dispatch(): "
+        + ", ".join(missing_in_script)
+    )
+    root = {"stations": [], "sshPassword": "1234", "yandexOui": []}
+    html = stations.render_page(
+        types.SimpleNamespace(
+            last_round_at="", last_scan_at="", last_scan_rows=[]),
+        root,
+    )
+    assert "Голосовые команды лок.команд" in html, "блок команд на /stations"
+    assert "выбери колонку" in html and "лимит" in html, "триггеры в блоке"
+    assert html.index("Голосовые команды лок.команд") < html.index("<table class='st'>"), (
+        "блок команд стоит после описания и ПЕРЕД таблицей станций"
+    )
+
+
 if __name__ == "__main__":
     main()
 
