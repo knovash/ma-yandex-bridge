@@ -7,13 +7,16 @@
 #   scripts/deploy_112.sh --no-restart # без рестарта
 #
 # Одна ssh-сессия: tar.gz стримится на хост, распаковка docker exec tar xzf.
-# ВАЖНО (правила владельца): запускать только по явному «да».
-# После рестарта проверять в docker logs маркеры: CONNECTED, PhraseServer :8888.
+# ПРАВИЛО ВЛАДЕЛЬЦА (17.12.2026): запускать ВСЕГДА после правок кода — явное
+# «да» больше не требуется. После рестарта проверять в docker logs маркеры:
+# CONNECTED, PhraseServer :8888.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
 HOST="${HOST:-192.168.1.112}"
-C="${CONTAINER:-app_d5369777_music_assistant}"
+# 17.12.2026: аддон обновился — контейнер теперь «music-assistant-server»
+# (прежнее имя app_d5369777_music_assistant); путь провайдера прежний.
+C="${CONTAINER:-music-assistant-server}"
 PASS="${PASS:-12345}"
 DEST="/app/venv/lib/python3.14/site-packages/music_assistant/providers/yandex_bridge"
 TS="$(date +%Y%m%d-%H%M%S)"
