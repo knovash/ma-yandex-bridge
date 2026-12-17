@@ -19,8 +19,10 @@ try:
     from . import timevol as timevol_mod
     from .config import (
         BUTTONS_UNSUPPORTED,
+        CONF_VOICE_VOLUME_STEP,
         channel_source,
         radio_order_key,
+        voice_volume_step,
     )
 except ImportError:  # standalone-загрузка модуля по файлу (tests, scripts/local_run.py)
     import ma_api  # type: ignore[no-redef]
@@ -31,8 +33,10 @@ except ImportError:  # standalone-загрузка модуля по файлу 
     try:
         from config import (  # type: ignore[no-redef]
             BUTTONS_UNSUPPORTED,
+            CONF_VOICE_VOLUME_STEP,
             channel_source,
             radio_order_key,
+            voice_volume_step,
         )
     except ImportError:  # пофайловая загрузка без sys.path на yandex_bridge
         import importlib.util
@@ -296,6 +300,17 @@ class MassBridgeContext(BridgeContext):
         """Последний сыгранный канал комнаты (после рестарта — 1)."""
         return self._last_channel.get(room, 1)
 
+    def voice_volume_step(self) -> int:
+        """Шаг громкости голосовых «громче/тише» из УДЯ (config провайдера).
+
+        Отдельно от BT-пульта (remote_volume_step): УДЯ присылает только
+        «направление» и дельту-подсказку, мост применяет свой шаг.
+        """
+        provider = getattr(self, "provider", None)
+        getter = getattr(provider, "get_config_value", None)
+        raw = getter(CONF_VOICE_VOLUME_STEP) if callable(getter) else None
+        return voice_volume_step(raw)
+
     def _player_by_id(self, player_id: str):
         """Player объект по id или None."""
         try:
@@ -386,7 +401,15 @@ class MassBridgeContext(BridgeContext):
                 if relative:
                     player = self._player_by_id(player_id)
                     cur = int(getattr(player, "volume_level", 0) or 0) if player else 0
-                    value = max(1, min(100, cur + int(value or 0)))
+                    # свой шаг вместо дельты Яндекса (кейс владельца 17.12:
+                    # «громче» = ±3 от УДЯ — слишком мелко; конфиг
+                    # voice_volume_step, дефолт 10, направление — по знаку value)
+                    delta = (1 if (value or 0) >= 0 else -1) * self.voice_volume_step()
+                    value = max(1, min(100, cur + delta))
+                    LOGGER.info(
+                        "volume %s: %s → %s (УДЯ relative, шаг %+d)",
+                        room, cur, value, delta,
+                    )
                 return await ma_api.volume_set(self.mass, player_id, int(value))
             if instance == "channel":
                 # включение воспроизведения каналом: пресет «Время-Громкость»

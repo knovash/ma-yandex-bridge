@@ -131,6 +131,8 @@ SKILL_ID_DEFAULT = "ec0f2607-aa1d-4a7c-82ea-92dc7d9cf1e6"
 # настройка на странице /btremote :8888 (phrases.py).
 CONF_REMOTE_VOLUME_STEP = "remote_volume_step"
 REMOTE_VOLUME_STEP_DEFAULT = 3
+CONF_VOICE_VOLUME_STEP = "voice_volume_step"
+VOICE_VOLUME_STEP_DEFAULT = 10
 
 # «Время-Громкость» (паритет Player.schedule sa_client): per-player ключ
 # timevol_<player_id> = строка «22:3,08:5» (час:громкость, пресеты по интервалам
@@ -205,6 +207,20 @@ def remote_volume_step(raw) -> int:
         step = int(str(raw).strip())
     except (TypeError, ValueError):
         return REMOTE_VOLUME_STEP_DEFAULT
+    return max(1, min(100, step))
+
+
+def voice_volume_step(raw) -> int:
+    """Шаг громкости голосовых «музыку громче/тише» из УДЯ: int 1..100.
+
+    УДЯ присылает только «направление» и дельту-подсказку (кейс владельца
+    17.12: «громче» = +3 — слишком мелко), мост применяет СВОЙ шаг.
+    «7»/7 → 7, мусор/пусто/None → VOICE_VOLUME_STEP_DEFAULT, вне 1..100 → кламп.
+    """
+    try:
+        step = int(str(raw).strip())
+    except (TypeError, ValueError):
+        return VOICE_VOLUME_STEP_DEFAULT
     return max(1, min(100, step))
 
 # адрес облака-релея (sa_server на amvera). Не меняется — пользователю не показывается.

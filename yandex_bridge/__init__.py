@@ -38,6 +38,7 @@ from .config import (
     CONF_PHRASES_PORT,
     CONF_RADIO_ORDER,
     CONF_REMOTE_VOLUME_STEP,
+    CONF_VOICE_VOLUME_STEP,
     CONF_ROOMS,
     CONF_SKILL_ID,
     CONF_STATIONS,
@@ -256,6 +257,17 @@ class YandexBridgeProvider(PluginProvider):
                     ":8888). Действует на плеер комнаты, в которой стоит колонка."
                 ),
                 default_value=3,
+            ),
+            ConfigEntry(
+                key=CONF_VOICE_VOLUME_STEP,
+                type=ConfigEntryType.INTEGER,
+                label="Шаг громкости голоса УДЯ",
+                description=(
+                    "Шаг для голосовых «музыку громче/тише» из УДЯ в % "
+                    "громкости: дельта Яндекса игнорируется, громкость "
+                    "меняется на этот шаг (дефолт 10). Один для всех плееров."
+                ),
+                default_value=10,
             ),
             # скрытые хранилища: поля в UI MA больше нет, но значения ещё
             # читаются get_config_value — оставляем записи с hidden=True
