@@ -164,6 +164,7 @@ PAGE_TITLE = "Music Assistant Yandex Bridge"
 # ряд закладок в шапке (как pageOuter java sa_client): Настройки = статус/настройки моста
 PAGE_TABS = (
     ("/", "Настройки"),
+    ("/music", "Музыка"),
     ("/settings_buttons", "Кнопки действия"),
     ("/razdva", "Раз Два"),
     ("/ya_cookies", "Cookies"),
@@ -229,6 +230,56 @@ BT_REMOTE_KEYS = (
     ("Search", "«Что играет» (голосовой ответ)"),
     ("1 … 9, 0", "Каналы №1…№10"),
 )
+
+
+# JS дашборда «Музыка» (/music): fetch /cmd — найденное сразу включается на
+# плеере выбранной комнаты (plain-строка, НЕ f-string: фигурные скобки JS).
+_MUSIC_JS = """
+<script>
+function musAction(kind) {
+  if (kind === 'fav') return 'favorite_name';
+  if (kind === 'radio') return 'radio_station';
+  return 'spotify_' + document.getElementById('m_type').value;
+}
+function musInput(kind) {
+  return document.getElementById(kind === 'spotify' ? 'm_spotify'
+         : kind === 'fav' ? 'm_fav' : 'm_radio');
+}
+async function musGo(kind) {
+  var room = document.getElementById('m_room').value;
+  var q = musInput(kind).value.trim();
+  var out = document.getElementById('m_out');
+  if (!q) { out.textContent = 'введите запрос'; return; }
+  try { localStorage.setItem('mus_room', room); } catch (e) {}
+  out.textContent = 'ищу «' + q + '» на «' + room + '» …';
+  try {
+    var r = await fetch('/cmd?action=' + musAction(kind) +
+                        '&room=' + encodeURIComponent(room) +
+                        '&value=' + encodeURIComponent(q));
+    var t = (await r.text()).trim();
+    out.textContent = t.indexOf('ERROR') === 0 ? '⚠ ' + t : '▶ ' + t;
+  } catch (e) {
+    out.textContent = '⚠ ошибка сети: ' + e;
+  }
+}
+(function () {
+  try {
+    var saved = localStorage.getItem('mus_room');
+    if (saved) {
+      var sel = document.getElementById('m_room');
+      for (var i = 0; i < sel.options.length; i++) {
+        if (sel.options[i].value === saved) { sel.selectedIndex = i; break; }
+      }
+    }
+  } catch (e) {}
+  [['m_spotify', 'spotify'], ['m_fav', 'fav'], ['m_radio', 'radio']].forEach(function (p) {
+    document.getElementById(p[0]).addEventListener('keydown', function (ev) {
+      if (ev.key === 'Enter') { ev.preventDefault(); musGo(p[1]); }
+    });
+  });
+})();
+</script>
+"""
 
 
 def _page_shell(active: str, subheader: str, inner: str) -> str:
@@ -313,6 +364,7 @@ class PhraseServer:
         app.router.add_get("/", self._handle_root)
         app.router.add_post("/factory_reset", self._handle_factory_reset)
         app.router.add_get("/command_table", self._handle_command_table)
+        app.router.add_get("/music", self._handle_music)
         app.router.add_get("/btremote", self._handle_btremote)
         app.router.add_get("/btreceiver", self._handle_btreceiver)
         app.router.add_post("/btremote", self._handle_btremote)
@@ -693,6 +745,62 @@ class PhraseServer:
         )
         return web.Response(
             text=_page_shell("/command_table", "Таблица команд", inner),
+            content_type="text/html",
+        )
+
+    async def _handle_music(self, request: web.Request) -> web.Response:
+        """GET /music — дашборд «Музыка» (для HA Webpage-карточки и телефона).
+
+        Селектор комнаты + три поиска (Spotify / Избранное / Радио); найденное
+        сразу включается на плеере выбранной комнаты — тот же публичный /cmd
+        контракт, что у рут-станций и навыка (spotify_*/favorite_name/
+        radio_station), ответ /cmd показывается в строке статуса."""
+        room_opts = "".join(
+            f'<option value="{html_mod.escape(room)}">{html_mod.escape(room)}</option>'
+            for room in sorted(self.ctx.rooms)
+        )
+        if not room_opts:
+            room_opts = '<option value="">— нет комнат (MA не подключен?) —</option>'
+        inner = (
+            "<style>"
+            ".mus-row{display:flex;align-items:center;gap:8px;margin:8px 0;flex-wrap:wrap}"
+            ".mus-lbl{width:140px;font-weight:bold;color:#444}"
+            ".mus-q{flex:1;min-width:180px;padding:6px 8px;"
+            "border:1px solid #bbb;border-radius:4px;font-size:14px}"
+            ".mus-out{margin-top:12px;padding:10px 12px;background:#f6f6f6;"
+            "border:1px solid #ddd;white-space:pre-wrap;min-height:1.2em;"
+            "font:13px/1.5 ui-monospace,monospace}"
+            ".mus-row select{padding:6px 8px;border:1px solid #bbb;"
+            "border-radius:4px;font-size:14px}"
+            "</style>"
+            "<fieldset><legend><b>Музыка — поиск и включение</b></legend>"
+            '<p style="margin:4px 0 12px"><small>Найденное включается сразу на '
+            "плеере выбранной комнаты (плеер комнаты — «Комнаты УДЯ» на "
+            '<a href="/">Настройках</a> или голосом «выбери колонку Y»). '
+            "Enter в поле = кнопка. Последняя комната запоминается.</small></p>"
+            '<div class="mus-row"><span class="mus-lbl">Колонка/комната</span>'
+            f'<select id="m_room">{room_opts}</select></div>'
+            '<div class="mus-row"><span class="mus-lbl">Spotify</span>'
+            '<select id="m_type">'
+            '<option value="artist">артист</option>'
+            '<option value="track">трек</option>'
+            '<option value="album">альбом</option>'
+            '<option value="playlist">плейлист</option>'
+            "</select>"
+            '<input id="m_spotify" class="mus-q" placeholder="например: kraftwerk">'
+            "<button class='btn-s' onclick=\"musGo('spotify')\">Найти и включить</button></div>"
+            '<div class="mus-row"><span class="mus-lbl">Избранное</span>'
+            '<input id="m_fav" class="mus-q" placeholder="например: deep space">'
+            "<button class='btn-s' onclick=\"musGo('fav')\">Найти и включить</button></div>"
+            '<div class="mus-row"><span class="mus-lbl">Радио</span>'
+            '<input id="m_radio" class="mus-q" placeholder="например: европа плюс">'
+            "<button class='btn-s' onclick=\"musGo('radio')\">Найти и включить</button></div>"
+            '<div id="m_out" class="mus-out">&nbsp;</div>'
+            + _MUSIC_JS
+            + "</fieldset>"
+        )
+        return web.Response(
+            text=_page_shell("/music", "Музыка — поиск и включение", inner),
             content_type="text/html",
         )
 

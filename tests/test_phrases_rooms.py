@@ -752,6 +752,30 @@ def test_buttons_page_live_toggles() -> None:
     assert "> Что играет</label>" in page2
 
 
+def test_music_page_search_play_dashboard() -> None:
+    """GET /music — дашборд «Музыка» (для HA Webpage-карточки): селектор
+    комнаты из ctx.rooms + три поиска (Spotify/Избранное/Радио); JS шлёт
+    /cmd spotify_*/favorite_name/radio_station — найденное сразу играет
+    на выбранной колонке, ответ /cmd виден в строке статуса."""
+    ctx = _FakeCtx(provider=_FakeProvider(), players=[])
+    ctx.rooms = {"Улица": "p1", "Гостиная": "p2"}
+    page = asyncio.run(_server(ctx)._handle_music(_FakeRequest())).text
+    # вкладка в шапке и подзаголовок
+    assert 'href="/music"' in page and "Музыка" in page
+    # селектор комнаты из ctx.rooms (escape) + три поля поиска
+    assert '<option value="Улица">Улица</option>' in page
+    assert '<option value="Гостиная">Гостиная</option>' in page
+    for fragment in (
+        'id="m_room"', 'id="m_spotify"', 'id="m_fav"', 'id="m_radio"',
+        'id="m_type"', "favorite_name", "radio_station",
+        "'spotify_' + document.getElementById('m_type').value",
+        "encodeURIComponent", "localStorage",
+    ):
+        assert fragment in page, fragment
+    # тип спотифай-поиска приходит из селектора (артист/трек/альбом/плейлист)
+    assert "value=\"artist\"" in page and "value=\"playlist\"" in page
+
+
 def test_command_table_page_matches_excel() -> None:
     """GET /command_table — таблица 1:1 как comparison_commands.xlsx: те же
     колонки (5, без «Вызов в MA»), тот же порядок строк, примеры фраз

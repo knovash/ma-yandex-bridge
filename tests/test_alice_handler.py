@@ -30,6 +30,8 @@ def _load(name: str):
 
 
 ma_api = _load("ma_api")
+# ретрай пустого поиска (Spotify Rate Limiter) — в тестах без реальной паузы
+ma_api._SEARCH_RETRY_PAUSE_S = 0.01
 device_ids = _load("device_ids")
 context = _load("context")
 alice_handler = _load("alice_handler")
