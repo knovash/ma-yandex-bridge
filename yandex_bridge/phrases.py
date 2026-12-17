@@ -365,6 +365,7 @@ class PhraseServer:
         app.router.add_post("/factory_reset", self._handle_factory_reset)
         app.router.add_get("/command_table", self._handle_command_table)
         app.router.add_get("/music", self._handle_music)
+        app.router.add_get("/rooms.json", self._handle_rooms)
         app.router.add_get("/btremote", self._handle_btremote)
         app.router.add_get("/btreceiver", self._handle_btreceiver)
         app.router.add_post("/btremote", self._handle_btremote)
@@ -803,6 +804,18 @@ class PhraseServer:
             text=_page_shell("/music", "Музыка — поиск и включение", inner),
             content_type="text/html",
         )
+
+    async def _handle_rooms(self, request: web.Request) -> web.Response:
+        """GET /rooms.json — источник выпадающего списка «Плеер / комната»
+        для HA-дашборда «Музыка»: rooms = привязки «Комнаты УДЯ» (тот же
+        список, что у /cmd и навыка), players = имена всех плееров MA
+        (мост принимает их в room= через фолбэк _player_ref)."""
+        rooms = sorted(self.ctx.rooms)
+        players = sorted({
+            (getattr(p, "name", "") or "").strip()
+            for p in _all_players(self.ctx)
+        } - {""})
+        return web.json_response({"rooms": rooms, "players": players})
 
     async def _handle_btremote(self, request: web.Request) -> web.Response:
         """GET/POST /btremote — раскладка кнопок BT-пультов рутованных станций

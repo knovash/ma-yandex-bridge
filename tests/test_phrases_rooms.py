@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import asyncio
 import importlib.util
+import json
 import sys
 import types
 from pathlib import Path
@@ -774,6 +775,20 @@ def test_music_page_search_play_dashboard() -> None:
         assert fragment in page, fragment
     # тип спотифай-поиска приходит из селектора (артист/трек/альбом/плейлист)
     assert "value=\"artist\"" in page and "value=\"playlist\"" in page
+
+
+def test_rooms_json_for_ha_select() -> None:
+    """GET /rooms.json — источник выпадающего списка «Плеер / комната»
+    HA-дашборда «Музыка»: rooms из привязок ctx.rooms, players — имена
+    всех плееров MA (обе категории мост принимает в room=)."""
+    ctx = _FakeCtx(provider=_FakeProvider())
+    ctx.rooms = {"Улица": "p2", "Гостиная": "p1"}
+    srv = _server(ctx)
+    srv.ctx.mass.players = _FakePlayers([_FakePlayer("p1", "HomePod1")])
+    resp = asyncio.run(srv._handle_rooms(_FakeRequest()))
+    data = json.loads(resp.text)
+    assert data["rooms"] == ["Гостиная", "Улица"]
+    assert data["players"] == ["HomePod1"]
 
 
 def test_command_table_page_matches_excel() -> None:
