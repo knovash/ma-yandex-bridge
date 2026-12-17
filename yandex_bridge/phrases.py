@@ -47,6 +47,7 @@ import json
 import logging
 import re
 import socket
+import struct
 import time
 import uuid
 from pathlib import Path
@@ -279,8 +280,54 @@ async function musGo(kind) {
     });
   });
 })();
+async function musMdns() {
+  var out = document.getElementById('m_out');
+  out.textContent = 'mDNS-опрос плееров (_airplay/_raop)…';
+  try {
+    var r = await fetch('/music_mdns_wakeup', {method: 'POST'});
+    var j = await r.json();
+    out.textContent = (j.ok ? '✔ ' : '⚠ ') + (j.result || j.error || '');
+  } catch (e) {
+    out.textContent = '⚠ ' + e;
+  }
+}
 </script>
 """
+
+
+def _mdns_query_packet(names: list[str]) -> bytes:
+    """Собрать mDNS-запрос (PTR, IN) для списка имён — ответ придёт мультикастом."""
+    pkt = struct.pack(">HHHHHH", 0, 0, 0, len(names), 0, 0)
+    for name in names:
+        for label in name.split("."):
+            raw = label.encode()
+            pkt += bytes([len(raw)]) + raw
+        pkt += b"\x00" + struct.pack(">HH", 12, 1)
+    return pkt
+
+
+async def _mdns_wakeup_burst() -> str:
+    """Разбудить AirPlay-плееры: 4 mDNS-опроса _airplay/_raop с шагом 1 с.
+
+    После старта MA часть mDNS-событий теряется (DiscoveryController ещё
+    не готов — «DiscoveryController is not initialized» в логе), и
+    HomePod-ы появляются только на следующих спонтанных анонсах (минуты).
+    Опрос из любого процесса хоста (MA в network=host) заставляет
+    устройства ответить мультикастом, который уже работающий MA слышит
+    и регистрирует плееры за секунды.
+    """
+    pkt = _mdns_query_packet(["_airplay._tcp.local", "_raop._tcp.local"])
+    sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+    sent = 0
+    try:
+        for _ in range(4):
+            sock.sendto(pkt, ("224.0.0.251", 5353))
+            sent += 1
+            await asyncio.sleep(1)
+    finally:
+        sock.close()
+    return f"отправлено {sent} mDNS-опросов (_airplay/_raop) на 224.0.0.251:5353"
 
 
 _MUSIC_HA_DEFAULTS = {
@@ -549,6 +596,7 @@ class PhraseServer:
         app.router.add_get("/rooms.json", self._handle_rooms)
         app.router.add_post("/music_ha_unpack", self._handle_music_ha_unpack)
         app.router.add_post("/music_ha_dashboard", self._handle_music_ha_dashboard)
+        app.router.add_post("/music_mdns_wakeup", self._handle_music_mdns_wakeup)
         app.router.add_get("/btremote", self._handle_btremote)
         app.router.add_get("/btreceiver", self._handle_btreceiver)
         app.router.add_post("/btremote", self._handle_btremote)
@@ -581,13 +629,43 @@ class PhraseServer:
             await self.stop()
             return False
         LOGGER.info("PhraseServer: слушаю http://0.0.0.0:%s/cmd", self.port)
+        # mDNS-будильник: после старта MA mDNS-события теряются
+        # (DiscoveryController ещё не готов) — опрос из моста заставляет
+        # AirPlay-плееры (HomePod-ы) объявиться, когда MA уже готов их слушать
+        self._mdns_task = asyncio.get_running_loop().create_task(self._mdns_wake_loop(18))
         return True
+
+    async def _mdns_wake_loop(self, cycles: int = 18) -> str:
+        """mDNS-опрос каждые 10 с, пока не появятся HomePod-ы (AirPlay).
+
+        Циклы ~10 с: HomePod-ы после тишины отвечают не сразу — нужен
+        свежий запрос, когда их Wi-Fi-стек проснулся.
+        """
+        try:
+            for i in range(cycles):
+                await _mdns_wakeup_burst()
+                await asyncio.sleep(10)
+                names = [p.name for p in _all_players(self.ctx)]
+                homepods = [n for n in names if n.lower().startswith("homepod")]
+                if homepods:
+                    msg = f"плееры появились после {i + 1} опросов: {', '.join(names)}"
+                    LOGGER.info("mDNS wake loop: %s", msg)
+                    return msg
+            msg = f"HomePod-ы не появились за {cycles} опросов; плееры: {', '.join(p.name or '' for p in _all_players(self.ctx)) or 'нет'}"
+            LOGGER.info("mDNS wake loop: %s", msg)
+            return msg
+        except Exception as exc:  # noqa: BLE001 — опрос не роняет сервер
+            LOGGER.warning("mDNS wake loop failed: %s", exc)
+            return f"ошибка mDNS-опроса: {exc}"
 
     async def stop(self) -> None:
         """Остановить HTTP-сервер (restарт провайдера / выгрузка MA)."""
         for task in list(self._auth_tasks):
             task.cancel()
         self._auth_tasks.clear()
+        task = getattr(self, "_mdns_task", None)
+        if task is not None and not task.done():
+            task.cancel()
         if self.stations_mgr is not None:
             self.stations_mgr.stop()
             self.stations_mgr = None
@@ -979,7 +1057,9 @@ class PhraseServer:
             '<div class="mus-row"><span class="mus-lbl">Радио</span>'
             '<input id="m_radio" class="mus-q" placeholder="например: европа плюс">'
             "<button class='btn-s' onclick=\"musGo('radio')\">Найти и включить</button></div>"
-            '<div id="m_out" class="mus-out">&nbsp;</div>'
+            '<div class="mus-row"><button type="button" class="btn-s" onclick="musMdns()">Разбудить плееры (mDNS-опрос)</button>'
+        '<span style="color:#888;align-self:center">— если после рестарта MA плееры долго не появляются</span></div>'
+        '<div id="m_out" class="mus-out">&nbsp;</div>'
             + _MUSIC_JS
             + "</fieldset>"
         )
@@ -1029,6 +1109,12 @@ class PhraseServer:
         )
         ok = "UNPACK_OK" in out
         return web.json_response({"ok": ok, "result": out.strip()[-400:]})
+
+    async def _handle_music_mdns_wakeup(self, request: web.Request) -> web.Response:
+        """POST /music_mdns_wakeup — разбудить AirPlay-плееры (mDNS-опрос)."""
+        result = await self._mdns_wake_loop(9)
+        LOGGER.info("music mdns wakeup: %s", result)
+        return web.json_response({"ok": True, "result": result})
 
     async def _handle_music_ha_dashboard(self, request: web.Request) -> web.Response:
         """POST /music_ha_dashboard — шаг 2: dashboards/music.yaml +

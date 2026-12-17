@@ -117,3 +117,13 @@ input_text.music_artist / input_button.music_go + rest_command + rest
 интеграции эти сущности/автоматизация не используются и могут быть
 удалены из конфигов HA (сущности select.player/text.artist/button.play/
 sensor.now_playing создаются интеграцией ma_music).
+
+## Ускорение появления плееров после рестарта MA
+
+После рестарта MA часть mDNS-событий теряется (в логе MA:
+«DiscoveryController is not initialized»), и AirPlay-плееры (HomePod-ы)
+появляются только через ~5 минут — на спонтанных анонсах. Мост решает это
+автоматически: после поднятия PhraseServer он каждые ~10 с рассылает
+mDNS-опросы `_airplay._tcp`/`_raop._tcp` (MA в network=host слышит
+ответы мультикастом и регистрирует плееры за 10–15 с; цикл до 3 мин).
+На странице /music есть и ручная кнопка «Разбудить плееры (mDNS-опрос)».
