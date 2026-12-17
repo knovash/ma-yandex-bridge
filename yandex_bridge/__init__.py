@@ -39,6 +39,7 @@ from .config import (
     CONF_RADIO_ORDER,
     CONF_REMOTE_VOLUME_STEP,
     CONF_VOICE_VOLUME_STEP,
+    CONF_VOICE_VOLUME_USE_STEP,
     CONF_ROOMS,
     CONF_SKILL_ID,
     CONF_STATIONS,
@@ -259,13 +260,23 @@ class YandexBridgeProvider(PluginProvider):
                 default_value=3,
             ),
             ConfigEntry(
+                key=CONF_VOICE_VOLUME_USE_STEP,
+                type=ConfigEntryType.BOOLEAN,
+                label="Свой шаг громкости (голос УДЯ)",
+                description=(
+                    "ВКЛ — голосовые «музыку громче/тише» меняют громкость на "
+                    "фиксированный шаг ниже (дефолт 10). ВЫКЛ — использовать "
+                    "значение, как прислал Яндекс (дельта из запроса)."
+                ),
+                default_value=False,
+            ),
+            ConfigEntry(
                 key=CONF_VOICE_VOLUME_STEP,
                 type=ConfigEntryType.INTEGER,
-                label="Шаг громкости голоса УДЯ",
+                label="Шаг громкости голоса УДЯ (%)",
                 description=(
-                    "Шаг для голосовых «музыку громче/тише» из УДЯ в % "
-                    "громкости: дельта Яндекса игнорируется, громкость "
-                    "меняется на этот шаг (дефолт 10). Один для всех плееров."
+                    "Применяется только при включённом тогле «Свой шаг "
+                    "громкости» выше. Дефолт 10."
                 ),
                 default_value=10,
             ),

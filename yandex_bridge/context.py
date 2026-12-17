@@ -20,9 +20,11 @@ try:
     from .config import (
         BUTTONS_UNSUPPORTED,
         CONF_VOICE_VOLUME_STEP,
+        CONF_VOICE_VOLUME_USE_STEP,
         channel_source,
         radio_order_key,
         voice_volume_step,
+        voice_volume_use_step,
     )
 except ImportError:  # standalone-загрузка модуля по файлу (tests, scripts/local_run.py)
     import ma_api  # type: ignore[no-redef]
@@ -34,9 +36,11 @@ except ImportError:  # standalone-загрузка модуля по файлу 
         from config import (  # type: ignore[no-redef]
             BUTTONS_UNSUPPORTED,
             CONF_VOICE_VOLUME_STEP,
+            CONF_VOICE_VOLUME_USE_STEP,
             channel_source,
             radio_order_key,
             voice_volume_step,
+            voice_volume_use_step,
         )
     except ImportError:  # пофайловая загрузка без sys.path на yandex_bridge
         import importlib.util
@@ -311,6 +315,16 @@ class MassBridgeContext(BridgeContext):
         raw = getter(CONF_VOICE_VOLUME_STEP) if callable(getter) else None
         return voice_volume_step(raw)
 
+    def voice_volume_use_step(self) -> bool:
+        """Тогл «свой шаг громкости» (config провайдера).
+
+        ВКЛ — применять voice_volume_step; ВЫКЛ — дельта как из УДЯ.
+        """
+        provider = getattr(self, "provider", None)
+        getter = getattr(provider, "get_config_value", None)
+        raw = getter(CONF_VOICE_VOLUME_USE_STEP) if callable(getter) else None
+        return voice_volume_use_step(raw)
+
     def _player_by_id(self, player_id: str):
         """Player объект по id или None."""
         try:
@@ -401,15 +415,23 @@ class MassBridgeContext(BridgeContext):
                 if relative:
                     player = self._player_by_id(player_id)
                     cur = int(getattr(player, "volume_level", 0) or 0) if player else 0
-                    # свой шаг вместо дельты Яндекса (кейс владельца 17.12:
-                    # «громче» = ±3 от УДЯ — слишком мелко; конфиг
-                    # voice_volume_step, дефолт 10, направление — по знаку value)
-                    delta = (1 if (value or 0) >= 0 else -1) * self.voice_volume_step()
-                    value = max(1, min(100, cur + delta))
-                    LOGGER.info(
-                        "volume %s: %s → %s (УДЯ relative, шаг %+d)",
-                        room, cur, value, delta,
-                    )
+                    direction = 1 if (value or 0) >= 0 else -1
+                    if self.voice_volume_use_step():
+                        # свой шаг вместо дельты Яндекса (кейс владельца 17.12:
+                        # «громче» = ±3 от УДЯ — слишком мелко; тогл + шаг в
+                        # настройках провайдера, дефолт 10)
+                        delta = direction * self.voice_volume_step()
+                        value = max(1, min(100, cur + delta))
+                        LOGGER.info(
+                            "volume %s: %s → %s (УДЯ relative, свой шаг %+d)",
+                            room, cur, value, delta,
+                        )
+                    else:
+                        value = max(1, min(100, cur + int(value or 0)))
+                        LOGGER.info(
+                            "volume %s: %s → %s (УДЯ relative, дельта Яндекса %+d)",
+                            room, cur, value, int(value or 0),
+                        )
                 return await ma_api.volume_set(self.mass, player_id, int(value))
             if instance == "channel":
                 # включение воспроизведения каналом: пресет «Время-Громкость»

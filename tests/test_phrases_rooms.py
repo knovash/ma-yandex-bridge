@@ -568,9 +568,9 @@ def test_provider_buttons_enabled_default_and_set() -> None:
 
 
 def test_config_entries_match_bridge_layout() -> None:
-    """Layout entries bridge-версии: 10 записей — 5 видимых (Settings-ссылка на
-    мост, Каналы, Шаг громкости bt пультов, Шаг громкости голоса УДЯ,
-    список плееров) + 5 hidden
+    """Layout entries bridge-версии: 11 записей — 6 видимых (Settings-ссылка на
+    мост, Каналы, Шаг громкости bt пультов, Тогл «свой шаг» голоса УДЯ, Шаг
+    голоса УДЯ, список плееров) + 5 hidden
     (cloud_token/yandex_uid/phrases_port/radio_order/rooms).
     buttons/buttons_<pid>/room_<pid>/ma_hidden — RAW-ключи БЕЗ entry (правило
     CLINE.md 2026-12-11: RAW читаются get_raw_provider_config_value и без
@@ -580,10 +580,10 @@ def test_config_entries_match_bridge_layout() -> None:
     by_key = {e.key: e for e in entries}
     assert set(by_key) == {
         "bridge_settings_link", "channel_source", "remote_volume_step",
-        "voice_volume_step",
+        "voice_volume_use_step", "voice_volume_step",
         "bridge_players_list",
         "cloud_token", "yandex_uid", "phrases_port", "radio_order", "rooms",
-    }, "итоговый layout 10 entries (5 видимых + 5 hidden)"
+    }, "итоговый layout 11 entries (6 видимых + 5 hidden)"
     assert "buttons" not in by_key and "buttons_ap1" not in by_key, (
         "кнопки — RAW-ключи, ConfigEntry им не нужен"
     )
@@ -593,7 +593,7 @@ def test_config_entries_match_bridge_layout() -> None:
     for key in ("cloud_token", "yandex_uid", "phrases_port", "radio_order", "rooms"):
         assert by_key[key].hidden is True, f"{key} обязан быть hidden=True"
     for key in ("bridge_settings_link", "channel_source", "remote_volume_step",
-                "voice_volume_step", "bridge_players_list"):
+                "voice_volume_use_step", "voice_volume_step", "bridge_players_list"):
         assert not getattr(by_key[key], "hidden", False), f"{key} — видимый"
 
 
