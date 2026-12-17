@@ -1290,6 +1290,9 @@ class PhraseServer:
             form = await request.post()
             op = str(form.get("op") or "").strip()
             ip = str(form.get("ip") or "").strip()
+            # адрес моста из запроса пользователя (репойнт станций должен
+            # идти на тот же адрес, по которому он сам открывает мост)
+            mgr.last_request_host = str(request.host or "").split(":")[0]
             try:
                 out_text = await self._stations_op(
                     mgr, op, ip, form,
@@ -1325,6 +1328,8 @@ class PhraseServer:
             return await mgr.remove_station(ip)
         if op == "updall":
             return await mgr.run_round("")
+        if op == "udja":
+            return await mgr.udja_debug()
         if op == "upd":
             return await mgr.run_round(ip)
         if op == "btconn":

@@ -1335,6 +1335,213 @@ def test_stations_op_inst_dispatch() -> None:
     )
 
 
+# --- btPlayer (рулит плеером) / add_station ---------------------------------
+
+
+def _stations_module():
+    return _load("stations", BRIDGE / "stations.py")
+
+
+def test_stations_btplayer_room_not_player() -> None:
+    """«рулит плеером» — только плеер из привязки комната→плеер.
+
+    bt.conf default хранит КОМНАТУ УДЯ (пишет room_sync), поэтому значение
+    из bt.conf в поле плеера попадать не должно (кейс .115: при пустой
+    привязке показывалось «рулит плеером: Гостиная» — комната вместо плеера).
+    """
+    stations = _stations_module()
+    root = stations.parse_stations_root('{"stations": [], "sshPassword": "1234"}')
+    st = dict(stations.EMPTY_STATION, ip="192.168.1.115")
+    res = (
+        "MAC=b8:87:6e:2b:d4:b4\nSERIAL=SN115\nROOM=Гостиная\nWP_INST=1\nWP_RUN=1\n"
+        "BT_CONF=server 1.2.3.4:8888|default Гостиная|\n"
+    )
+    # без привязки комната→плеер поле пустое — и НЕ комната из bt.conf
+    stations.set_context(types.SimpleNamespace(rooms={}, mass=None))
+    stations.apply_status_sync(root, st, res, None)
+    assert st["btPlayer"] == "", (
+        "комната из bt.conf (default Гостиная) не должна попадать в «рулит плеером»"
+    )
+    # с привязкой комната→плеер — имя плеера комнаты
+    mass = types.SimpleNamespace(players=types.SimpleNamespace(
+        get_player=lambda pid: types.SimpleNamespace(name="HomePod1")))
+    stations.set_context(types.SimpleNamespace(rooms={"Гостиная": "p1"}, mass=mass))
+    stations.apply_status_sync(root, st, res, None)
+    assert st["btPlayer"] == "HomePod1", "в «рулит плеером» — плеер комнаты"
+
+
+def test_stations_add_station_probes_and_names() -> None:
+    """add_station: сразу опрос статуса + имя/комната из УДЯ — строка без
+    «анонима» до «обновить всё»; повторное добавление — не дубликат."""
+    stations = _stations_module()
+
+    class _Prov:
+        def __init__(self) -> None:
+            self.raw = json.dumps({"stations": [], "sshPassword": "1234"})
+
+        def stations_raw(self) -> str:
+            return self.raw
+
+        async def set_stations_root(self, raw: str) -> None:
+            self.raw = raw
+
+        def get_config_value(self, key: str) -> str:
+            return "tok" if key == "cloud_token" else ""
+
+    provider = _Prov()
+    ctx = types.SimpleNamespace(provider=provider, rooms={}, mass=None)
+    stations.set_context(ctx)
+    mgr = stations.StationsManager(ctx)
+    mgr.last_scan_rooted = ["192.168.1.115"]
+    status = (
+        "MAC=b8:87:6e:2b:d4:b4\nSERIAL=SN115\nROOM=Гостиная\nWP_INST=1\nWP_RUN=1\n"
+        "BT_CONF=server 1.2.3.4:8888|default Гостиная|\n"
+    )
+
+    async def fake_ssh_run(ip, port, password, script, timeout=35):
+        return status
+
+    async def fake_yinfo(token):
+        assert token == "tok", "матч по УДЯ идёт с OAuth-токеном облака (CONF_CLOUD_TOKEN)"
+        return {
+            "devices": [
+                {"name": "Гостиная", "room": "r1",
+                 "quasar_info": {"device_id": "SN115"}},
+            ],
+            "rooms": [{"id": "r1", "name": "Гостиная"}],
+        }
+
+    orig = (stations.ssh_run, stations.fetch_yandex_info)
+    stations.ssh_run = fake_ssh_run
+    stations.fetch_yandex_info = fake_yinfo
+    try:
+        out = asyncio.run(mgr.add_station("192.168.1.115"))
+    finally:
+        (stations.ssh_run, stations.fetch_yandex_info) = orig
+    assert "Гостиная" in out, "имя станции подтянуто сразу при добавлении"
+    st = stations.find_by_ip(
+        json.loads(provider.raw)["stations"], "192.168.1.115")
+    assert st is not None and st["name"] == "Гостиная" and st["room"] == "Гостиная"
+    assert st["services"]["wp"]["inst"] is True, "фичи с станции прочитаны при добавлении"
+    out2 = asyncio.run(mgr.add_station("192.168.1.115"))
+    assert "Новых станций нет" in out2, "повторное добавление не создаёт дубликат"
+
+
+# --- диагностика УДЯ (op=udja) -----------------------------------------------
+
+
+def test_stations_udja_debug_reports_missing() -> None:
+    """Диагностика УДЯ: матч по серийнику виден построчно; серийники вне УДЯ
+    помечены явно; quasar-устройства УДЯ вне списка станций перечислены."""
+    stations = _stations_module()
+    root = {"stations": [
+        dict(stations.EMPTY_STATION, ip="192.168.1.115",
+             name="Гостиная", serial="SN115"),
+        dict(stations.EMPTY_STATION, ip="192.168.1.117",
+             name="Спальня", serial="SN117"),
+    ], "sshPassword": "1234"}
+
+    class _Prov:
+        def stations_raw(self) -> str:
+            return json.dumps(root)
+
+        async def set_stations_root(self, raw: str) -> None:
+            pass
+
+        def get_config_value(self, key: str) -> str:
+            return "tok" if key == "cloud_token" else ""
+
+    ctx = types.SimpleNamespace(provider=_Prov(), rooms={}, mass=None)
+    stations.set_context(ctx)
+    mgr = stations.StationsManager(ctx)
+
+    async def fake_yinfo(token):
+        return {
+            "devices": [
+                {"name": "Гостиная", "room": "r1",
+                 "quasar_info": {"device_id": "SN115"}},
+                {"name": "Кухня-гость", "room": "r2",
+                 "quasar_info": {"device_id": "OTHER1"}},
+            ],
+            "rooms": [{"id": "r1", "name": "Гостиная"},
+                      {"id": "r2", "name": "Кухня"}],
+        }
+
+    orig = stations.fetch_yandex_info
+    stations.fetch_yandex_info = fake_yinfo
+    try:
+        out = asyncio.run(mgr.udja_debug())
+    finally:
+        stations.fetch_yandex_info = orig
+    assert "УДЯ: «Гостиная», комната «Гостиная»" in out, "матч .115 по серийнику"
+    assert "В УДЯ НЕ НАЙДЕН" in out, "серийник .117 вне УДЯ помечен явно"
+    assert "вне списка станций" in out and "Кухня-гость" in out, (
+        "чужие quasar-устройства УДЯ перечислены отдельным блоком"
+    )
+
+
+def test_stations_op_udja_dispatch() -> None:
+    """op=udja → mgr.udja_debug() (кнопка «диагностика УДЯ» на /stations)."""
+    provider = _FakeProviderForPages()
+    calls: list[str] = []
+
+    async def fake_udja() -> str:
+        calls.append("udja")
+        return "УДЯ: устройств 1"
+
+    mgr = types.SimpleNamespace(
+        last_round_at="", last_scan_at="", last_scan_rows=[],
+        udja_debug=fake_udja,
+    )
+    srv = _server(_FakeCtx(provider=provider, players=[]))
+    srv.stations_mgr = mgr
+
+    class _Prov(_FakeProviderForPages):
+        def stations_raw(self) -> str:
+            return json.dumps({"stations": [], "sshPassword": "1234"})
+
+    srv.ctx.provider = _Prov()
+    asyncio.run(srv._handle_stations(
+        _FakeRequest({"op": "udja"}, method="POST")))
+    assert calls == ["udja"], "op=udja диспетчерится в udja_debug()"
+
+
+def test_stations_server_ip_prefers_request_host() -> None:
+    """_server_ip: адрес из запроса пользователя ПЕРВЫЙ (кнопки /stations
+    ходят на статический .112); base_url (старый DHCP .123) и UDP-проба
+    его не перебивают."""
+    stations = _stations_module()
+    streams = types.SimpleNamespace(base_url="http://192.168.1.123:8888")
+    ctx = types.SimpleNamespace(mass=types.SimpleNamespace(streams=streams), provider=None)
+    stations.set_context(ctx)
+    mgr = stations.StationsManager(ctx)
+
+    async def fake_local():
+        return "192.168.1.123"
+
+    orig = stations.local_ip
+    stations.local_ip = fake_local
+    try:
+        mgr.last_request_host = "192.168.1.112"
+        assert asyncio.run(mgr._server_ip()) == "192.168.1.112", (
+            "request host сильнее base_url (.123)"
+        )
+        mgr.last_request_host = ""
+        assert asyncio.run(mgr._server_ip()) == "192.168.1.123", (
+            "без request host — base_url"
+        )
+        streams.base_url = ""
+        assert asyncio.run(mgr._server_ip()) == "192.168.1.123", (
+            "без request host и base_url — UDP-проба"
+        )
+        mgr.last_request_host = "127.0.0.1"
+        assert asyncio.run(mgr._server_ip()) == "192.168.1.123", (
+            "loopback request host игнорируется"
+        )
+    finally:
+        stations.local_ip = orig
+
+
 if __name__ == "__main__":
     main()
 

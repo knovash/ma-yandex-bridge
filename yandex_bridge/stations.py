@@ -33,9 +33,9 @@ from pathlib import Path
 import aiohttp
 
 try:
-    from .config import CONF_STATIONS
+    from .config import CONF_CLOUD_TOKEN, CONF_STATIONS
 except ImportError:  # standalone-загрузка модуля по файлу (tests, scripts)
-    from config import CONF_STATIONS  # type: ignore[no-redef]
+    from config import CONF_CLOUD_TOKEN, CONF_STATIONS  # type: ignore[no-redef]
 
 LOGGER = logging.getLogger(__name__)
 
@@ -557,29 +557,6 @@ def parse_kv(res: str) -> dict[str, str]:
     return kv
 
 
-def parse_bt_player(conf: str) -> str:
-    """Пульты рулят плеером: строки bt.conf «uniq|default <плеер…> <комната>»."""
-    if not (conf or "").strip():
-        return ""
-    out: list[str] = []
-    default = ""
-    for line in (conf or "").split("|"):
-        words = line.strip().split()
-        if len(words) < 2:
-            continue
-        uniq = bool(MAC_RE.match(words[0]))
-        is_def = words[0] == "default"
-        if not uniq and not is_def:
-            continue
-        player = " ".join(words[1:-1]) if len(words) >= 3 else words[1]
-        if uniq:
-            if player not in out:
-                out.append(player)
-        elif not default:
-            default = player
-    return ", ".join(out) if out else default
-
-
 def remotes_of(st: dict) -> dict[str, str]:
     """Пульты станции: MAC (lower) → имя (бонды + uniq-строки bt.conf)."""
     out: dict[str, str] = {}
@@ -613,13 +590,19 @@ def is_yandex_mac(mac: str, root: dict) -> bool:
     return mac[:8].upper() in root.get("yandexOui") or []
 
 
-def session_token(raw_cookies: str) -> str:
-    """Session_id из строки кук (config.yandexToken java — то же значение)."""
-    for part in (raw_cookies or "").split(";"):
-        k, _, v = part.strip().partition("=")
-        if k.strip() == "Session_id":
-            return v.strip()
-    return ""
+def cloud_token(provider) -> str:
+    """OAuth-токен облака (CONF_CLOUD_TOKEN, как на «Настройках») для api.iot.yandex.net.
+
+    НЕ Session_id из кук: iot api принимает OAuth Bearer — кука Session_id
+    давала HTTP 401 на каждый «обновить всё» (имена/комнаты УДЯ не подтягивались).
+    """
+    getter = getattr(provider, "get_config_value", None)
+    if not callable(getter):
+        return ""
+    try:
+        return str(getter(CONF_CLOUD_TOKEN) or "").strip()
+    except Exception:  # noqa: BLE001 — нет токена = нет матчинга, станции не трогаем
+        return ""
 
 
 async def fetch_yandex_info(token: str) -> dict | None:
@@ -749,12 +732,11 @@ def apply_status_sync(root: dict, st: dict, res: str, yinfo: dict | None) -> str
     st["btRemotes"] = kv.get("BT_REMOTES", "0")
     st["btBonds"] = kv.get("BT_BONDS", "")
     st["btConf"] = kv.get("BT_CONF", "")
-    bt_player = parse_bt_player(kv.get("BT_CONF", ""))
-    if bt_player:
-        st["btPlayer"] = bt_player
-    # ПРАВИЛО ВЛАДЕЛЬЦА: пульт лайта рулит LMS-плеером его КОМНАТЫ (привязка
-    # комнаты к плееру — конфиг провайдера); комната может переехать — плеер
-    # меняется вместе с комнатой УДЯ, а не «прицепом» из bt.conf.
+    # «рулит плеером» — ТОЛЬКО реальный плеер из привязки комната→плеер.
+    # bt.conf default теперь хранит КОМНАТУ УДЯ (пишет room_sync), поэтому
+    # парсить его в плеер нельзя — иначе в поле «плеер» попадает комната
+    # (кейс .115: «рулит плеером: Гостиная» при пустой комнате).
+    st["btPlayer"] = ""
     room_player = player_of_room(_current_ctx(), str(st.get("room") or ""))
     if room_player:
         st["btPlayer"] = room_player
@@ -796,6 +778,12 @@ class StationsManager:
         self.last_round_at = ""
         self.last_round_log = ""
         self.last_scan_rows: list[dict] = []
+        # адрес моста, с которым пользователь реально работает в LAN
+        # (request.host кнопки на /stations) — приоритетнее UDP-пробы:
+        # у хоста два адреса в одной сети (.112 static wlan0 + .123 DHCP
+        # end1), проба возвращает адрес default-роута (.123), а станции
+        # должны репойнтиться на статический адрес
+        self.last_request_host: str = ""
         self.last_scan_at = ""
         self.last_scan_rooted: list[str] = []
         set_context(ctx)
@@ -845,7 +833,7 @@ class StationsManager:
     async def _run_round_inner(self, only: str) -> str:
         root = self._root()
         password = root["sshPassword"]
-        token = session_token(getattr(self._ctx.provider, "ya_cookies_raw", lambda: "")())
+        token = cloud_token(self._ctx.provider)
         # свежие устройства/комнаты УДЯ (сопоставление станций по серийнику)
         yinfo = await fetch_yandex_info(token) if token else None
         if token and yinfo is None:
@@ -932,12 +920,19 @@ class StationsManager:
         return res
 
     async def _server_ip(self) -> str:
-        """Адрес моста для репойнта станций: приоритет — mass.streams.base_url
-        (его уже используют игроки для стримов), фолбэк — UDP-проба local_ip().
+        """Адрес моста для репойнта станций (bt.conf/SAC слушателя).
+
+        Приоритет: 1) адрес из ЗАПРОСА пользователя (кнопки /stations ходят
+        на тот адрес, по которому он реально открывает мост — статический
+        .112); 2) mass.streams.base_url (может указывать на старый DHCP-адрес
+        — тогда он НЕ должен перебивать явный request host); 3) UDP-проба
+        local_ip() (адрес default-роута — самый ненадёжный).
 
         Хост может иметь несколько адресов в одной LAN (кейс 16.12: static
-        .112 на wlan0 + DHCP .123 на end1 — UDP-проба возвращает адрес
-        default-роута, который уедет при реклейме DHCP)."""
+        .112 на wlan0 + DHCP .123 на end1)."""
+        rh = str(getattr(self, "last_request_host", "") or "").strip()
+        if rh and not rh.startswith("127.") and rh != "localhost":
+            return rh
         try:
             burl = str(getattr(
                 getattr(getattr(self._ctx, "mass", None), "streams", None),
@@ -946,7 +941,7 @@ class StationsManager:
             host = burl.split("//")[-1].split(":")[0].strip()
             if host:
                 return host
-        except Exception:  # noqa: BLE001 — фолбэк на local_ip()
+        except Exception:  # noqa: BLE001 — фолбэк на UDP-пробу
             pass
         return await local_ip()
 
@@ -1037,11 +1032,16 @@ class StationsManager:
     # --- список/скан ---
 
     async def add_station(self, ip_or_line: str) -> str:
-        """Добавить станцию по ip («*» = все найденные с рутом после скана)."""
+        """Добавить станцию по ip («*» = все найденные с рутом после скана).
+
+        Сразу после добавления — опрос статуса (mac/sn/фичи) + имя/комната
+        из УДЯ по серийнику: строка появляется в списке уже осмысленной,
+        а не «станция ip» с пустой комнатой до первого «обновить всё».
+        """
         root = self._root()
         targets = self.last_scan_rooted if ip_or_line.strip() in ("*", "ALL") else [ip_or_line]
         out: list[str] = []
-        added = 0
+        added: list[dict] = []
         for raw in targets:
             ip = extract_ip(raw)
             if not ip or find_by_ip(root["stations"], ip):
@@ -1049,12 +1049,85 @@ class StationsManager:
             st = dict(EMPTY_STATION)
             st["ip"] = ip
             st["port"] = SSH_PORT
-            st["name"] = f"станция {ip}"
             root["stations"].append(st)
-            out.append(f"добавлена {ip} (имя подтянется после «Обновить»)")
-            added += 1
+            added.append(st)
+        if not added:
+            return "Новых станций нет — все уже в списке"
+        provider = getattr(self._ctx, "provider", None)
+        token = cloud_token(provider)
+        yinfo = await fetch_yandex_info(token) if token else None
+        password = root["sshPassword"]
+        for st in added:
+            res = await ssh_run(st["ip"], st["port"], password, script_status())
+            at = datetime.now().strftime("%d.%m %H:%M")
+            if res.startswith(("SSH", "таймаут", "ошибка")):
+                st["name"] = f"станция {st['ip']}"
+                st["statusAt"] = at
+                out.append(f"добавлена {st['ip']} — статус недоступен ({res.splitlines()[0][:80]})")
+                continue
+            apply_status_sync(root, st, res, yinfo)
+            if not str(st.get("name") or ""):
+                st["name"] = f"станция {st['ip']}"
+            out.append(
+                f"добавлена {st['ip']}: {st.get('name')}"
+                f" / комната: {st.get('room') or '?'}"
+            )
         await self._save(root)
-        return f"Добавлено станций: {added}\n" + "\n".join(out)
+        return "\n".join(out)
+
+    async def udja_debug(self) -> str:
+        """Диагностика сопоставления «серийник списка ↔ устройства УДЯ».
+
+        Показывает для каждой станции, что вернул матч по серийнику
+        (quasar_info.device_id), и quasar-устройства УДЯ вне списка —
+        чтобы было видно, почему у станции пустые имя/комната.
+        """
+        root = self._root()
+        provider = getattr(self._ctx, "provider", None)
+        token = cloud_token(provider)
+        yinfo = await fetch_yandex_info(token) if token else None
+        if not yinfo:
+            return (
+                "УДЯ недоступен (нет токена или api не ответил) — "
+                "матч имени/комнаты по серийнику невозможен"
+            )
+        out = [
+            f"УДЯ: устройств {len(yinfo['devices'])}, комнат {len(yinfo['rooms'])}"
+        ]
+        for st in root["stations"]:
+            serial = str(st.get("serial") or "")
+            if not serial:
+                out.append(f"{st['ip']}: серийника нет — нажми «обновить» на станции")
+                continue
+            y_name, y_room = yandex_device_by_serial(yinfo, serial)
+            out.append(
+                f"{st.get('name') or st['ip']} ({st['ip']}) sn={serial[:10]}… → "
+                + (
+                    f"УДЯ: «{y_name}», комната «{y_room}»"
+                    if y_name
+                    else "В УДЯ НЕ НАЙДЕН (имя/комната не подтягиваются)"
+                )
+            )
+        known = {str(st.get("serial") or "") for st in root["stations"]}
+        extra: list[str] = []
+        for dv in yinfo["devices"]:
+            qi = dv.get("quasar_info") or {}
+            did = str(qi.get("device_id") or "")
+            if not did or did in known:
+                continue
+            room = next(
+                (
+                    str(r.get("name") or "")
+                    for r in yinfo["rooms"]
+                    if str(r.get("id") or "") == str(dv.get("room") or "")
+                ),
+                "",
+            )
+            extra.append(f"  «{dv.get('name')}» sn={did[:10]}… комната «{room}»")
+        if extra:
+            out.append("quasar-устройства УДЯ вне списка станций:")
+            out.extend(extra[:15])
+        return "\n".join(out)
 
     async def remove_station(self, ip: str) -> str:
         """Убрать станцию из списка (на самой станции ничего не делается)."""
@@ -1310,6 +1383,7 @@ def render_page(mgr: StationsManager, root: dict, out_text: str = "",
     )
     scan_html = ""
     if mgr.last_scan_rows:
+        listed = {str(st.get("ip") or "") for st in root["stations"]}
         rows = "".join(
             f"<tr><td class='n'>{i + 1}</td>"
             f"<td>{_esc(r['ip'])}</td>"
@@ -1318,7 +1392,11 @@ def render_page(mgr: StationsManager, root: dict, out_text: str = "",
             f"<td>{'adb :5555' if r['p5'] else '<span class=off>-</span>'}</td>"
             f"<td>{'Яндекс' if r['yandex'] else ''}</td>"
             + (
-                f"<td>{_sbtn('', r['ip'], 'add', 'добавить')}</td>"
+                (
+                    "<td class='muted'>в списке</td>"
+                    if r["ip"] in listed
+                    else f"<td>{_sbtn('', r['ip'], 'add', 'добавить')}</td>"
+                )
                 if r["p2"]
                 else "<td></td>"
             )
@@ -1355,6 +1433,7 @@ def render_page(mgr: StationsManager, root: dict, out_text: str = "",
         "<div style='margin:0 0 16px'>"
         + _sbtn("", "", "updall", "обновить всё")
         + _sbtn("", "", "scan", "скан сети")
+        + _sbtn("", "", "udja", "диагностика УДЯ")
         + "</div>"
         + scan_html
         + (
