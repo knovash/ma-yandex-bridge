@@ -27,6 +27,12 @@ if TYPE_CHECKING:
 
 LOGGER = logging.getLogger(__name__)
 
+# Пауза перед повтором пустого поиска: Spotify Rate Limiter (429) отдаёт
+# пустой результат с первого раза при серии поисков (кейс владельца 17.12,
+# 07:42 «включи nine inch nails»), провайдер ретраит сам с бэкоффом ~13 с —
+# мост даёт запросу второй шанс одним повтором после этой паузы.
+_SEARCH_RETRY_PAUSE_S = 12
+
 # «Время-Громкость»: отметки активности воспроизведения (saveLastTime sa_client —
 # условие «играл ≤5 мин назад → включается на текущей громкости»). Опционально:
 # харнессы тестов грузят ma_api по файлу без sys.path моста — тогда None.
@@ -327,6 +333,48 @@ def find_universal_group_with(mass: MusicAssistant, member_pid: str):
     return None
 
 
+def universal_group_playing_for(mass: MusicAssistant, player_id: str) -> bool:
+    """Член ли плеер universal-группы, которая СЕЙЧАС играет.
+
+    Для УДЯ on=true: член группы играет поток группы, а его СОБСТВЕННЫЙ
+    плеер/очередь может быть idle (особенно UPnP/DLNA, кейс владельца
+    16.12 — Веранда в группе «Гостиная + Душ + Веранда» показывала
+    «выключено»).
+    """
+    grp = find_universal_group_with(mass, player_id)
+    if grp is None or str(grp.player_id) == player_id:
+        return False
+    return _is_effectively_playing(mass, str(grp.player_id))
+
+
+try:  # ключ статичного состава universal-групп в конфиге плеера
+    from music_assistant.constants import (  # noqa: PLC0415
+        CONF_GROUP_MEMBERS as _CONF_GROUP_MEMBERS,
+    )
+except Exception:  # noqa: BLE001 — standalone-загрузка вне MA (тесты)
+    _CONF_GROUP_MEMBERS = "group_members"
+
+
+async def _persist_group_members(mass: MusicAssistant, grp_pid: str) -> None:
+    """Синхронизировать СТАТИЧНЫЙ состав universal-группы с текущим живым.
+
+    Плагин при idle группы (idle-grace ~10 c) «откатывает» членов к
+    статичной конфигурации CONF_GROUP_MEMBERS: изменения только через
+    set_members теряются (кейс владельца 16.12 — выключенный в УДЯ Душ
+    «вернулся» в группу, динамически добавленная Веранда исчезла).
+    Вызывать ПОСЛЕ set_members — пишем актуальный живой состав.
+    """
+    try:
+        grp = mass.players.get_player(grp_pid)
+        members = _group_members_of(grp)
+        await mass.config.save_player_config(grp_pid, {_CONF_GROUP_MEMBERS: members})
+        LOGGER.info(
+            "persist group_members «%s»: %s", getattr(grp, "name", grp_pid), members
+        )
+    except Exception as exc:  # noqa: BLE001 — конфиг не ломает сессию
+        LOGGER.warning("persist group_members(%s) failed: %s", grp_pid, exc)
+
+
 async def music_on(
     mass: MusicAssistant, player_id: str,
     source: str = "favorite_radios", order_by: str = "sort_name",
@@ -362,6 +410,10 @@ async def music_on(
                         and player_id != grp_pid
                     ):
                         await grp.set_members(player_ids_to_add=[player_id])
+                        # статичный состав тоже дополняем: плагин на idle
+                        # откатывает членов к статике — иначе подключённый
+                        # плеер выпадет из группы через ~10 c
+                        await _persist_group_members(mass, grp_pid)
                     if not _is_effectively_playing(mass, grp_pid):
                         # группа не играет (G играл СВОИМ плеером) → переносим
                         # текущую очередь G НА ГРУППУ: группа стартует и играет
@@ -391,16 +443,25 @@ async def music_on(
                         "очередь %s перенесена на группу",
                         name, g_pid, player_id, g_pid,
                     )
+                if grp_pid:
+                    # fake power: idle-grace плагина не распустит группу на
+                    # паузах перезапуска потока (смена канала/трека)
+                    await _group_power_on(mass, grp_pid)
                 _note_playing(player_id)
                 return True
-            except Exception as exc:  # noqa: BLE001 — фолбэк на перенос
+            except Exception as exc:  # noqa: BLE001 — фолбэк без переноса
                 LOGGER.warning(
-                    "music_on: universal_group не сработал (%s) — перенос очереди %s → %s",
-                    exc, g_pid, player_id,
+                    "music_on: universal_group не сработал (%s) — автономное "
+                    "включение %s, группа не затрагивается",
+                    exc, player_id,
                 )
-                await mass.player_queues.transfer_queue(g_pid, player_id, None)
-                _note_playing(player_id)
-                return True
+                # прежний фолбэк transfer_queue(G → H) убивал играющую группу:
+                # подключение НЕРАБОТАЮЩЕГО плеера (кейс 16.12 12:10 — Улица
+                # с broken AirPlay) переносило очередь всей группы на него и
+                # группа разваливалась. Теперь очередь группы не трогаем.
+                return await play_or_first_favorite(
+                    mass, player_id, source=source, order_by=order_by
+                )
         # нет играющих: своя очередь (play) или первое из избранного
         return await play_or_first_favorite(
             mass, player_id, source=source, order_by=order_by
@@ -426,6 +487,48 @@ async def music_off(mass: MusicAssistant, player_id: str) -> bool:
             try:
                 if len(rest) >= 2:
                     await grp.set_members(player_ids_to_remove=[player_id])
+                    # статичный состав тоже уменьшаем: плагин на idle откатывает
+                    # членов к статике — иначе выключенный плеер «вернётся» в
+                    # группу (кейс владельца 16.12)
+                    await _persist_group_members(mass, grp_pid)
+                    # уход члена обрывает общий UGP-поток, а teardown членов
+                    # асинхронный (1.4–5.5 с) и PLAY-команды игнорируются
+                    # застрявшим «playing» («Ignore PLAY … already playing»,
+                    # кейсы 11:26 и 11:47). Надёжный способ пересобрать сессию —
+                    # queue-level play_media текущего элемента группы: тот же
+                    # путь, что переключение канала на группе (работает всегда),
+                    # он отменяет grace, пересобирает членов и пересоздаёт поток.
+                    await asyncio.sleep(2)
+                    cur_uri = ""
+                    try:
+                        _q = mass.player_queues.get_active_queue(grp_pid)
+                        _cur = getattr(_q, "current_item", None) if _q else None
+                        cur_uri = str(getattr(_cur, "uri", "") or "")
+                    except Exception:  # noqa: BLE001 — нет очереди → нечего resume
+                        cur_uri = ""
+                    if cur_uri:
+                        await _group_power_on(mass, grp_pid)
+                        try:
+                            try:
+                                from music_assistant_models.enums import (  # noqa: PLC0415
+                                    QueueOption,
+                                )
+
+                                option = QueueOption.PLAY
+                            except ImportError:  # standalone (тесты)
+                                option = "play"
+                            await mass.player_queues.play_media(
+                                grp_pid, cur_uri, option
+                            )
+                            LOGGER.info(
+                                "music_off: сессия группы «%s» пересобрана "
+                                "(перезапуск %s) для %s",
+                                getattr(grp, "name", grp_pid), cur_uri, rest,
+                            )
+                        except Exception as exc:  # noqa: BLE001 — resume не критичен
+                            LOGGER.warning(
+                                "music_off: resume группы %s не удался: %s", grp_pid, exc
+                            )
                     LOGGER.info(
                         "music_off: %s исключён из universal-группы «%s» (остались %s)",
                         player_id, getattr(grp, "name", ""), rest,
@@ -642,6 +745,21 @@ def clear_queue_before(mass: MusicAssistant, player_id: str) -> None:
         LOGGER.warning("MA clear queue(%s) failed: %s", player_id, exc)
 
 
+async def _group_power_on(mass: MusicAssistant, grp_pid: str) -> None:
+    """Включить fake power у universal-группы.
+
+    Плагин UGP пропускает idle-grace релиз при powered=True: без этого
+    любая пауза перезапуска потока (смена канала = PLAYING→IDLE на ~5–9 c
+    AirPlay-старта) заставляет таймер ~10 c «распустить» группу
+    (кейсы владельца 16.12 10:49 и 10:54 — группа развалилась при
+    переключении канала). Лучше всего-effort: power не критичен.
+    """
+    try:
+        await mass.players.cmd_power(grp_pid, True)
+    except Exception as exc:  # noqa: BLE001 — power не критичен для сессии
+        LOGGER.debug("group power(%s, True) failed: %s", grp_pid, exc)
+
+
 async def play_media(mass: MusicAssistant, player_id: str, uri: str | list[str]) -> bool:
     """Играть медиа по uri на плеере (queue_id плеера == player_id).
 
@@ -650,6 +768,12 @@ async def play_media(mass: MusicAssistant, player_id: str, uri: str | list[str])
     (используется «спотифай <артист>» → все топ-треки, как в java-версии).
     Перед включением НОВОЙ музыки очередь очищается, если включён тогл
     «Чистить очередь перед включением» (глобальный, дефолт ВКЛ).
+
+    Если плеер — член ИГРАЮЩЕЙ universal-группы, медиа включается на
+    ГРУППОВОМ плеере: канал/артист/радио услышат все члены группы
+    (кейс владельца 16.12 — «канал 2» включился только на Гостиной).
+    У группы очередь НЕ чистится (clear стопит сессию → idle-grace
+    распускает группу) и включается fake power (см. _group_power_on).
     """
     try:
         try:
@@ -658,9 +782,21 @@ async def play_media(mass: MusicAssistant, player_id: str, uri: str | list[str])
             option = QueueOption.PLAY
         except ImportError:  # standalone-загрузка вне MA (тесты)
             option = "play"
-        clear_queue_before(mass, player_id)
-        await mass.player_queues.play_media(player_id, uri, option)
-        _note_playing(player_id)
+        target = player_id
+        if universal_group_playing_for(mass, player_id):
+            grp = find_universal_group_with(mass, player_id)
+            if grp is not None:
+                target = str(grp.player_id)
+                LOGGER.info(
+                    "play_media: %s член играющей universal-группы — играю на группе %s",
+                    player_id, target,
+                )
+        if target != player_id:
+            await _group_power_on(mass, target)
+        else:
+            clear_queue_before(mass, target)
+        await mass.player_queues.play_media(target, uri, option)
+        _note_playing(target)
         return True
     except Exception as exc:  # noqa: BLE001
         LOGGER.warning("MA play_media(%s, %s) failed: %s", player_id, uri, exc)
@@ -884,22 +1020,31 @@ async def artist_top_tracks_play(mass: MusicAssistant, player_id: str, query: st
     не играли). Дальше как в java-порте: топ пуст/без uri → артист целиком.
     Возврат — текст для озвучки станцией.
     """
-    try:
-        results = await mass.music.search(
-            query, media_types=_media_types(["ARTIST"]), limit=5
-        )
-    except Exception as exc:  # noqa: BLE001
-        LOGGER.warning("ma search(%s) failed: %s", query, exc)
-        return f"ERROR ma search: {exc}"
     artist = None
-    for candidate in list(getattr(results, "artists", []) or []):
-        if _artist_playable(mass, candidate):
-            artist = candidate
+    for attempt in (1, 2):
+        try:
+            results = await mass.music.search(
+                query, media_types=_media_types(["ARTIST"]), limit=5
+            )
+        except Exception as exc:  # noqa: BLE001
+            LOGGER.warning("ma search(%s) failed: %s", query, exc)
+            return f"ERROR ma search: {exc}"
+        for candidate in list(getattr(results, "artists", []) or []):
+            if _artist_playable(mass, candidate):
+                artist = candidate
+                break
+            LOGGER.info(
+                "MA artist «%s» пропущен: нет живого провайдер-маппинга (провайдер выключен?)",
+                _item_text(candidate, query),
+            )
+        if artist is not None or attempt == 2:
             break
+        # пусто с первого раза — ретрай (Spotify Rate Limiter, кейс NIN 17.12)
         LOGGER.info(
-            "MA artist «%s» пропущен: нет живого провайдер-маппинга (провайдер выключен?)",
-            _item_text(candidate, query),
+            "ma search(%s): пусто — повтор через %s с (rate limit?)",
+            query, _SEARCH_RETRY_PAUSE_S,
         )
+        await asyncio.sleep(_SEARCH_RETRY_PAUSE_S)
     if artist is None:
         return f"не нашла артиста «{query}»"
     name = _item_text(artist, query)
@@ -946,15 +1091,25 @@ async def search_first_play(
     media_type: «track» | «album» | «playlist» | «radio» — имя поля SearchResults
     в ед. числе (для radio поле тоже «radio», без «s»: media_items/__init__.py).
     """
-    try:
-        results = await mass.music.search(
-            query, media_types=_media_types([media_type.upper()]), limit=5
-        )
-    except Exception as exc:  # noqa: BLE001
-        LOGGER.warning("ma search(%s, %s) failed: %s", query, media_type, exc)
-        return f"ERROR ma search: {exc}"
     field = "radio" if media_type == "radio" else f"{media_type}s"
-    items = list(getattr(results, field, []) or [])
+    items: list = []
+    for attempt in (1, 2):
+        try:
+            results = await mass.music.search(
+                query, media_types=_media_types([media_type.upper()]), limit=5
+            )
+        except Exception as exc:  # noqa: BLE001
+            LOGGER.warning("ma search(%s, %s) failed: %s", query, media_type, exc)
+            return f"ERROR ma search: {exc}"
+        items = list(getattr(results, field, []) or [])
+        if items or attempt == 2:
+            break
+        # пусто с первого раза — ретрай (Spotify Rate Limiter, кейс NIN 17.12)
+        LOGGER.info(
+            "ma search(%s, %s): пусто — повтор через %s с (rate limit?)",
+            query, media_type, _SEARCH_RETRY_PAUSE_S,
+        )
+        await asyncio.sleep(_SEARCH_RETRY_PAUSE_S)
     if not items:
         return f"ERROR ma search: «{query}» не найдено"
     item = items[0]

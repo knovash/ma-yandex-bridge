@@ -193,6 +193,30 @@ async def ssh_run(ip: str, port: int, password: str, script: str,
     return out.strip()
 
 
+async def ssh_run_bytes(ip: str, port: int, password: str, script: str,
+                        timeout: int = SSH_RUN_TIMEOUT) -> bytes:
+    """Выполнить скрипт, вернуть СЫРОЙ stdout байтами (cat бинарников —
+    для релея фич между станциями; base64 на busybox станций нет)."""
+    if not SSH_OK or not ip or not password:
+        return b""
+    try:
+        async with asyncssh.connect(
+            ip,
+            port=port,
+            username=SSH_USER,
+            password=password,
+            known_hosts=None,
+            connect_timeout=SSH_CONNECT_TIMEOUT,
+        ) as conn:
+            res = await asyncio.wait_for(
+                conn.run("sh -s", input=script.encode("utf-8"), encoding=None),
+                timeout,
+            )
+    except Exception:  # noqa: BLE001 — релей не должен падать
+        return b""
+    return bytes(res.stdout or b"")
+
+
 async def ssh_put(ip: str, port: int, password: str, remote_path: str,
                   data: bytes, executable: bool) -> str:
     """Залить файл (бинарь-безопасно: scp на dropbear станций не работает)."""
@@ -212,12 +236,17 @@ async def ssh_put(ip: str, port: int, password: str, remote_path: str,
             known_hosts=None,
             connect_timeout=SSH_CONNECT_TIMEOUT,
         ) as conn:
-            res = await asyncio.wait_for(conn.run(cmd, input=data), SSH_RUN_TIMEOUT)
+            res = await asyncio.wait_for(
+                conn.run(cmd, input=data, encoding=None), SSH_RUN_TIMEOUT
+            )
     except asyncio.TimeoutError:
         return f"таймаут ssh ({SSH_RUN_TIMEOUT}с): {remote_path}"
     except Exception as exc:  # noqa: BLE001
         return f"SSH PUT ERROR ({remote_path}): {exc}"
-    res_text = str(res.stdout or "").strip()
+    out = res.stdout or b""
+    if isinstance(out, bytes):
+        out = out.decode("utf-8", "replace")
+    res_text = str(out).strip()
     return res_text if res_text else f"залит: {remote_path}"
 
 # ==================== скрипты станций (порт java script*) ====================
@@ -470,6 +499,17 @@ def script_bt_remove(mac: str) -> str:
 BT_CONNECT_CMD = (
     "setsid sh -c 'setsid /bin/sh /data/opt/bin/bt-connect.sh </dev/null >/tmp/btc-page.log 2>&1 &'"
     " >/dev/null 2>&1; sleep 1; echo ЗАПУЩЕНО"
+)
+
+# комплект фич рут-станции для переустановки на «чистой» станции
+# (features_install: base64-релей через сервер со станции-донора)
+FEATURE_FILES = (
+    "/data/opt/bin/commandslistener.sh",
+    "/data/opt/bin/whatplays.sh",
+    "/data/opt/bin/btrcv",
+    "/data/opt/bin/bt-listeners-start.sh",
+    "/data/opt/bin/bt-connect.sh",
+    "/etc/init.d/S97cmdlistener",
 )
 
 
@@ -779,7 +819,7 @@ class StationsManager:
         yinfo = await fetch_yandex_info(token) if token else None
         if token and yinfo is None:
             LOGGER.info("stations: yandexInfo недоступен — имена/комнаты УДЯ не обновляются")
-        my_ip = await local_ip()
+        my_ip = await self._server_ip()
         out: list[str] = []
         touched = False
         for st in root["stations"]:
@@ -815,6 +855,13 @@ class StationsManager:
         st = find_by_ip(root["stations"], ip)
         port = st.get("port", SSH_PORT) if st else SSH_PORT
         return await ssh_run(ip, port, root["sshPassword"], script, timeout)
+
+    async def op_ssh_bytes(self, ip: str, script: str) -> bytes:
+        """Сырой stdout команды на станции (cat файлов для релея фич)."""
+        root = self._root()
+        st = find_by_ip(root["stations"], ip)
+        port = st.get("port", SSH_PORT) if st else SSH_PORT
+        return await ssh_run_bytes(ip, port, root["sshPassword"], script)
 
     async def bt_connect(self, ip: str) -> str:
         """bt-connect.sh на станции (автопоиск + подключение пульта, фон)."""
@@ -852,6 +899,77 @@ class StationsManager:
         apply_status_sync(root, st, res, None)
         await self._save(root)
         return res
+
+    async def _server_ip(self) -> str:
+        """Адрес моста для репойнта станций: приоритет — mass.streams.base_url
+        (его уже используют игроки для стримов), фолбэк — UDP-проба local_ip().
+
+        Хост может иметь несколько адресов в одной LAN (кейс 16.12: static
+        .112 на wlan0 + DHCP .123 на end1 — UDP-проба возвращает адрес
+        default-роута, который уедет при реклейме DHCP)."""
+        try:
+            burl = str(getattr(
+                getattr(getattr(self._ctx, "mass", None), "streams", None),
+                "base_url", "",
+            ) or "")
+            host = burl.split("//")[-1].split(":")[0].strip()
+            if host:
+                return host
+        except Exception:  # noqa: BLE001 — фолбэк на local_ip()
+            pass
+        return await local_ip()
+
+    async def features_install(self, ip: str, source_ip: str) -> str:
+        """Установить комплект фич на станцию, копируя его со станции-донора
+        (base64-релей через сервер — бинарники не портятся).
+
+        У моста нет эталонных «последних версий» — содержимое берётся с
+        донора (Гостиная/Душ: комплект проверен владельцем). Комната и
+        bt.conf цели настраиваются из её записи (room из УДЯ), сервисы
+        стартуются, статус обновляется."""
+        out: list[str] = [f"фичи: {source_ip or '?'} → {ip}"]
+        if not source_ip or source_ip == ip:
+            return "укажи станцию-донор: src=<ip рабочей станции>"
+        root = self._root()
+        st_t = find_by_ip(root["stations"], ip)
+        room = str((st_t or {}).get("room") or "")
+        server_ip = await self._server_ip()
+        out.append(f"  сервер: {server_ip}, комната цели: {room or '?'}")
+        password = root["sshPassword"]
+        port_t = (st_t or {}).get("port", SSH_PORT) if st_t else SSH_PORT
+        await self.op_ssh(ip, "mount -o remount,rw / 2>/dev/null")
+        for path in FEATURE_FILES:
+            data = await self.op_ssh_bytes(
+                source_ip, f"cat '{path}' 2>/dev/null"
+            )
+            if not data:
+                out.append(f"  {path}: нет на доноре — пропущено")
+                continue
+            await self.op_ssh(ip, f"mkdir -p '{path.rsplit('/', 1)[0]}'")
+            await ssh_put(ip, port_t, password, path, data, executable=True)
+            out.append(f"  {path}: ok ({len(data)} байт)")
+        await self.op_ssh(ip, "mount -o remount,ro / 2>/dev/null")
+        if room:
+            res = await self.op_ssh(ip, script_room_sync(room))
+            out.append(f"  room-sync: {res[:90]}")
+        bt_conf = f"server {server_ip}:8888\ndefault {room}\n"
+        res = await self.op_ssh(ip, (
+            "mount -o remount,rw / 2>/dev/null\n"
+            "mkdir -p /data/opt\n"
+            f"cat > /data/opt/bt.conf <<'BT'\n{bt_conf}\nBT\n"
+            "mount -o remount,ro / 2>/dev/null\n"
+            "sh /data/opt/bin/bt-listeners-start.sh 2>&1 | tail -2\n"
+            "if [ -f /etc/init.d/S97cmdlistener ]; then "
+            "/etc/init.d/S97cmdlistener restart 2>/dev/null || "
+            "/etc/init.d/S97cmdlistener start; fi\n"
+            "sleep 1\n"
+        ) + "\n" + script_status())
+        if st_t is not None:
+            apply_status_sync(root, st_t, res, None)
+            await self._save(root)
+        out.append(f"  bt.conf: {bt_conf.replace(chr(10), ' | ')}")
+        out.append(f"  статус: {res[:220]}")
+        return "\n".join(out)
 
     # --- список/скан ---
 
@@ -1005,12 +1123,13 @@ def _service_html(st: dict, key: str, title: str) -> str:
     return f"<span class='srv muted'>{title}:</span> {state} {btns}"
 
 
-def _station_row(n: int, st: dict) -> str:
+def _station_row(n: int, st: dict, feat_src: str = "") -> str:
     """Строка таблицы станции — №, статус, пульты, сервисы, кнопки
-    (обновить / убрать из списка)."""
+    (обновить / фичи с донора, если комплект не установлен / убрать)."""
     ip = st.get("ip", "")
     name = st.get("name") or ip
     services = st.get("services") or {}
+    wp_inst = bool((services.get("wp") or {}).get("inst"))
     at = _esc(st.get("statusAt") or "")
     mac = _esc(st.get("mac") or "?")
     serial = _esc(st.get("serial") or "?")
@@ -1050,6 +1169,11 @@ def _station_row(n: int, st: dict) -> str:
 
     buttons = (
         _sbtn("", ip, "upd", "обновить")
+        + (
+            _sbtn("", ip, f"feat:{feat_src}", f"фичи (с {feat_src})")
+            if (feat_src and feat_src != ip and not wp_inst)
+            else ""
+        )
         + _sbtn("", ip, "rm", "убрать из списка", warn=True)
     )
 
@@ -1064,6 +1188,26 @@ def _station_row(n: int, st: dict) -> str:
         f"<td>{bt_cell}</td>"
         f"<td>{buttons}</td>"
         f"</tr>"
+    )
+
+
+def _station_terminal_form(stations: list[dict]) -> str:
+    """Форма «выполнить на станции» (отладка: произвольный скрипт по SSH,
+    вывод в pre#out). Только для рутованных станций с известным паролем."""
+    opts = "".join(
+        f"<option value='{_esc(st.get('ip') or '')}'>"
+        f"{_esc(st.get('name') or st.get('ip'))}</option>"
+        for st in stations
+    )
+    return (
+        "<fieldset><legend><b>Выполнить на станции (SSH)</b></legend>"
+        "<form method='POST' action='/stations' class='panel'>"
+        f"<select name='ip'>{opts}</select> "
+        "<input type='hidden' name='op' value='run'> "
+        "<input type='text' name='script' size='60' placeholder='ps | grep -i listener' "
+        "style='font-family:ui-monospace,monospace'> "
+        "<button type='submit' class='btn-s'>выполнить</button>"
+        "</form><small>Вывод — в журнале ниже. Скрипты фич: /data/opt/bin/.</small></fieldset>"
     )
 
 
@@ -1093,8 +1237,14 @@ def render_page(mgr: StationsManager, root: dict, out_text: str = "",
         else f"<span class='bad'>asyncssh не установлен ({_esc(SSH_IMPORT_ERROR)}) — "
         "в контейнере MA: /app/venv/bin/python -m pip install asyncssh</span>"
     )
+    feat_src = ""
+    for st in root["stations"]:
+        if (st.get("services") or {}).get("wp", {}).get("run"):
+            feat_src = str(st.get("ip") or "")
+            break
     stations_html = "".join(
-        _station_row(i + 1, st) for i, st in enumerate(root["stations"])
+        _station_row(i + 1, st, feat_src if st.get("ip") != feat_src else "")
+        for i, st in enumerate(root["stations"])
     )
     scan_html = ""
     if mgr.last_scan_rows:
@@ -1161,5 +1311,6 @@ def render_page(mgr: StationsManager, root: dict, out_text: str = "",
         "добавить станцию по ip: <input type='text' name='ip' size='15' placeholder='192.168.1.123'>"
         "<button class='btn-s'>добавить</button> "
         "<span class='muted'>формат прежний совместим: «имя;ip» или просто ip</span></form>"
+        + _station_terminal_form(root["stations"])
     )
 

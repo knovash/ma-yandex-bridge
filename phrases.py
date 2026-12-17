@@ -164,6 +164,7 @@ PAGE_TITLE = "Music Assistant Yandex Bridge"
 # ряд закладок в шапке (как pageOuter java sa_client): Настройки = статус/настройки моста
 PAGE_TABS = (
     ("/", "Настройки"),
+    ("/music", "Музыка"),
     ("/settings_buttons", "Кнопки действия"),
     ("/razdva", "Раз Два"),
     ("/ya_cookies", "Cookies"),
@@ -229,6 +230,56 @@ BT_REMOTE_KEYS = (
     ("Search", "«Что играет» (голосовой ответ)"),
     ("1 … 9, 0", "Каналы №1…№10"),
 )
+
+
+# JS дашборда «Музыка» (/music): fetch /cmd — найденное сразу включается на
+# плеере выбранной комнаты (plain-строка, НЕ f-string: фигурные скобки JS).
+_MUSIC_JS = """
+<script>
+function musAction(kind) {
+  if (kind === 'fav') return 'favorite_name';
+  if (kind === 'radio') return 'radio_station';
+  return 'spotify_' + document.getElementById('m_type').value;
+}
+function musInput(kind) {
+  return document.getElementById(kind === 'spotify' ? 'm_spotify'
+         : kind === 'fav' ? 'm_fav' : 'm_radio');
+}
+async function musGo(kind) {
+  var room = document.getElementById('m_room').value;
+  var q = musInput(kind).value.trim();
+  var out = document.getElementById('m_out');
+  if (!q) { out.textContent = 'введите запрос'; return; }
+  try { localStorage.setItem('mus_room', room); } catch (e) {}
+  out.textContent = 'ищу «' + q + '» на «' + room + '» …';
+  try {
+    var r = await fetch('/cmd?action=' + musAction(kind) +
+                        '&room=' + encodeURIComponent(room) +
+                        '&value=' + encodeURIComponent(q));
+    var t = (await r.text()).trim();
+    out.textContent = t.indexOf('ERROR') === 0 ? '⚠ ' + t : '▶ ' + t;
+  } catch (e) {
+    out.textContent = '⚠ ошибка сети: ' + e;
+  }
+}
+(function () {
+  try {
+    var saved = localStorage.getItem('mus_room');
+    if (saved) {
+      var sel = document.getElementById('m_room');
+      for (var i = 0; i < sel.options.length; i++) {
+        if (sel.options[i].value === saved) { sel.selectedIndex = i; break; }
+      }
+    }
+  } catch (e) {}
+  [['m_spotify', 'spotify'], ['m_fav', 'fav'], ['m_radio', 'radio']].forEach(function (p) {
+    document.getElementById(p[0]).addEventListener('keydown', function (ev) {
+      if (ev.key === 'Enter') { ev.preventDefault(); musGo(p[1]); }
+    });
+  });
+})();
+</script>
+"""
 
 
 def _page_shell(active: str, subheader: str, inner: str) -> str:
@@ -313,11 +364,14 @@ class PhraseServer:
         app.router.add_get("/", self._handle_root)
         app.router.add_post("/factory_reset", self._handle_factory_reset)
         app.router.add_get("/command_table", self._handle_command_table)
+        app.router.add_get("/music", self._handle_music)
+        app.router.add_get("/rooms.json", self._handle_rooms)
         app.router.add_get("/btremote", self._handle_btremote)
         app.router.add_get("/btreceiver", self._handle_btreceiver)
         app.router.add_post("/btremote", self._handle_btremote)
         app.router.add_get("/stations", self._handle_stations)
         app.router.add_post("/stations", self._handle_stations)
+        app.router.add_post("/player_rename", self._handle_player_rename)
         app.router.add_get("/tasker", self._handle_tasker)
         app.router.add_post("/tasker_save", self._handle_tasker_save)
         app.router.add_post("/tasker_hide", self._handle_tasker_hide)
@@ -695,6 +749,74 @@ class PhraseServer:
             content_type="text/html",
         )
 
+    async def _handle_music(self, request: web.Request) -> web.Response:
+        """GET /music — дашборд «Музыка» (для HA Webpage-карточки и телефона).
+
+        Селектор комнаты + три поиска (Spotify / Избранное / Радио); найденное
+        сразу включается на плеере выбранной комнаты — тот же публичный /cmd
+        контракт, что у рут-станций и навыка (spotify_*/favorite_name/
+        radio_station), ответ /cmd показывается в строке статуса."""
+        room_opts = "".join(
+            f'<option value="{html_mod.escape(room)}">{html_mod.escape(room)}</option>'
+            for room in sorted(self.ctx.rooms)
+        )
+        if not room_opts:
+            room_opts = '<option value="">— нет комнат (MA не подключен?) —</option>'
+        inner = (
+            "<style>"
+            ".mus-row{display:flex;align-items:center;gap:8px;margin:8px 0;flex-wrap:wrap}"
+            ".mus-lbl{width:140px;font-weight:bold;color:#444}"
+            ".mus-q{flex:1;min-width:180px;padding:6px 8px;"
+            "border:1px solid #bbb;border-radius:4px;font-size:14px}"
+            ".mus-out{margin-top:12px;padding:10px 12px;background:#f6f6f6;"
+            "border:1px solid #ddd;white-space:pre-wrap;min-height:1.2em;"
+            "font:13px/1.5 ui-monospace,monospace}"
+            ".mus-row select{padding:6px 8px;border:1px solid #bbb;"
+            "border-radius:4px;font-size:14px}"
+            "</style>"
+            "<fieldset><legend><b>Музыка — поиск и включение</b></legend>"
+            '<p style="margin:4px 0 12px"><small>Найденное включается сразу на '
+            "плеере выбранной комнаты (плеер комнаты — «Комнаты УДЯ» на "
+            '<a href="/">Настройках</a> или голосом «выбери колонку Y»). '
+            "Enter в поле = кнопка. Последняя комната запоминается.</small></p>"
+            '<div class="mus-row"><span class="mus-lbl">Колонка/комната</span>'
+            f'<select id="m_room">{room_opts}</select></div>'
+            '<div class="mus-row"><span class="mus-lbl">Spotify</span>'
+            '<select id="m_type">'
+            '<option value="artist">артист</option>'
+            '<option value="track">трек</option>'
+            '<option value="album">альбом</option>'
+            '<option value="playlist">плейлист</option>'
+            "</select>"
+            '<input id="m_spotify" class="mus-q" placeholder="например: kraftwerk">'
+            "<button class='btn-s' onclick=\"musGo('spotify')\">Найти и включить</button></div>"
+            '<div class="mus-row"><span class="mus-lbl">Избранное</span>'
+            '<input id="m_fav" class="mus-q" placeholder="например: deep space">'
+            "<button class='btn-s' onclick=\"musGo('fav')\">Найти и включить</button></div>"
+            '<div class="mus-row"><span class="mus-lbl">Радио</span>'
+            '<input id="m_radio" class="mus-q" placeholder="например: европа плюс">'
+            "<button class='btn-s' onclick=\"musGo('radio')\">Найти и включить</button></div>"
+            '<div id="m_out" class="mus-out">&nbsp;</div>'
+            + _MUSIC_JS
+            + "</fieldset>"
+        )
+        return web.Response(
+            text=_page_shell("/music", "Музыка — поиск и включение", inner),
+            content_type="text/html",
+        )
+
+    async def _handle_rooms(self, request: web.Request) -> web.Response:
+        """GET /rooms.json — источник выпадающего списка «Плеер / комната»
+        для HA-дашборда «Музыка»: rooms = привязки «Комнаты УДЯ» (тот же
+        список, что у /cmd и навыка), players = имена всех плееров MA
+        (мост принимает их в room= через фолбэк _player_ref)."""
+        rooms = sorted(self.ctx.rooms)
+        players = sorted({
+            (getattr(p, "name", "") or "").strip()
+            for p in _all_players(self.ctx)
+        } - {""})
+        return web.json_response({"rooms": rooms, "players": players})
+
     async def _handle_btremote(self, request: web.Request) -> web.Response:
         """GET/POST /btremote — раскладка кнопок BT-пультов рутованных станций
         (как renderBtSettings sa_client) + настройка «Шаг громкости пульта»:
@@ -870,12 +992,36 @@ class PhraseServer:
             return await mgr.bt_connect(ip)
         if op.startswith("btrm:"):
             return await mgr.bt_remove(ip, op.split(":", 1)[1])
+        if op.startswith("feat:"):
+            return await mgr.features_install(ip, op.split(":", 1)[1])
+        if op == "run":
+            return await mgr.op_ssh(ip, str(form.get("script") or "").strip())
         if op.startswith("srv:"):
             _, key, state = op.split(":", 2)
             return await mgr.service(ip, key, state == "on")
         if op.startswith("srvrm:"):
             return await mgr.service_remove(ip, op.split(":", 1)[1])
         return f"неизвестная операция: {op}"
+
+    async def _handle_player_rename(self, request: web.Request) -> web.Response:
+        """POST /player_rename — кастомное имя плеера MA (форма в таблице
+        плееров на General). display_name = config.name || имя анонса —
+        переименование переживает рестарты и смену анонса станции."""
+        form = await request.post()
+        player_id = str(form.get("player_id") or "").strip()
+        name = str(form.get("name") or "").strip()[:50]
+        back = str(form.get("back") or "/")
+        if not back.startswith("/"):
+            back = "/"
+        mass = getattr(self.ctx, "mass", None)
+        if mass is None or not player_id or not name:
+            raise web.HTTPFound(back)
+        try:
+            await mass.config.save_player_config(player_id, {"name": name})
+            LOGGER.info("player_rename: %s → %s", player_id, name)
+        except Exception as exc:  # noqa: BLE001 — страница переживает всё
+            LOGGER.warning("player_rename(%s) failed: %s", player_id, exc)
+        raise web.HTTPFound(back)
 
     async def _handle_tasker(self, request: web.Request) -> web.Response:
         """GET /tasker — «Tasker»: настройки виджетов (порт SettingsTasker
@@ -1561,7 +1707,10 @@ class PhraseServer:
         if mass is None:
             return "-"
         try:
-            players = sorted(mass.players.all_players(), key=lambda p: p.name)
+            players = sorted(
+                mass.players.all_players(),
+                key=lambda p: str(getattr(p, "display_name", None) or p.name or ""),
+            )
         except Exception:  # noqa: BLE001
             return "-"
         if not players:
@@ -1636,9 +1785,18 @@ class PhraseServer:
             hid = p.player_id in tasker_hidden
             task_btn = "Показать" if hid else "Скрыть"
             task_title = "вернуть в виджеты Tasker" if hid else "не показывать в Tasker"
+            disp_name = str(getattr(p, "display_name", None) or p.name or p.player_id)
             rows.append(
-                f"<tr><td><b>{html_mod.escape(p.name)}</b><br>"
-                f"<small style='color:#888'>{html_mod.escape(p.player_id)}</small></td>"
+                f"<tr><td><b>{html_mod.escape(disp_name)}</b><br>"
+                f"<small style='color:#888'>{html_mod.escape(p.player_id)}</small><br>"
+                f"<form method='POST' action='/player_rename' style='display:inline'>"
+                f"<input type='hidden' name='player_id' value='{html_mod.escape(p.player_id)}'>"
+                f"<input type='hidden' name='back' value='/'>"
+                f"<input type='text' name='name' size='10' "
+                f"value='{html_mod.escape(disp_name)}' title='кастомное имя плеера в MA'> "
+                f"<button type='submit' class='btn-s' "
+                f"title='переименовать (display_name = config.name || имя анонса)'>✎</button>"
+                f"</form></td>"
                 f"<td>{html_mod.escape(_playback_str(p))}</td>"
                 f"<td>{int(getattr(p, 'volume_level', 0) or 0)}</td>"
                 f"<td><form method='POST' action='/timevol' style='display:inline'>"
@@ -2053,6 +2211,7 @@ async def handle_phrase(ctx, params: dict) -> str:
         "play_pause", "volume_up", "volume_dn",
         "channel", "next_channel", "prev_channel",
         "volume_get", "bind_player", "repeat_toggle", "shuffle_toggle",
+        "repeat_on", "repeat_off", "shuffle_on", "shuffle_off",
     ):
         return await _room_command(ctx, action, room, value)
 
@@ -2081,6 +2240,7 @@ _NAIDI_RE = re.compile(r"^\s*(?:найди|найти)(?:\s+|$)", re.IGNORECASE)
 _FILE_RE = re.compile(
     r"^\s*(?:файл|файлы)(?:\s+(?:на\s+)?диск\w*)?(?:\s+|$)", re.IGNORECASE
 )
+_FAV_RE = re.compile(r"^\s*избранное(?:\s+|$)", re.IGNORECASE)
 
 
 def _strip_optional_vkluchi(
@@ -2088,14 +2248,18 @@ def _strip_optional_vkluchi(
     keyword_radio: bool = False,
     keyword_find: bool = False,
     keyword_file: bool = False,
+    keyword_favorite: bool = False,
 ) -> str:
     """Необязательное «включи»/«включить» в начале value («(включи) спотифай X»,
     «(включи) радио X»); для радио — ещё и ключевое «радио» («включи радио Дорожное»
     → «Дорожное»); для find_artist — ключевое «найди/найти» («найди Depeche Mode»
     → «Depeche Mode»); для find_file — ещё и «файл/файлы (на диске)»
-    («найди файл на диске demo.mp3» → «demo.mp3»). Колонка обычно срезает всё
-    это сама, но /cmd — публичный контракт, поэтому сервер терпим к лишним
-    словам."""
+    («найди файл на диске demo.mp3» → «demo.mp3»); для favorite_name — ключевое
+    «избранное» («Избранное chillout» → «chillout»; кейс владельца 17.12:
+    станция Лайт шлёт value целиком, «Избранное …» с заглавной — срез
+    «избранное » в слушателе станции регистрозависим, ${PH#избранное } не
+    берёт «Избранное …»). Колонка обычно срезает всё это сама, но /cmd —
+    публичный контракт, поэтому сервер терпим к лишним словам."""
     query = _VKL_RE.sub("", query, count=1).strip()
     if keyword_radio:
         query = _RADIO_RE.sub("", query, count=1).strip()
@@ -2103,6 +2267,8 @@ def _strip_optional_vkluchi(
         query = _NAIDI_RE.sub("", query, count=1).strip()
     if keyword_file:
         query = _FILE_RE.sub("", query, count=1).strip()
+    if keyword_favorite:
+        query = _FAV_RE.sub("", query, count=1).strip()
     return query
 
 
@@ -2113,6 +2279,7 @@ async def _search_play(ctx, action: str, room: str | None, value: str | None) ->
         keyword_radio=action == "radio_station",
         keyword_find=action in ("find_artist", "find_file"),
         keyword_file=action == "find_file",
+        keyword_favorite=action == "favorite_name",
     )
     requests_log.log_request(f"[{room or chr(0x2014)}] {query or action}")
     answer = await _search_play_do(ctx, action, room, value)
@@ -2123,6 +2290,10 @@ async def _search_play(ctx, action: str, room: str | None, value: str | None) ->
 async def _search_play_do(ctx, action: str, room: str | None, value: str | None) -> str:
     """MA-комната → player_id → ma_api."""
     pid = ctx.resolve_player_id(room) if room else None
+    if not pid and room:
+        # имя/id плеера MA напрямую (кейс владельца 17.12: HA-дашборд «Музыка»
+        # шлёт название ПЛЕЕРА в поле room — «Улица», «HomePod1» и т.п.)
+        pid = _player_ref(ctx, room)
     if not pid:
         return f"ERROR: комната не найдена или плеер недоступен (room={room})\n{_players_text(ctx)}"
     query = _strip_optional_vkluchi(
@@ -2130,6 +2301,7 @@ async def _search_play_do(ctx, action: str, room: str | None, value: str | None)
         keyword_radio=action == "radio_station",
         keyword_find=action in ("find_artist", "find_file"),
         keyword_file=action == "find_file",
+        keyword_favorite=action == "favorite_name",
     )
     if not query:
         return "ERROR пустое value"
@@ -2177,6 +2349,10 @@ async def _room_command(ctx, action: str, room: str | None, value: str | None) -
     """Команды «в комнате» (в т.ч. кнопки BT-пульта): toggle/play_pause/play/pause,
     next/prev/volume/volume_up/dn/channel(±)/whats_playing/switch."""
     pid = ctx.resolve_player_id(room) if room else None
+    if not pid and room:
+        # имя/id плеера MA напрямую (кейс владельца 17.12: HA-дашборд «Музыка»
+        # шлёт название ПЛЕЕРА в поле room — «Улица», «HomePod1» и т.п.)
+        pid = _player_ref(ctx, room)
     if not pid:
         return f"ERROR: комната не найдена или плеер недоступен (room={room})\n{_players_text(ctx)}"
     mass = ctx.mass
@@ -2264,17 +2440,26 @@ async def _room_command(ctx, action: str, room: str | None, value: str | None) -
         # value — целевая комната (если известна), иначе текущая комната станции
         target = value if value in ctx.rooms else room
         return await ma_api.switch_here(ctx.mass, ctx, target)
-    if action in ("repeat_toggle", "shuffle_toggle"):
-        # тумблеры для станционного скрипта v6 (целые слова «повтор»/«рандом»):
-        # состояние очереди читает мост — LMS-jstat станции больше не нужен
-        key = "repeat" if action == "repeat_toggle" else "shuffle"
-        on = not ma_api.queue_flags(mass, pid)[key]
-        setter = ma_api.repeat_set if action == "repeat_toggle" else ma_api.shuffle_set
+    if action in (
+        "repeat_toggle", "shuffle_toggle", "repeat_on", "repeat_off",
+        "shuffle_on", "shuffle_off",
+    ):
+        # тумблеры станционного скрипта v6/v7 (целые слова «повтор»/«рандом»):
+        # состояние очереди читает мост — LMS-jstat станции больше не нужен.
+        # _on/_off — явные set-команды java-контракта (stateForRun «Повтор»/
+        # «Рандом», их шлют Tasker-виджеты и пульты; кейс владельца 17.12
+        # 07:40-41: «ERROR unknown action: shuffle_on»).
+        is_repeat = action.startswith("repeat")
+        if action.endswith("_toggle"):
+            on = not ma_api.queue_flags(mass, pid)[("repeat" if is_repeat else "shuffle")]
+        else:
+            on = action.endswith("_on")
+        setter = ma_api.repeat_set if is_repeat else ma_api.shuffle_set
         if await setter(mass, pid, on):
-            if action == "repeat_toggle":
+            if is_repeat:
                 return "повтор включён" if on else "повтор выключен"
             return "рандом включён" if on else "рандом выключен"
-        return "ERROR ma toggle"
+        return "ERROR ma repeat" if is_repeat else "ERROR ma shuffle"
     if action == "volume_get":
         # чтение громкости (паритет «какая громкость» навыка «Раз Два»)
         return f"громкость {ma_api.player_state(mass, pid)['volume']}"
