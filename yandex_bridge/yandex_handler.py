@@ -480,6 +480,7 @@ async def _action(request_id: str | None, body: dict[str, Any], ctx: BridgeConte
             cap_descs.append(
                 f"{button or (instance or cap_type)}="
                 + ("-" if value is None else str(value))
+                + (" (относительно)" if relative else "")
                 + (" (не поддержано)" if unsupported else "")
             )
 
