@@ -207,7 +207,7 @@ dispatch(){ KIND=$1; PH=$2
     "спотифай"|"Спотифай") log 'спотифай: ждём хвост'; return 1 ;;
     "spotify "*|"Spotify "*) cancel_say; hook_spotify "${PH#spotify }"; return 0 ;;
     "spotify"|"Spotify") log 'spotify: ждём хвост'; return 1 ;;
-    "избранное "*|"Избранное "*) cancel_say; hook_favorite "${PH#избранное }"; return 0 ;;
+    "избранное "*|"Избранное "*) cancel_say; case "$PH" in "Избранное "*) hook_favorite "${PH#Избранное }";; *) hook_favorite "${PH#избранное }";; esac; return 0 ;;
     "избранное"|"Избранное") log 'избранное: ждём название'; return 1 ;;
     "радио "*|"Радио "*) cancel_say; hook_radio "${PH#радио }"; return 0 ;;
     "радио"|"Радио") log 'радио: ждём название'; return 1 ;;

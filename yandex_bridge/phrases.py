@@ -2118,6 +2118,7 @@ _NAIDI_RE = re.compile(r"^\s*(?:найди|найти)(?:\s+|$)", re.IGNORECASE)
 _FILE_RE = re.compile(
     r"^\s*(?:файл|файлы)(?:\s+(?:на\s+)?диск\w*)?(?:\s+|$)", re.IGNORECASE
 )
+_FAV_RE = re.compile(r"^\s*избранное(?:\s+|$)", re.IGNORECASE)
 
 
 def _strip_optional_vkluchi(
@@ -2125,14 +2126,18 @@ def _strip_optional_vkluchi(
     keyword_radio: bool = False,
     keyword_find: bool = False,
     keyword_file: bool = False,
+    keyword_favorite: bool = False,
 ) -> str:
     """Необязательное «включи»/«включить» в начале value («(включи) спотифай X»,
     «(включи) радио X»); для радио — ещё и ключевое «радио» («включи радио Дорожное»
     → «Дорожное»); для find_artist — ключевое «найди/найти» («найди Depeche Mode»
     → «Depeche Mode»); для find_file — ещё и «файл/файлы (на диске)»
-    («найди файл на диске demo.mp3» → «demo.mp3»). Колонка обычно срезает всё
-    это сама, но /cmd — публичный контракт, поэтому сервер терпим к лишним
-    словам."""
+    («найди файл на диске demo.mp3» → «demo.mp3»); для favorite_name — ключевое
+    «избранное» («Избранное chillout» → «chillout»; кейс владельца 17.12:
+    станция Лайт шлёт value целиком, «Избранное …» с заглавной — срез
+    «избранное » в слушателе станции регистрозависим, ${PH#избранное } не
+    берёт «Избранное …»). Колонка обычно срезает всё это сама, но /cmd —
+    публичный контракт, поэтому сервер терпим к лишним словам."""
     query = _VKL_RE.sub("", query, count=1).strip()
     if keyword_radio:
         query = _RADIO_RE.sub("", query, count=1).strip()
@@ -2140,6 +2145,8 @@ def _strip_optional_vkluchi(
         query = _NAIDI_RE.sub("", query, count=1).strip()
     if keyword_file:
         query = _FILE_RE.sub("", query, count=1).strip()
+    if keyword_favorite:
+        query = _FAV_RE.sub("", query, count=1).strip()
     return query
 
 
@@ -2150,6 +2157,7 @@ async def _search_play(ctx, action: str, room: str | None, value: str | None) ->
         keyword_radio=action == "radio_station",
         keyword_find=action in ("find_artist", "find_file"),
         keyword_file=action == "find_file",
+        keyword_favorite=action == "favorite_name",
     )
     requests_log.log_request(f"[{room or chr(0x2014)}] {query or action}")
     answer = await _search_play_do(ctx, action, room, value)
@@ -2167,6 +2175,7 @@ async def _search_play_do(ctx, action: str, room: str | None, value: str | None)
         keyword_radio=action == "radio_station",
         keyword_find=action in ("find_artist", "find_file"),
         keyword_file=action == "find_file",
+        keyword_favorite=action == "favorite_name",
     )
     if not query:
         return "ERROR пустое value"

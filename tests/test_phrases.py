@@ -515,6 +515,37 @@ def test_favorite_name_finds_radio() -> None:
     assert mass.music.radios.calls[0]["favorite"] is True
 
 
+def test_favorite_name_strips_keyword_value() -> None:
+    """«Избранное chillout» одним value (кейс владельца 17.12, станция Лайт:
+    срез «избранное » в слушателе станции регистрозависим — value пришёл
+    целиком, сервер искал закладку с именем «Избранное chillout»). Сервер
+    срезает ключевое слово сам, как для радио/найди/файл."""
+    mass = _FakeMass(
+        [_FakePlayer("p1", "Душ-спикер")],
+        favorites={"radios": [_FakeTrack("1. Chillout", "radio://chillout")]},
+    )
+    text = asyncio.run(handle_phrase(_ctx(mass), {
+        "action": "favorite_name", "room": "Душ", "value": "Избранное chillout",
+    }))
+    assert text == "1. Chillout"
+    assert mass.player_queues.played == [("p1", "radio://chillout")]
+
+
+def test_favorite_name_strips_keyword_vkluchi_capital() -> None:
+    """«Включи Избранное электропоп» — «включи» + «избранное» вместе, обе
+    заглавные (кейс владельца 17.12 06:47)."""
+    mass = _FakeMass(
+        [_FakePlayer("p1", "Душ-спикер")],
+        favorites={"radios": [_FakeTrack(">2. Электропоп", "radio://electropop")]},
+    )
+    text = asyncio.run(handle_phrase(_ctx(mass), {
+        "action": "favorite_name", "room": "Душ",
+        "value": "Включи Избранное электропоп",
+    }))
+    assert text == ">2. Электропоп"
+    assert mass.player_queues.played == [("p1", "radio://electropop")]
+
+
 def test_favorite_name_not_found() -> None:
     mass = _FakeMass(
         [_FakePlayer("p1", "Душ-спикер")],
