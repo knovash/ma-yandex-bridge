@@ -950,6 +950,90 @@ class StationsManager:
             pass
         return await local_ip()
 
+    async def features_install_repo(
+        self, ip: str, service: str, server_ip: str | None = None
+    ) -> str:
+        """Установить фичу ИЗ РЕПОЗИТОРИЯ (station_features/<svc>/).
+
+        Не зависит от станции-донора: файлы — актуальные версии, снятые
+        в репо 17.12 (wp/bt) и из alice-root-wizard (sq/ap). После записи —
+        bt.conf/room-sync/SAC (wp/bt), Entware+уникализация (ap),
+        имя плеера = комната (sq), старт init, обновление статуса.
+        server_ip — адрес моста для SAC/bt.conf станции (по умолчанию
+        mass.streams.base_url → local_ip).
+        """
+        service = (service or "").strip()
+        manifest = SERVICE_FILES.get(service) or ()
+        if not manifest:
+            return (
+                f"установка из репо недоступна для фичи {service!r}: файлы не "
+                "хранятся в репо"
+            )
+        missing = [
+            base for base, _, _ in manifest
+            if not (STATION_FEATURE_DIR / service / base).exists()
+        ]
+        if missing:
+            return f"в репо нет файлов: {', '.join(missing)}"
+        root = self._root()
+        st_t = find_by_ip(root["stations"], ip)
+        room = str((st_t or {}).get("room") or "")
+        server_ip = server_ip or await self._server_ip()
+        password = root["sshPassword"]
+        port_t = (st_t or {}).get("port", SSH_PORT) if st_t else SSH_PORT
+        out: list[str] = [
+            f"фичи ({service}) из репо → {ip}; комната: {room or '?'}"
+        ]
+        await self.op_ssh(ip, "mount -o remount,rw / 2>/dev/null")
+        for base, path, executable in manifest:
+            data = (STATION_FEATURE_DIR / service / base).read_bytes()
+            await self.op_ssh(ip, f"mkdir -p '{path.rsplit('/', 1)[0]}'")
+            await ssh_put(ip, port_t, password, path, data, executable)
+            out.append(f"  {path}: ok ({len(data)} байт)")
+        await self.op_ssh(ip, "mount -o remount,ro / 2>/dev/null")
+        bt_conf = f"server {server_ip}:8888\ndefault {room}\n"
+        if service in ("wp", "bt"):
+            tail = (
+                "mount -o remount,rw / 2>/dev/null\n"
+                "mkdir -p /data/opt\n"
+                f"cat > /data/opt/bt.conf <<'BT'\n{bt_conf}\nBT\n"
+                # SAC слушателя — тоже на актуальный адрес моста (в репо-снапшоте
+                # командlistener-а остался адрес донорской станции)
+                f"sed -i 's|http://[0-9.]*:8888|http://{server_ip}:8888|g' "
+                "/data/opt/bin/commandslistener.sh\n"
+                "mount -o remount,ro / 2>/dev/null\n"
+                + script_service(service, True)
+                + "\n" + script_status()
+            )
+        elif service == "sq":
+            # имя squeezelite-плеера в Lyrion = комната станции (как squeezelite.sh)
+            tail = (
+                f"sed -i 's#^N=.*#N=\\\"{room}\\\"#' /etc/init.d/S98squeeze\n"
+                "mount -o remount,ro / 2>/dev/null\n"
+                + script_service("sq", True)
+                + "\n" + script_status()
+            )
+        else:  # ap
+            # Entware: shairport-sync/nqptp/avahi + уникальный avahi host-name
+            tail = (
+                "/opt/bin/opkg update >/dev/null 2>&1 || true\n"
+                "/opt/bin/opkg install shairport-sync nqptp avahi >/dev/null 2>&1 || true\n"
+                "SN=$(tr ' ' '\\n' < /proc/cmdline | grep androidboot.serialno | cut -d= -f2)\n"
+                "[ -n \"$SN\" ] && sed -i \"s#yandexmicro-[A-Za-z0-9_-]*#yandexmicro-$SN#g\" "
+                "/etc/init.d/S99zairplay-lite1\n"
+                "mount -o remount,ro / 2>/dev/null\n"
+                + script_service("ap", True)
+                + "\n" + script_status()
+            )
+        res = await self.op_ssh(ip, tail)
+        if st_t is not None:
+            apply_status_sync(root, st_t, res, None)
+            await self._save(root)
+        if service in ("wp", "bt"):
+            out.append(f"  bt.conf: {bt_conf.replace(chr(10), ' | ')}")
+        out.append(f"  статус: {res[:220]}")
+        return "\n".join(out)
+
     # --- список/скан ---
 
     async def add_station(self, ip_or_line: str) -> str:
