@@ -523,7 +523,7 @@ def test_alice_prefix_skaz_raz_stripped() -> None:
     asyncio.run(handle_alice(_envelope("это комната Душ"), ctx))
     resp = asyncio.run(handle_alice(_envelope("скажи раз 2 что играет"), ctx))
     assert resp["response"]["text"] == (
-        "сейчас играет «Personal Jesus — Depeche Mode» (Душ-спикер)"
+        "Сейчас играет Personal Jesus — Depeche Mode, громкость 10"
     ), "список играющих плееров: имя трека + имя плеера"
     resp = _run_with_bg(handle_alice(_envelope("скажи раз два переключи музыку в гараж"), ctx))
     assert resp["response"]["text"] == "Переключаю", "transfer в фоне, ответ сразу"
@@ -542,7 +542,7 @@ def test_whats_playing() -> None:
     asyncio.run(handle_alice(_envelope("это комната Душ"), ctx))
     resp = asyncio.run(handle_alice(_envelope("что играет"), ctx))
     assert resp["response"]["text"] == (
-        "сейчас играет «Personal Jesus — Depeche Mode» (Душ-спикер)"
+        "Сейчас играет Personal Jesus — Depeche Mode, громкость 10"
     )
 
 

@@ -329,23 +329,23 @@ def test_action_whats_playing_voices_alice() -> None:
     ctx._alice_rooms_raw = {"alice-1": "Душ"}
     calls: list[tuple] = []
     saved_say = yandex_handler.alice_say.voice_say
-    saved_wpt = yandex_handler.ma_api.whats_playing_text
+    saved_report = yandex_handler.ma_api.whats_playing_report
 
     async def fake_say(_ctx, alice, value):
         calls.append((alice, value))
         return "ALICE ok"
 
-    async def fake_wpt(_mass):
+    async def fake_report(_mass, _pid=None, _name=""):
         return "сейчас играет «Kraftwerk - The Model»"
 
     yandex_handler.alice_say.voice_say = fake_say
-    yandex_handler.ma_api.whats_playing_all_text = fake_wpt
+    yandex_handler.ma_api.whats_playing_report = fake_report
     try:
         dev_id = ctx.action_device_id("Душ", "Что играет")
         cap = asyncio.run(_run_action(ctx, dev_id, True))["payload"]["devices"][0]["capabilities"][0]
     finally:
         yandex_handler.alice_say.voice_say = saved_say
-        yandex_handler.ma_api.whats_playing_text = saved_wpt
+        yandex_handler.ma_api.whats_playing_report = saved_report
     result = cap["state"]["action_result"]
     assert result["status"] == "DONE"
     assert "value" not in cap["state"], "одноразовая кнопка — state без value"

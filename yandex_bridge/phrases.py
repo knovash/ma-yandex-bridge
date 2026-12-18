@@ -2699,6 +2699,17 @@ async def _room_command(ctx, action: str, room: str | None, value: str | None) -
         # имя/id плеера MA напрямую (кейс владельца 17.12: HA-дашборд «Музыка»
         # шлёт название ПЛЕЕРА в поле room — «Улица», «HomePod1» и т.п.)
         pid = _player_ref(ctx, room)
+    if action in ("whats_playing", "whats_playing_text", "title"):
+        # ЕДИНЫЙ текст (владелец 18.12) — ДО guard'а: работает и когда плеер
+        # комнаты недоступен (спека: «плеер не играет → Сейчас <Плеер> не
+        # играет, играет …»); pid None = считаем не играющим
+        mass = ctx.mass
+        pname = ""
+        if pid:
+            pl = mass.players.get_player(pid)
+            pname = str(getattr(pl, "name", "") or "") if pl else ""
+        text = await ma_api.whats_playing_report(mass, pid, pname or room or "")
+        return re.sub(r"^MA:\s*", "", text, count=1)
     if not pid:
         return f"ERROR: комната не найдена или плеер недоступен (room={room})\n{_players_text(ctx)}"
     mass = ctx.mass
@@ -2776,10 +2787,6 @@ async def _room_command(ctx, action: str, room: str | None, value: str | None) -
         if not await ctx.do_command(room, "channel", delta, True):
             return "ERROR ma channel step"
         return f"MA: канал {ctx.current_channel(room)}"
-    if action in ("whats_playing", "whats_playing_text", "title"):
-        # «MA:» — служебный префикс ma_api, голосом станции не произносится
-        text = await ma_api.whats_playing_text(mass, pid)
-        return re.sub(r"^MA:\s*", "", text, count=1)
     if action == "switch_here":
         return await ma_api.switch_here(ctx.mass, ctx, room)
     if action == "switch_room":

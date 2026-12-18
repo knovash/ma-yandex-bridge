@@ -1455,86 +1455,120 @@ async def favorite_name_play(
     return f"ERROR ma favorites: «{query}» не найдено в Избранном"
 
 
-async def whats_playing_all_text(mass: MusicAssistant) -> str:
-    """«что играет» по ВСЕМ играющим плеерам (владелец 15.12):
-    «сейчас играет «X — Artist» (HomePod1), «Y» (Душ)».
-    Ни один не играет → «MA: сейчас ничего не играет».
-    Эффективное «играет» — как в switch_here (playback_state или очередь).
+_NOISE_WORDS = (
+    "19\\d{2}|20\\d{2}|ремастер\\w*|ремикс\\w*|remaster\\w*|remix\\w*|"
+    "re-?issue|versi\\w*|верси\\w*|edit(?:ion)?|deluxe|bonus|single|"
+    "extended|original|feat\\.?\\w*|featuring|instrumental|инструментал\\w*|"
+    "karaoke|караоке|mono|stereo|моно|стерео|cover|кавер|hq|hd|4k|промо|promo|"
+    "mix|live|концерт"
+)
+
+
+def _clean_title(name: str) -> str:
+    """Название для озвучки (владелец 18.12): убрать «служебный» шум —
+    скобки с ремастер/ремикс/год/feat/версия и т.п., голый год, хвосты
+    после тире вида «— Remaster 2011». Всё осмысленное сохраняется."""
+    if not name:
+        return name
+    out = re.sub(r"\s*[(\[][^)\]]*?(?:" + _NOISE_WORDS + r")[^)\]]*[)\]]", " ", name, flags=re.I)
+    out = re.sub(r"\s*\b(?:" + _NOISE_WORDS + r")\b\s*$", " ", out, flags=re.I)
+    out = re.sub(r"\s*\b(?:19\d{2}|20\d{2})\b\s*", " ", out)
+    for _ in range(3):
+        trimmed = re.sub(r"[\s\-–—]+$", "", out)
+        if trimmed == out:
+            break
+        out = trimmed
+    out = re.sub(r"\s{2,}", " ", out).strip(" \t-–—,;·")
+    return out or name.strip()
+
+
+async def _queue_label(mass: MusicAssistant, pid: str) -> tuple[str, bool]:
+    """(очищенное название играющего, флаг «играет») по очереди плеера.
+    Подписчик синхрогруппы играет поток лидера — берём очередь лидера."""
+    try:
+        player = mass.players.get_player(pid)
+    except Exception:  # noqa: BLE001
+        return "", False
+    if player is None or not getattr(player, "available", False):
+        return "", False
+    st = player_state(mass, pid).get("playback", "idle")
+    eff = _is_effectively_playing(mass, pid)
+    q_state = _queue_state(mass, pid)
+
+    def _cur(p: str):
+        try:
+            q = mass.player_queues.get_active_queue(p)
+        except Exception as exc:  # noqa: BLE001
+            LOGGER.debug("get_active_queue(%s) failed: %s", p, exc)
+            return None
+        return getattr(q, "current_item", None) if q is not None else None
+
+    item = _cur(pid)
+    synced_to = getattr(player, "synced_to", None)
+    if synced_to and _is_effectively_playing(mass, str(synced_to)):
+        litem = _cur(str(synced_to))
+        if litem is not None:
+            item = litem
+    name = _item_text(item) if item is not None else ""
+    if not name or (st not in ("playing", "paused") and q_state not in ("playing", "paused")):
+        return "", False
+    artist = getattr(item, "artist", None) if item is not None else None
+    raw = f"{name} — {artist}" if artist else name
+    return _clean_title(raw), bool(eff or st == "playing" or q_state == "playing")
+
+
+async def whats_playing_report(
+    mass: MusicAssistant, player_id: str | None, player_name: str = ""
+) -> str:
+    """ЕДИНЫЙ текст «что играет» (владелец 18.12): станция, BT-пульт,
+    навык «Раз Два», кнопка УДЯ «Что играет» — один построитель вместо трёх.
+
+    Играет запрошенный плеер:
+      «Сейчас играет <Название>, громкость <N>»
+      + играют другие: «, еще играет <имена плееров через запятую>»
+    Не играет (в т.ч. на паузе):
+      «Сейчас <Плеер> не играет»
+      + играют другие: «, играет <имена>»
+    Название чистится от скобочного шума (_clean_title). Синхрогруппа:
+    лидер/подписчики играют ОДИН поток — в «еще играет» не дублируются.
     """
-    parts: list[str] = []
-    seen_names: set[str] = set()
+    target = str(player_id) if player_id else ""
+    target_name = (player_name or "").strip() or (target or "плеер")
     try:
         players = list(mass.players.all_players())
     except Exception:  # noqa: BLE001
         players = []
+    target_leader = ""
     for pl in players:
-        pid = str(pl.player_id)
-        pname = str(getattr(pl, "name", "") or pid)
-        if pname.strip().lower() in seen_names:
-            continue  # дубль основного/протокольного плеера
-        seen_names.add(pname.strip().lower())
+        if str(pl.player_id) == target:
+            target_leader = str(getattr(pl, "synced_to", "") or "")
+            break
+    seen = {s for s in (target, target_leader) if s}
+    others: list[str] = []
+    playing = False
+    label = ""
+    volume = 0
+    for pl in players:
         if not getattr(pl, "available", True):
             continue
-        if not _is_effectively_playing(mass, pid):
+        pid = str(pl.player_id)
+        pname = str(getattr(pl, "name", "") or pid).strip()
+        if pid == target:
+            label, playing = await _queue_label(mass, pid)
+            volume = int(getattr(pl, "volume_level", 0) or 0)
             continue
-        try:
-            q = mass.player_queues.get_active_queue(pid)
-            item = getattr(q, "current_item", None) if q is not None else None
-        except Exception:  # noqa: BLE001
-            item = None
-        label = _item_text(item) if item is not None else ""
-        if not label:
+        if pid in seen:
+            continue  # лидер/подписчик запрошенного — тот же поток
+        if str(getattr(pl, "synced_to", "") or "") == target:
             continue
-        artist = getattr(item, "artist", None) if item is not None else None
-        if artist:
-            label += f" — {artist}"
-        parts.append(f"«{label}» ({pname})")
-    if not parts:
-        return "MA: сейчас ничего не играет"
-    return "MA: сейчас играет " + ", ".join(parts)
-
-
-async def whats_playing_text(mass: MusicAssistant, player_id: str) -> str:
-    """«что играет»: текст из active queue → current_item (для озвучки станцией).
-
-    current_item есть в очереди и на паузе — сверяемся с playback_state:
-    играет → «сейчас играет», на паузе → «на паузе», иначе «ничего не играет».
-    Участник синхрогруппы со своей ПУСТОЙ очередью играет поток лидера —
-    отвечаем по очереди лидера (иначе «что играет» на подписчике врёт).
-    """
-    try:
-        player = mass.players.get_player(player_id)
-    except Exception:  # noqa: BLE001
-        player = None
-    if player is None or not getattr(player, "available", False):
-        return "MA: плеер недоступен"
-    st = player_state(mass, player_id).get("playback", "idle")
-    eff = _is_effectively_playing(mass, player_id)
-    q_state = _queue_state(mass, player_id)
-
-    def _current_item(pid: str):
-        try:
-            # get_active_queue СИНХРОННЫЙ (controller.py: def get_active_queue)
-            q = mass.player_queues.get_active_queue(pid)
-        except Exception as exc:  # noqa: BLE001
-            LOGGER.warning("get_active_queue(%s) failed: %s", pid, exc)
-            return None
-        return getattr(q, "current_item", None) if q is not None else None
-
-    item = _current_item(player_id)
-    name = _item_text(item) if item is not None else ""
-    synced_to = getattr(player, "synced_to", None)
-    if synced_to:
-        leader = mass.players.get_player(synced_to)
-        if leader is not None and _is_effectively_playing(mass, synced_to):
-            # подписчик играет поток лидера — «что играет» по очереди лидера
-            litem = _current_item(synced_to)
-            lname = _item_text(litem) if litem is not None else ""
-            if lname:
-                item, name = litem, lname
-    if not name or (st not in ("playing", "paused") and q_state not in ("playing", "paused")):
-        return "MA: сейчас ничего не играет"
-    if eff or st == "playing" or q_state == "playing":
-        artist = getattr(item, "artist", None) if item is not None else None
-        return f"MA: сейчас играет «{name}»" + (f" — {artist}" if artist else "")
-    return f"MA: на паузе «{name}»"
+        if _is_effectively_playing(mass, pid):
+            others.append(pname)
+    if playing:
+        out = f"Сейчас играет {label}, громкость {volume}"
+        if others:
+            out += ", еще играет " + ", ".join(others)
+        return out
+    out = f"Сейчас {target_name} не играет"
+    if others:
+        out += ", играет " + ", ".join(others)
+    return out

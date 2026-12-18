@@ -644,13 +644,13 @@ def test_whats_playing() -> None:
     mass = _FakeMass([_FakePlayer("p1", "Душ-спикер", playback="playing")])
     mass.player_queues.queue = _FakeQueue(_FakeQueueItem("Personal Jesus", "Depeche Mode"))
     text = asyncio.run(handle_phrase(_ctx(mass), {"action": "whats_playing", "room": "Душ"}))
-    assert text == "сейчас играет «Personal Jesus» — Depeche Mode"
+    assert text == "Сейчас играет Personal Jesus — Depeche Mode, громкость 10"
 
 
 def test_whats_playing_nothing() -> None:
     mass = _FakeMass([_FakePlayer("p1", "Душ-спикер")])
     text = asyncio.run(handle_phrase(_ctx(mass), {"action": "title", "room": "Душ"}))
-    assert text == "сейчас ничего не играет"
+    assert text == "Сейчас Душ-спикер не играет"
 
 
 def test_switch_source_idle_player_queue_playing() -> None:
@@ -715,7 +715,7 @@ def test_whats_playing_queue_state_playing() -> None:
     q.state = "playing"
     mass.player_queues.queue = q
     text = asyncio.run(handle_phrase(_ctx(mass), {"action": "whats_playing", "room": "Душ"}))
-    assert text == "сейчас играет «Radio Paradise»"
+    assert text == "Сейчас играет Radio Paradise, громкость 10"
 
 
 def test_whats_playing_paused_queue() -> None:
@@ -723,7 +723,7 @@ def test_whats_playing_paused_queue() -> None:
     mass = _FakeMass([_FakePlayer("p1", "Душ-спикер", playback="paused")])
     mass.player_queues.queue = _FakeQueue(_FakeQueueItem("The Model", "Kraftwerk"))
     text = asyncio.run(handle_phrase(_ctx(mass), {"action": "whats_playing", "room": "Душ"}))
-    assert text == "на паузе «The Model»"
+    assert text == "Сейчас Душ-спикер не играет"
 
 
 def test_ma_next_by_player_name() -> None:
@@ -763,7 +763,7 @@ def test_whats_playing_follower_reports_leader_queue() -> None:
     ])
     mass.player_queues.queue = _FakeQueue(current_item=_FakeQueueItem("Лошадка"))
     text = asyncio.run(handle_phrase(_ctx(mass), {"action": "whats_playing", "room": "Гараж"}))
-    assert text == "сейчас играет «Лошадка»"
+    assert text == "Сейчас играет Лошадка, громкость 10"
 
 
 def test_switch_room_transfers_playing() -> None:
