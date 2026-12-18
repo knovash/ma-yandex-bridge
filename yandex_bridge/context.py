@@ -406,6 +406,37 @@ class MassBridgeContext(BridgeContext):
             st["playback"] = "playing"
         return st
 
+    async def _channel_anchor_by_playback(self, player_id: str, items) -> int | None:
+        """Индекс ИГРАЮЩЕЙ записи каналов в items — якорь ±1 по факту (бэклог 17.12).
+
+        Матч: uri активной очереди против uri записи (равно/префикс — у стримов
+        бывают хвосты-параметры), фолбэк — точное имя записи. Играющего нет
+        (пустая очередь/пауза без current_item) или не найдено → None
+        (вызывающий возьмёт сохранённый якорь).
+        """
+        try:
+            queue = self.mass.player_queues.get_active_queue(player_id)
+            item = getattr(queue, "current_item", None) if queue is not None else None
+        except Exception as exc:  # noqa: BLE001 — нет очереди = нет якоря
+            LOGGER.debug("channel anchor: очередь %s недоступна: %s", player_id, exc)
+            return None
+        if item is None:
+            return None
+        cur_uri = str(getattr(item, "uri", "") or "").strip()
+        cur_name = str(getattr(item, "name", "") or "").strip().casefold()
+        for idx, entry in enumerate(items, start=1):
+            uri = str(getattr(entry, "uri", "") or "").strip()
+            if (
+                cur_uri
+                and uri
+                and (cur_uri == uri or cur_uri.startswith(uri) or uri.startswith(cur_uri))
+            ):
+                return idx
+            name = str(getattr(entry, "name", "") or "").strip().casefold()
+            if cur_name and name and cur_name == name:
+                return idx
+        return None
+
     async def do_command(self, room: str, instance: str, value, relative: bool) -> bool:
         player_id = self.resolve_player_id(room)
         if not player_id or self.mass is None:
@@ -442,9 +473,12 @@ class MassBridgeContext(BridgeContext):
                 order_by = radio_order_key(getattr(self.provider, "radio_order", None))
                 if relative:
                     # ±1 («канал вперёд/назад») — листание ПО ИСТОЧНИКУ
-                    # (Shortcuts/Favorite radio), а не next/prev трека очереди:
-                    # последний сыгранный канал комнаты ± 1 с клампом
-                    # 1..размер списка («дыры» сохраняют нумерацию)
+                    # (Shortcuts/Favorite radio), а не next/prev трека очереди.
+                    # ЯКОРЬ ПО ФАКТУ (бэклог 17.12): при каждом переключении
+                    # сверяем сохранённый канал с играющим — если играющая
+                    # запись найдена в источнике, якорь переопределяется на её
+                    # индекс (ручные включения через MA UI/LMS не сбивают
+                    # листание); не найдена — сохранённый якорь (нет — база 0).
                     items = await ma_api.channel_list(
                         self.mass, source=source, order_by=order_by
                     )
@@ -453,6 +487,13 @@ class MassBridgeContext(BridgeContext):
                         LOGGER.warning("channel ±1: источник %s пуст — игнор", source)
                         return False
                     base = self._last_channel.get(room, 0)
+                    played = await self._channel_anchor_by_playback(player_id, items)
+                    if played is not None and played != base:
+                        LOGGER.info(
+                            "channel anchor [%s]: %s → %s (по факту играет)",
+                            source, base, played,
+                        )
+                        base = played
                     target = max(1, min(count, base + (1 if (value or 0) > 0 else -1)))
                     done = await ma_api.play_radio_channel(
                         self.mass, player_id, target, order_by=order_by, source=source

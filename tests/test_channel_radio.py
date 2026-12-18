@@ -80,6 +80,13 @@ class _FakeQueues:
     def __init__(self) -> None:
         self.cleared: list[str] = []
         self.played: list[tuple[str, str]] = []
+        self.current: dict[str, object] = {}  # queue_id → current_item (якорь по факту)
+
+    def get_active_queue(self, queue_id: str):
+        cur = self.current.get(queue_id)
+        if cur is None:
+            return None
+        return types.SimpleNamespace(current_item=cur)
 
     async def play_media(self, queue_id: str, media, option=None) -> None:
         self.played.append((queue_id, str(media)))
@@ -298,6 +305,58 @@ def test_do_command_relative_empty_source_fails() -> None:
     mass, _ = _mass_with_favorites(0)
     ctx = MassBridgeContext(_FakeProvider(mass))
     assert asyncio.run(ctx.do_command("Душ", "channel", 1, True)) is False
+
+
+def test_do_command_relative_anchor_from_playback() -> None:
+    """ЯКОРЬ ПО ФАКТУ (бэклог 17.12): якоря нет (рестарт MA) — база берётся
+    с того, что играет: играет №5 → «вперёд» = №6, «назад» = №4."""
+    mass, favorites = _mass_with_favorites(9)
+    ctx = MassBridgeContext(_FakeProvider(mass))
+    mass.player_queues.current["p1"] = _FakeRadio("Radio 5", "radio://fav/5")
+    assert asyncio.run(ctx.do_command("Душ", "channel", 1, True)) is True
+    assert mass.player_queues.played[-1] == ("p1", favorites[5].uri)
+    assert ctx.current_channel("Душ") == 6
+    assert asyncio.run(ctx.do_command("Душ", "channel", -1, True)) is True
+    assert mass.player_queues.played[-1] == ("p1", favorites[4].uri)
+    assert ctx.current_channel("Душ") == 5
+
+
+def test_do_command_relative_anchor_overrides_memory() -> None:
+    """ЯКОРЬ ПО ФАКТУ: ручное включение (MA UI) переопределяет сохранённый
+    канал — memory 1, играет №4 → «вперёд» = №5 (а не №2)."""
+    mass, favorites = _mass_with_favorites(9)
+    ctx = MassBridgeContext(_FakeProvider(mass))
+    assert asyncio.run(ctx.do_command("Душ", "channel", 1, False)) is True
+    assert ctx.current_channel("Душ") == 1
+    mass.player_queues.current["p1"] = _FakeRadio("Radio 4", "radio://fav/4")
+    assert asyncio.run(ctx.do_command("Душ", "channel", 1, True)) is True
+    assert mass.player_queues.played[-1] == ("p1", favorites[4].uri)
+    assert ctx.current_channel("Душ") == 5
+
+
+def test_do_command_relative_anchor_not_in_list_uses_memory() -> None:
+    """Играющее не из источника каналов (не найдено) — берём сохранённый
+    якорь; без якоря «вперёд» = канал 1."""
+    mass, favorites = _mass_with_favorites(9)
+    ctx = MassBridgeContext(_FakeProvider(mass))
+    mass.player_queues.current["p1"] = _FakeRadio("Просто музыка", "spotify://track/1")
+    assert asyncio.run(ctx.do_command("Душ", "channel", 1, True)) is True
+    assert mass.player_queues.played[-1] == ("p1", favorites[0].uri)
+    # якорь от ручного канала сохраняется, если играющее не совпало
+    assert asyncio.run(ctx.do_command("Душ", "channel", 3, False)) is True
+    mass.player_queues.current["p1"] = _FakeRadio("Просто музыка", "spotify://track/2")
+    assert asyncio.run(ctx.do_command("Душ", "channel", 1, True)) is True
+    assert mass.player_queues.played[-1] == ("p1", favorites[3].uri)
+
+
+def test_do_command_relative_anchor_name_fallback() -> None:
+    """Фолбэк якоря: uri пустой/иной — матч по точному имени записи."""
+    mass, favorites = _mass_with_favorites(9)
+    ctx = MassBridgeContext(_FakeProvider(mass))
+    mass.player_queues.current["p1"] = _FakeRadio("Radio 7", "http://stream/?t=now")
+    assert asyncio.run(ctx.do_command("Душ", "channel", -1, True)) is True
+    assert mass.player_queues.played[-1] == ("p1", favorites[5].uri)
+    assert ctx.current_channel("Душ") == 6
     assert mass.player_queues.played == []
 
 
