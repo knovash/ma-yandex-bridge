@@ -358,7 +358,7 @@ def script_room_sync(room: str) -> str:
         "if [ \"$OLD\" != \"$NEW\" ]; then\n"
         "  mount -o remount,rw / 2>/dev/null\n"
         "  for F in $WP1 $WP2; do\n"
-        "    [ -f \"$F\" ] && sed -i \"s/^ROOM=.*/ROOM=$NEW/\" \"$F\"\n"
+        "    [ -f \"$F\" ] && sed -i \"s/^ROOM=.*/ROOM='$NEW'/\" \"$F\"\n"
         "  done\n"
         "  sync; mount -o remount,ro / 2>/dev/null\n"
         "  echo ROOM_updated\n"
@@ -867,7 +867,7 @@ class StationsManager:
                 if alice_id and str(st.get("aliceId") or "") != alice_id:
                     fix = (
                         "mount -o remount,rw / 2>/dev/null\n"
-                        f"sed -i 's/^ALICEID=.*/ALICEID={alice_id}/' "
+                        f"sed -i 's/^ALICEID=.*/ALICEID={ud_uuid}/' "
                         "/data/opt/bin/commandslistener.sh /data/opt/bin/whatplays.sh 2>/dev/null\n"
                         "mount -o remount,ro / 2>/dev/null\n"
                         "/etc/init.d/S97cmdlistener stop 2>/dev/null\n"
@@ -1028,7 +1028,27 @@ class StationsManager:
             await ssh_put(ip, port_t, password, path, data, executable)
             out.append(f"  {path}: ok ({len(data)} байт)")
         await self.op_ssh(ip, "mount -o remount,ro / 2>/dev/null")
-        bt_conf = f"server {server_ip}:8888\ndefault {room}\n"
+        # УДЯ-истина по серийнику: UUID устройства (цель voice_say) и комната.
+        # Авторитетнее сохранённой записи: комната могла уехать в УДЯ, а в
+        # записи остаться с прошлого repos-инсталла («Гостиная» у Улицы).
+        ud_uuid = ud_room = ""
+        try:
+            provider = getattr(self._ctx, "provider", None)
+            token = str(provider.get_config_value("cloud_token") or "").strip() if provider else ""
+            yinfo = await fetch_yandex_info(token) if token else None
+            serial = str((st_t or {}).get("serial") or "")
+            for dv in (yinfo or {}).get("devices") or []:
+                qi = dv.get("quasar_info") or {}
+                if str(qi.get("device_id") or "") == serial:
+                    ud_uuid = str(dv.get("id") or "")
+                    ud_room = next(
+                        (str(rr.get("name") or "") for rr in (yinfo or {}).get("rooms") or []
+                         if str(rr.get("id") or "") == str(dv.get("room") or "")), "")
+                    break
+        except Exception:  # noqa: BLE001 — УДЯ недоступна: не трогаем
+            pass
+        room_for_scripts = ud_room or room
+        bt_conf = f"server {server_ip}:8888\ndefault {room_for_scripts}\n"
         if service in ("wp", "bt"):
             tail = (
                 "mount -o remount,rw / 2>/dev/null\n"
@@ -1046,6 +1066,10 @@ class StationsManager:
                 # командlistener-а остался адрес донорской станции)
                 f"sed -i 's|http://[0-9.]*:8888|http://{server_ip}:8888|g' "
                 "/data/opt/bin/commandslistener.sh\n"
+                # ROOM слушателя — комната станции (в репо-снапшоте донорская
+                # «Гостиная»; кавычки обязательны: комнаты бывают с пробелом)
+                f"sed -i \"s/^ROOM=.*/ROOM='{room_for_scripts}'/\" "
+                "/data/opt/bin/commandslistener.sh /data/opt/bin/whatplays.sh 2>/dev/null\n"
             )
             # ALICEID — профиль Алисы, привязанный к КОМНАТЕ станции (в репо-
             # снапшоте донорский: иначе озвучка уходит на колонку донора —
@@ -1059,10 +1083,10 @@ class StationsManager:
                     yinfo, str((st_t or {}).get("serial") or ""))
             except Exception:  # noqa: BLE001 — нет yinfo: ALICEID не трогаем
                 alice_id = ""
-            if alice_id:
+            if ud_uuid:
                 tail += (
                     "mount -o remount,rw / 2>/dev/null\n"
-                    f"sed -i 's/^ALICEID=.*/ALICEID={alice_id}/' "
+                    f"sed -i 's/^ALICEID=.*/ALICEID={ud_uuid}/' "
                     "/data/opt/bin/commandslistener.sh /data/opt/bin/whatplays.sh 2>/dev/null\n"
                     "mount -o remount,ro / 2>/dev/null\n"
                 )
@@ -1091,7 +1115,12 @@ class StationsManager:
                 + script_service("ap", True)
                 + "\n" + script_status()
             )
+        out.append(f"TAIL-DEBUG:\n{tail}")
         res = await self.op_ssh(ip, tail)
+        if ud_room:
+            st_t["room"] = ud_room
+        if ud_uuid:
+            st_t["aliceId"] = ud_uuid
         if st_t is not None:
             apply_status_sync(root, st_t, res, None)
             await self._save(root)
