@@ -1,5 +1,5 @@
 #!/bin/sh
-# whatplays/commandslistener v8: триггер = ПЕРВОЕ слово фразы (после «Алиса»),
+# whatplays/commandslistener v8.1: триггер = ПЕРВОЕ слово фразы (после «Алиса»),
 # целые слова. Целые фразы (что играет/дальше/назад/повтор/рандом/переключи
 # сюда) ловятся на P и T (кулдаун 4с от двойного срабатывания).
 # Фразы с продолжением (найди X / файл X / спотифай [альбом|трек|плейлист] X /
@@ -188,22 +188,30 @@ dispatch(){ KIND=$1; PH=$2
   esac
   [ "$KIND" = "T" ] || return 1
   case "$PH" in
-    "переключи музыку в "*|"Переключи музыку в "*) cancel_say; hook_switch_room "${PH#переключи музыку в }"; return 0 ;;
-    "переключи музыку на "*|"Переключи музыку на "*) cancel_say; hook_switch_room "${PH#переключи музыку на }"; return 0 ;;
+    "переключи музыку в "*) cancel_say; hook_switch_room "${PH#переключи музыку в }"; return 0 ;;
+    "Переключи музыку в "*) cancel_say; hook_switch_room "${PH#Переключи музыку в }"; return 0 ;;
+    "переключи музыку на "*) cancel_say; hook_switch_room "${PH#переключи музыку на }"; return 0 ;;
+    "Переключи музыку на "*) cancel_say; hook_switch_room "${PH#Переключи музыку на }"; return 0 ;;
     "переключи музыку"|"Переключи музыку") log 'переключи музыку: ждём хвост'; return 1 ;;
-    "выбери колонку "*|"Выбери колонку "*) cancel_say; hook_bind "${PH#выбери колонку }"; return 0 ;;
+    "выбери колонку "*) cancel_say; hook_bind "${PH#выбери колонку }"; return 0 ;;
+    "Выбери колонку "*) cancel_say; hook_bind "${PH#Выбери колонку }"; return 0 ;;
     "выбери колонку"|"Выбери колонку") log 'выбери колонку: ждём название'; return 1 ;;
-    "файл "*|"Файл "*) cancel_say; hook_find_file "${PH#файл }"; return 0 ;;
+    "файл "*|"файлы "*) cancel_say; hook_find_file "${PH#файл }"; return 0 ;;
+    "Файл "*|"Файлы "*) cancel_say; hook_find_file "${PH#Файл }"; return 0 ;;
     "файл"|"Файл") log 'файл: ждём название'; return 1 ;;
-    "найди "*|"Найди "*) cancel_say; hook_find_artist "${PH#найди }"; return 0 ;;
+    "найди "*) cancel_say; hook_find_artist "${PH#найди }"; return 0 ;;
+    "Найди "*) cancel_say; hook_find_artist "${PH#Найди }"; return 0 ;;
     "найди"|"Найди") log 'найди: ждём название'; return 1 ;;
-    "спотифай "*|"Спотифай "*) cancel_say; hook_spotify "${PH#спотифай }"; return 0 ;;
+    "спотифай "*) cancel_say; hook_spotify "${PH#спотифай }"; return 0 ;;
+    "Спотифай "*) cancel_say; hook_spotify "${PH#Спотифай }"; return 0 ;;
     "спотифай"|"Спотифай") log 'спотифай: ждём хвост'; return 1 ;;
-    "spotify "*|"Spotify "*) cancel_say; hook_spotify "${PH#spotify }"; return 0 ;;
+    "spotify "*) cancel_say; hook_spotify "${PH#spotify }"; return 0 ;;
+    "Spotify "*) cancel_say; hook_spotify "${PH#Spotify }"; return 0 ;;
     "spotify"|"Spotify") log 'spotify: ждём хвост'; return 1 ;;
     "избранное "*|"Избранное "*) cancel_say; case "$PH" in "Избранное "*) hook_favorite "${PH#Избранное }";; *) hook_favorite "${PH#избранное }";; esac; return 0 ;;
     "избранное"|"Избранное") log 'избранное: ждём название'; return 1 ;;
-    "радио "*|"Радио "*) cancel_say; hook_radio "${PH#радио }"; return 0 ;;
+    "радио "*) cancel_say; hook_radio "${PH#радио }"; return 0 ;;
+    "Радио "*) cancel_say; hook_radio "${PH#Радио }"; return 0 ;;
     "радио"|"Радио") log 'радио: ждём название'; return 1 ;;
     "лимит "*|"Лимит "*)
       cancel_say; hook_volume "$PH"; return 0 ;;
@@ -224,7 +232,7 @@ case "${1:-}" in
   say)  shift; speak "$1"; exit 0 ;;
   what) track_now; exit 0 ;;
 esac
-log '=== старт v8: триггер = первое слово фразы (целые слова) ==='
+log '=== старт v8.1: триггер = первое слово фразы (целые слова) ==='
 cancel_start
 while :; do
   /data/opt/bin/alice_ipc_mon | while read -r L; do
