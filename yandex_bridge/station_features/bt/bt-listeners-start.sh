@@ -1,5 +1,5 @@
 #!/bin/sh
-# bt-listeners-start.sh v3 — поднять BT-стек и слушателей пультов (идемпотентно).
+# bt-listeners-start.sh v5 — поднять BT-стек и слушателей пультов (идемпотентно).
 # ВАЖНО: НЕ трогает вендорский D-Bus, bluealsa, maind — Алиса продолжает работать.
 # Читает /data/opt/bt.conf (ROOM-ONLY, v4):
 #   server <ip[:port]>   — bridge sa_client (дефолт зашит в btkeys-grab.sh)
@@ -8,6 +8,10 @@
 #                          сам резолвит LMS-плеер комнаты (/players на сервере).
 #                          Старый формат «uniq <player> <room>» тоже читается
 #                          (последнее слово строки = комната).
+# v5: СИНХРОНИЗАЦИЯ bt.conf с реальными бондами — бонд есть в хранилище BT,
+#     а строка в bt.conf потерялась (кейс Гостиной 18.12: переустановка фичи
+#     затёрла строку) → дописываем «MAC <default room>», иначе слушателя
+#     пульту не будет.
 # v3: kill-паттерны матчат ОБЕ эпохи имён (btkeys-grab и btkeys-listener) + супервизоры
 #     (иначе дубли супервизоров/драка за EVIOCGRAB); демон под супервизором (упал —
 #     поднимется через 5с) и БЕЗ -d (лог не растёт); D-Bus не поднялся — честный отказ.
@@ -39,6 +43,19 @@ fi
 hciconfig hci0 down 2>/dev/null; sleep 1; hciconfig hci0 up 2>/dev/null; sleep 1
 setsid sh -c "while :; do /opt/bin/bluetoothd -n -E -p input,hog </dev/null >>/tmp/bt-boot.log 2>&1; sleep 5; done" </dev/null >/dev/null 2>&1 &
 sleep 4
+
+# v5: бонды хранилища → строки bt.conf (если строки нет — дописываем)
+# каталоги те же, что читает BT_BONDS в статусе моста
+DEFAULT_ROOM=$(sed -n 's/^default //p' "$CONF" 2>/dev/null | head -1)
+for D in /opt/var/lib/bluetooth/*/ /data/opt/bluetooth/*/ /data/bluez_data/lib/bluetooth/*/; do
+  [ -d "$D" ] || continue
+  for M in $(ls "$D" 2>/dev/null | grep -E '^[0-9A-F:]{17}$'); do
+    U=$(echo "$M" | tr '[:upper:]' '[:lower:]')
+    grep -qi "^$U" "$CONF" 2>/dev/null || \
+      { printf '%s %s\n' "$U" "${DEFAULT_ROOM:-Гостиная}" >> "$CONF"; \
+        echo "  восстановлена строка $U → ${DEFAULT_ROOM:-Гостиная}"; }
+  done
+done
 
 # слушатели по конфигу (по одному на uniq)
 echo "стек поднят, слушатели:"
