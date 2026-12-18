@@ -75,6 +75,7 @@ EMPTY_STATION = {
     "btBonds": "",
     "btConf": "",
     "btPlayer": "",
+    "aliceId": "",
     "statusAt": "",
 }
 
@@ -266,6 +267,7 @@ def script_status() -> str:
         " | head -1 | sed \"s/[[:space:]]*#.*$//; s/^['\\\"]//; s/['\\\"]$//\")\n"
         "echo \"MAC=$MAC\"\n"
         "echo \"SERIAL=$SERIAL\"\n"
+        "echo \"ALICEID=$(grep -m1 '^ALICEID=' /data/opt/bin/commandslistener.sh 2>/dev/null | cut -d= -f2- | sed \"s/^['\\\"]//; s/['\\\"]$//\")\"\n"
         "echo \"ROOM=$ROOM\"\n"
         "echo \"LMS=$(grep '^LMS=' /data/opt/bin/commandslistener.sh 2>/dev/null | head -1 | cut -d= -f2-)\"\n"
         "echo \"SAC=$(grep '^SAC=' /data/opt/bin/commandslistener.sh 2>/dev/null | head -1 | cut -d= -f2-)\"\n"
@@ -729,6 +731,7 @@ def apply_status_sync(root: dict, st: dict, res: str, yinfo: dict | None) -> str
             "run": kv.get(f"{pref}_RUN") == "1",
         }
     st["services"] = services
+    st["aliceId"] = kv.get("ALICEID", "").strip("'\"")
     st["btRemotes"] = kv.get("BT_REMOTES", "0")
     st["btBonds"] = kv.get("BT_BONDS", "")
     st["btConf"] = kv.get("BT_CONF", "")
@@ -856,6 +859,25 @@ class StationsManager:
                     sync_out = await ssh_run(ip, st.get("port", SSH_PORT), password, script_room_sync(room_sync))
                     out.append(f"room-sync: {room_sync}\n{sync_out}")
                     LOGGER.info("stations room-sync %s -> %s", ip, room_sync)
+                # ALICEID-сверка (владелец 18.12): чужой профиль Алисы в скрипте
+                # станции -> объявления уходят на колонку донора. «Обновить»
+                # перепрописывает ALICEID по привязке комнаты и перезапускает
+                # слушателя
+                alice_id = self._alice_for_room(str(st.get("room") or ""))
+                if alice_id and str(st.get("aliceId") or "") != alice_id:
+                    fix = (
+                        "mount -o remount,rw / 2>/dev/null\n"
+                        f"sed -i 's/^ALICEID=.*/ALICEID={alice_id}/' "
+                        "/data/opt/bin/commandslistener.sh /data/opt/bin/whatplays.sh 2>/dev/null\n"
+                        "mount -o remount,ro / 2>/dev/null\n"
+                        "/etc/init.d/S97cmdlistener stop 2>/dev/null\n"
+                        "ps | grep 'commandslistene[r]' | awk '{print $1}' | xargs -r kill 2>/dev/null\n"
+                        "/etc/init.d/S97cmdlistener start 2>/dev/null\n"
+                        "echo ALICEID_synced\n"
+                    )
+                    out.append(await ssh_run(ip, st.get("port", SSH_PORT), password, fix))
+                    st["aliceId"] = alice_id
+                    LOGGER.info("stations alice-sync %s -> %s", ip, alice_id[:12])
             else:
                 st["statusAt"] = datetime.now().strftime("%d.%m %H:%M")
         if only and not touched:
