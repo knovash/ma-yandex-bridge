@@ -867,7 +867,7 @@ class StationsManager:
                 if alice_id and str(st.get("aliceId") or "") != alice_id:
                     fix = (
                         "mount -o remount,rw / 2>/dev/null\n"
-                        f"sed -i 's/^ALICEID=.*/ALICEID={ud_uuid}/' "
+                        f"sed -i 's/^ALICEID=.*/ALICEID={alice_id}/' "
                         "/data/opt/bin/commandslistener.sh /data/opt/bin/whatplays.sh 2>/dev/null\n"
                         "mount -o remount,ro / 2>/dev/null\n"
                         "/etc/init.d/S97cmdlistener stop 2>/dev/null\n"
