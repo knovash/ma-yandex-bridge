@@ -196,8 +196,8 @@ dispatch(){ KIND=$1; PH=$2
     "выбери колонку "*) cancel_say; hook_bind "${PH#выбери колонку }"; return 0 ;;
     "Выбери колонку "*) cancel_say; hook_bind "${PH#Выбери колонку }"; return 0 ;;
     "выбери колонку"|"Выбери колонку") log 'выбери колонку: ждём название'; return 1 ;;
-    "файл "*|"файлы "*) cancel_say; hook_find_file "${PH#файл }"; return 0 ;;
-    "Файл "*|"Файлы "*) cancel_say; hook_find_file "${PH#Файл }"; return 0 ;;
+    "файл "*) cancel_say; hook_find_file "${PH#файл }"; return 0 ;;
+    "Файл "*) cancel_say; hook_find_file "${PH#Файл }"; return 0 ;;
     "файл"|"Файл") log 'файл: ждём название'; return 1 ;;
     "найди "*) cancel_say; hook_find_artist "${PH#найди }"; return 0 ;;
     "Найди "*) cancel_say; hook_find_artist "${PH#Найди }"; return 0 ;;

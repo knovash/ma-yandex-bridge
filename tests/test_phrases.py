@@ -190,6 +190,7 @@ class _FakeQueues:
         self.played: list[tuple[str, object]] = []
         self.transfers: list[tuple[str, str, bool]] = []
         self.queue: _FakeQueue | None = None
+        self.by_id: dict[str, _FakeQueue | None] = {}  # per-pid (тесты эха переноса)
         self.repeats: dict[str, str] = {}
         self.shuffles: dict[str, bool] = {}
 
@@ -209,7 +210,7 @@ class _FakeQueues:
         self.shuffles[player_id] = enabled
 
     def get_active_queue(self, player_id: str):  # СИНХРОННЫЙ, как в MA
-        return self.queue
+        return self.by_id.get(player_id, self.queue)
 
     def clear(self, queue_id: str, skip_stop: bool = False) -> None:
         self.cleared.append(queue_id)
@@ -752,6 +753,34 @@ def test_ma_vol_up_dn_step() -> None:
     dn = asyncio.run(handle_phrase(_ctx(mass), {"action": "ma_vol_dn", "player": "p1"}))
     assert "15→25" in up and "15→5" in dn
     assert mass.players.volume_calls == [("p1", 25), ("p1", 5)]
+
+
+def test_whats_playing_echo_of_transfer() -> None:
+    """ЭХО ПЕРЕНОСА (кейс Веранды 18.12): залипшая очередь UPnP-плеера держит
+    трек, который РЕАЛЬНО играет другой плеер (тот же label) — запрошенная
+    комната должна ответить «не играет, играет <живой плеер>», а живая —
+    обычным «Сейчас играет …» (без дубля в «еще играет»)."""
+    mass = _FakeMass([
+        _FakePlayer("p1", "Гостиная-колонка", playback="playing"),
+        _FakePlayer("p2", "Веранда-спикер"),
+    ])
+    item = _FakeQueueItem("Personal Jesus", "Depeche Mode")
+    live = _FakeQueue(item)
+    live.state = "playing"
+    stale = _FakeQueue(item)
+    stale.state = "playing"
+    mass.player_queues.queue = live
+    mass.player_queues.by_id = {"p1": live, "p2": stale}
+    ctx = _ctx(mass)
+    ctx.provider._collect_rooms = lambda: {"Гостиная": "p1", "Веранда": "p2"}
+    text = asyncio.run(handle_phrase(ctx, {
+        "action": "whats_playing", "room": "Веранда",
+    }))
+    assert "не играет" in text and "Гостиная-колонка" in text, text
+    text2 = asyncio.run(handle_phrase(ctx, {
+        "action": "whats_playing", "room": "Гостиная",
+    }))
+    assert text2.startswith("Сейчас играет") and "еще играет" not in text2, text2
 
 
 def test_whats_playing_follower_reports_leader_queue() -> None:

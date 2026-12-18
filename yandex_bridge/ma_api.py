@@ -1482,7 +1482,7 @@ def _clean_title(name: str) -> str:
     return out or name.strip()
 
 
-async def _queue_label(mass: MusicAssistant, pid: str) -> tuple[str, bool]:
+async def _queue_label(mass: MusicAssistant, pid: str) -> tuple[str, bool, bool]:
     """(очищенное название играющего, флаг «играет») по очереди плеера.
     Подписчик синхрогруппы играет поток лидера — берём очередь лидера."""
     try:
@@ -1511,10 +1511,10 @@ async def _queue_label(mass: MusicAssistant, pid: str) -> tuple[str, bool]:
             item = litem
     name = _item_text(item) if item is not None else ""
     if not name or (st not in ("playing", "paused") and q_state not in ("playing", "paused")):
-        return "", False
+        return "", False, False
     artist = getattr(item, "artist", None) if item is not None else None
     raw = f"{name} — {artist}" if artist else name
-    return _clean_title(raw), bool(eff or st == "playing" or q_state == "playing")
+    return _clean_title(raw), bool(eff or st == "playing" or q_state == "playing"), st == "playing"
 
 
 async def whats_playing_report(
@@ -1548,20 +1548,40 @@ async def whats_playing_report(
     playing = False
     label = ""
     volume = 0
+    # состояния всех доступных плееров: (pid, имя, label, очередь-играет, плеер-играет)
+    states: list[tuple[str, str, str, bool, bool]] = []
     for pl in players:
         if not getattr(pl, "available", True):
             continue
         pid = str(pl.player_id)
         pname = str(getattr(pl, "name", "") or pid).strip()
+        lbl, q_play, pb_play = await _queue_label(mass, pid)
+        vol = int(getattr(pl, "volume_level", 0) or 0)
+        states.append((pid, pname, lbl, q_play, pb_play, vol))
+    target_lbl = ""
+    target_q = target_pb = False
+    for pid, pname, lbl, q_play, pb_play, vol in states:
         if pid == target:
-            label, playing = await _queue_label(mass, pid)
-            volume = int(getattr(pl, "volume_level", 0) or 0)
+            label, playing, volume = lbl, q_play, vol
+            target_lbl, target_q, target_pb = lbl, q_play, pb_play
+    # ЭХО ПЕРЕНОСА (кейс Веранды 18.12): очередь залипшей UPnP-колонки держит
+    # трек, который РЕАЛЬНО играет другой плеер (тот же label) — запрошенный
+    # считается не играющим, а «еще играет» без этого дубля
+    same_label_elsewhere = [
+        st for st in states
+        if st[0] != target and st[3] and target_lbl
+        and st[2].casefold() == target_lbl.casefold()
+    ]
+    playing = bool(target_q and (target_pb or not same_label_elsewhere))
+    for pid, pname, lbl, q_play, pb_play, vol in states:
+        if pid == target or pid in seen:
             continue
-        if pid in seen:
-            continue  # лидер/подписчик запрошенного — тот же поток
-        if str(getattr(pl, "synced_to", "") or "") == target:
+        if str(getattr(next((pl for pl in players if str(pl.player_id) == pid), None),
+                       "synced_to", "") or "") == target:
             continue
-        if _is_effectively_playing(mass, pid):
+        if q_play or pb_play:
+            if playing and lbl and lbl.casefold() == target_lbl.casefold():
+                continue  # тот же трек на другом плеере — уже отражён целевым
             others.append(pname)
     if playing:
         out = f"Сейчас играет {label}, громкость {volume}"
