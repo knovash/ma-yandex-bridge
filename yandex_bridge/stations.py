@@ -863,7 +863,7 @@ class StationsManager:
                 # станции -> объявления уходят на колонку донора. «Обновить»
                 # перепрописывает ALICEID по привязке комнаты и перезапускает
                 # слушателя
-                alice_id = self._alice_for_room(str(st.get("room") or ""))
+                alice_id = self._quasar_uuid_for_serial(yinfo, str(st.get("serial") or ""))
                 if alice_id and str(st.get("aliceId") or "") != alice_id:
                     fix = (
                         "mount -o remount,rw / 2>/dev/null\n"
@@ -967,36 +967,24 @@ class StationsManager:
             pass
         return await local_ip()
 
-    def _alice_for_room(self, room: str) -> str:
-        """aliceId профиля Алисы, привязанного к КОМНАТЕ станции (RAW alice_rooms).
+    @staticmethod
+    def _quasar_uuid_for_serial(yinfo: dict | None, serial: str) -> str:
+        """УДЯ-UUID станции (dv.id) — цель сценария «SA voice» в voice_say.
 
-        commandslistener/btkeys-grab озвучивают через
-        `/cmd voice_say&alice=<ALICEID>` — если в скрипте остался ALICEID
-        станции-донора из репо-снапшота, ответ говорит КОЛОНКА ДОНОРА
-        (кейс 18.12: спросили на Веранде — ответил Лайт Гостиной). Пусто,
-        если для комнаты нет привязки — вызывающий оставит значение как есть.
+        Устройство ищется по серийнику (quasar_info.device_id == serial).
+        НЕ путать с hex-id навыка «Раз Два» (alice_rooms) — другой idSpace:
+        кейс 18.12 — hex в ALICEID давал 404 DEVICE_NOT_FOUND на voice_say.
+        Пусто -> станции нет в УДЯ/нет yinfo (вызывающий оставит ALICEID).
         """
-        provider = getattr(self._ctx, "provider", None)
-        raw = None
-        try:
-            mass = getattr(self._ctx, "mass", None)
-            iid = getattr(provider, "instance_id", None)
-            getter = getattr(getattr(mass, "config", None),
-                             "get_raw_provider_config_value", None)
-            if mass is not None and iid and callable(getter):
-                raw = getter(iid, "alice_rooms")
-        except Exception:  # noqa: BLE001
-            raw = None
-        if raw is None:
-            raw = getattr(self._ctx, "_alice_rooms_raw", None)
-        try:
-            mapping = json.loads(str(raw or "{}") or "{}")
-        except Exception:  # noqa: BLE001
+        if not yinfo or not serial:
             return ""
-        room_l = (room or "").strip().casefold()
-        for alice_id, r in mapping.items():
-            if str(r or "").strip().casefold() == room_l:
-                return str(alice_id)
+        for dv in yinfo.get("devices") or []:
+            qi = dv.get("quasar_info") or {}
+            if str(qi.get("device_id") or "") == serial:
+                dv_id = str(dv.get("id") or "")
+                if dv_id:
+                    return dv_id
+                return str(qi.get("uuid") or "")
         return ""
 
     async def features_install_repo(
@@ -1062,7 +1050,15 @@ class StationsManager:
             # ALICEID — профиль Алисы, привязанный к КОМНАТЕ станции (в репо-
             # снапшоте донорский: иначе озвучка уходит на колонку донора —
             # кейс 18.12: спросили на Веранде, ответил Лайт Гостиной)
-            alice_id = self._alice_for_room(room)
+            alice_id = ""
+            try:
+                provider = getattr(self._ctx, "provider", None)
+                token = str(provider.get_config_value("cloud_token") or "").strip() if provider else ""
+                yinfo = await fetch_yandex_info(token) if token else None
+                alice_id = self._quasar_uuid_for_serial(
+                    yinfo, str((st_t or {}).get("serial") or ""))
+            except Exception:  # noqa: BLE001 — нет yinfo: ALICEID не трогаем
+                alice_id = ""
             if alice_id:
                 tail += (
                     "mount -o remount,rw / 2>/dev/null\n"
