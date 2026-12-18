@@ -945,6 +945,38 @@ class StationsManager:
             pass
         return await local_ip()
 
+    def _alice_for_room(self, room: str) -> str:
+        """aliceId профиля Алисы, привязанного к КОМНАТЕ станции (RAW alice_rooms).
+
+        commandslistener/btkeys-grab озвучивают через
+        `/cmd voice_say&alice=<ALICEID>` — если в скрипте остался ALICEID
+        станции-донора из репо-снапшота, ответ говорит КОЛОНКА ДОНОРА
+        (кейс 18.12: спросили на Веранде — ответил Лайт Гостиной). Пусто,
+        если для комнаты нет привязки — вызывающий оставит значение как есть.
+        """
+        provider = getattr(self._ctx, "provider", None)
+        raw = None
+        try:
+            mass = getattr(self._ctx, "mass", None)
+            iid = getattr(provider, "instance_id", None)
+            getter = getattr(getattr(mass, "config", None),
+                             "get_raw_provider_config_value", None)
+            if mass is not None and iid and callable(getter):
+                raw = getter(iid, "alice_rooms")
+        except Exception:  # noqa: BLE001
+            raw = None
+        if raw is None:
+            raw = getattr(self._ctx, "_alice_rooms_raw", None)
+        try:
+            mapping = json.loads(str(raw or "{}") or "{}")
+        except Exception:  # noqa: BLE001
+            return ""
+        room_l = (room or "").strip().casefold()
+        for alice_id, r in mapping.items():
+            if str(r or "").strip().casefold() == room_l:
+                return str(alice_id)
+        return ""
+
     async def features_install_repo(
         self, ip: str, service: str, server_ip: str | None = None
     ) -> str:
@@ -1004,6 +1036,19 @@ class StationsManager:
                 # командlistener-а остался адрес донорской станции)
                 f"sed -i 's|http://[0-9.]*:8888|http://{server_ip}:8888|g' "
                 "/data/opt/bin/commandslistener.sh\n"
+            )
+            # ALICEID — профиль Алисы, привязанный к КОМНАТЕ станции (в репо-
+            # снапшоте донорский: иначе озвучка уходит на колонку донора —
+            # кейс 18.12: спросили на Веранде, ответил Лайт Гостиной)
+            alice_id = self._alice_for_room(room)
+            if alice_id:
+                tail += (
+                    "mount -o remount,rw / 2>/dev/null\n"
+                    f"sed -i 's/^ALICEID=.*/ALICEID={alice_id}/' "
+                    "/data/opt/bin/commandslistener.sh /data/opt/bin/whatplays.sh 2>/dev/null\n"
+                    "mount -o remount,ro / 2>/dev/null\n"
+                )
+            tail += (
                 "mount -o remount,ro / 2>/dev/null\n"
                 + script_service(service, True)
                 + "\n" + script_status()
