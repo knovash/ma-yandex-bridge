@@ -646,13 +646,48 @@ async def switch_here(mass, ctx, target_room: str) -> str:
         return "MA: сейчас ничего не играет — переключать нечего"
     was_playing = src_stopped is None
     await timevol_mod.apply_for_player(ctx, target_pid)
-    await mass.player_queues.transfer_queue(src_pid, target_pid, None)
-    if not was_playing:
-        try:
-            await play(mass, target_pid)
-        except Exception:  # noqa: BLE001 — цель может уже играть
-            pass
-    text = f"MA: перенёс воспроизведение из «{src_room}» в «{target_room}»"
+    src_pl = mass.players.get_player(src_pid)
+    head = str(getattr(src_pl, "synced_to", "") or "") or src_pid
+    transferred = False
+    try:
+        await mass.player_queues.transfer_queue(src_pid, target_pid, None)
+        transferred = True
+    except Exception as exc:
+        # НАТИВНЫЙ источник (вне очередей MA: УДЯ-канал Улицы и т.п.) —
+        # переносить нечего («Queue … has no items to transfer»). По спеке
+        # владельца 19.12: разобрать группу — все участники, кроме цели,
+        # выходят (источник продолжает своё), цель играет свою очередь.
+        LOGGER.info(
+            "switch_here: transfer %s->%s не удался (%s) — разбираю группу",
+            src_pid, target_pid, exc,
+        )
+        for pl in mass.players.all_players():
+            pid2 = str(pl.player_id)
+            if pid2 == target_pid or not getattr(pl, "available", True):
+                continue
+            synced = str(getattr(pl, "synced_to", "") or "")
+            if pid2 == head or synced == head or synced == src_pid or pid2 == src_pid:
+                await ungroup(mass, pid2)
+    else:
+        if not was_playing:
+            try:
+                await play(mass, target_pid)
+            except Exception:  # noqa: BLE001 — цель может уже играть
+                pass
+    if not transferred:
+        # цель — участник той же группы? вывести её тоже (вернётся к своей
+        # очереди) и продолжить играть
+        target_pl = mass.players.get_player(target_pid)
+        if target_pl and str(getattr(target_pl, "synced_to", "") or ""):
+            await ungroup(mass, target_pid)
+        if player_state(mass, target_pid).get("playback") != "playing":
+            try:
+                await play(mass, target_pid)
+            except Exception:  # noqa: BLE001
+                pass
+        text = f"MA: группу разобрал — {target_room or 'цель'} играет свою очередь"
+    else:
+        text = f"MA: перенёс воспроизведение из «{src_room}» в «{target_room}»"
     # журнал «История запросов» в формате владельца (15.12)
     try:
         try:
