@@ -1,4 +1,4 @@
-сделай# Бэклог
+# Бэклог
 
 ## Переключение канала относительно текущего (голос + якорь по факту)
 
@@ -60,3 +60,72 @@
   «вперёд» без факта и без якоря = канал 1; якорь по факту работает в
   пределах живой сессии (главный кейс — ручные переключения).
 
+
+## MCP tools моста (mcp_tools → встроенный MCP-сервер MA)
+
+**Добавлено:** 19.12.2026 · **Статус:** 📋 ПЛАН · **Ветка:** `exp/mcp-tools`
+
+### Правило владельца (19.12.2026, после релиза v1.0.1 в Marketplace)
+Всё после сегодняшнего релиза разрабатываем ТОЛЬКО локально и в отдельной
+экспериментальной ветке (`exp/mcp-tools`); для тестирования — деплой на .112
+(`scripts/deploy_112.sh`). Публичный `main` и релизы каталога не трогаем
+до явного решения владельца «релизим».
+
+### Цель
+Объявить команды моста как `mcp_tools` в манифесте провайдера — тогда
+AI-ассистенты, подключённые к встроенному MCP-серверу MA (Claude,
+Home Assistant Assist, ChatGPT — описание builtin `mcp_server`), управляют
+музыкой напрямую, без УДЯ и навыка «раз два».
+
+### Как устроено в MA 2.11 (проверено по коду .112, 19.12)
+- Манифест: массив `mcp_tools` из `ProviderMCPTool` (models/provider.py:84):
+  `id` (MCP-имя = `yandex_bridge__<id>`), `description` (English, для LLM,
+  не переводится), `scope` (Scope-enum), `input_schema` (JSON Schema object),
+  `requires_player: bool` (сервер сам добавляет аргумент «player», проверяет
+  право юзера на игрока и передаёт `player_id` в хук).
+- Хук провайдера: `async def handle_mcp_tool(self, tool_id: str, arguments:
+  dict, player_id: str | None) -> dict` (models/provider.py:158). Сервер
+  гарантирует: юзер держит скоуп тула, аргументы соответствуют схеме
+  (каждое свойство: переданное / default / None), игрок разрешён. Возврат —
+  dict JSON (медиа — по uri); ошибка → `MusicAssistantError`.
+- Валидатор манифеста: `helpers/mcp_tools.py: read_mcp_tools(raw, domain)`.
+- Транспорт: builtin `mcp_server` — stateless streamable HTTP (JSON-RPC POST
+  через вебсервер MA), авторизация по Scope-токену юзера.
+
+### Тулсет v1 (переиспользуют готовые функции ma_api/phrases)
+| id | scope | req_player | args | реализация |
+|---|---|---|---|---|
+| what_is_playing | players.read | да | — | whats_playing JSON |
+| play_pause | players.control | да | — | play_pause |
+| next_track / prev_track | players.control | да | — | next / prev |
+| set_volume | players.control | да | volume 0..100 | volume_set |
+| switch_here | players.control | да | — | switch_here (разбор групп MA 2.11) |
+| switch_room | players.control | нет | room/player_name | switch_room |
+| play_radio_channel | players.control | да | channel 1..N | play_radio_channel (якорь по факту) |
+| next_channel / prev_channel | players.control | да | — | do_command(channel, relative=True) |
+| favorite_name | players.control | да | name | favorite_name |
+| find_and_play | players.control | нет | query, media_type | find_* / spotify_* |
+| group_ungroup / group_join | players.control | да | — | отдельно / вместе |
+
+Отложено на v2: voice_say (куки), лимиты/пресеты времени, привязки комнат.
+
+### Фазы
+0. Ветка `exp/mcp-tools` от master — работаем только в ней; тест-деплой .112.
+1. Дизайн тулсета (descriptions English, JSON Schema аргументов).
+2. `manifest.json` + `YandexBridgeProvider.handle_mcp_tool` (dispatch на
+   ma_api/phrases; room-имена — резолв через привязки ctx).
+3. Тесты `tests/test_mcp_tools.py` (standalone): валидность mcp_tools
+   по правилам read_mcp_tools, dispatch, схемы (required/properties),
+   ошибки MusicAssistantError, requires_player.
+4. Деплой .112 + живая проверка: включить провайдер `mcp_server` в MA,
+   JSON-RPC POST `tools/list` (видны `yandex_bridge__*`), `tools/call
+   what_is_playing` / `next_track` на реальном плеере; негатив — без скоупа.
+5. Неделя эксплуатации в exp → слияние в master.
+6. Публикация v1.1.0 — ТОЛЬКО по явному «релизим» от владельца.
+
+### Риски/заметки
+- mcp_tools меняют content_hash папки → для реестра это новый релиз
+  (exp-ветка не публикуется — безопасно).
+- descriptions только English; тулы без requires_player требуют явных args.
+- Скоупы юзера: players.control / players.read; тестовый юзер .112 — полный.
+- Конфликт имён исключён: MCP-имя всегда с доменом (yandex_bridge__*).
