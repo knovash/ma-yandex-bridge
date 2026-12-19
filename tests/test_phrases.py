@@ -759,6 +759,35 @@ def test_ma_vol_up_dn_step() -> None:
     assert mass.players.volume_calls == [("p1", 25), ("p1", 5)]
 
 
+def test_switch_here_dissolves_ma_group_player() -> None:
+    """MA 2.11 group player («HomePod2 + HomePod3» с group_members): цель —
+    член группы -> группу разбираем (cmd_ungroup по каждому члену, кроме
+    цели), цель продолжает играть свою очередь. Кейс 18.12/19.12."""
+    grp = _FakePlayer("grp1", "HomePod2 + HomePod3", playback="playing")
+    grp.group_members = ["ph2", "ph3"]
+    mass = _FakeMass([
+        grp,
+        _FakePlayer("ph2", "HomePod2", playback="playing"),
+        _FakePlayer("ph3", "HomePod3", playback="playing"),
+    ])
+    item = _FakeQueueItem("Depeche Mode")
+    for qid in ("grp1", "ph2", "ph3"):
+        q = _FakeQueue(item)
+        q.state = "playing"
+        mass.player_queues.by_id[qid] = q
+    ctx = _ctx(mass)
+    ctx.provider._collect_rooms = lambda: {"Душ": "ph2", "Спальня": "ph3"}
+    text = asyncio.run(handle_phrase(ctx, {
+        "action": "switch_here", "room": "Спальня",
+    }))
+    assert "группу разобрал" in text, text
+    print("DEBUG text:", text)
+    print("DEBUG ungroup_calls:", mass.players.ungroup_calls)
+    assert sorted(mass.players.ungroup_calls) == ["ph2", "ph3"], (
+        mass.players.ungroup_calls
+    )
+
+
 def test_switch_here_dissolves_group_when_target_playing() -> None:
     """«Переключи сюда» при цели, играющей в синхрогруппе: группа разбирается,
     остальные уходят к своим очередям, цель продолжает играть.

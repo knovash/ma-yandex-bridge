@@ -2715,21 +2715,24 @@ async def _room_command(ctx, action: str, room: str | None, value: str | None) -
         return f"ERROR: комната не найдена или плеер недоступен (room={room})\n{_players_text(ctx)}"
     mass = ctx.mass
     if action == "queue_debug":
-        pl = mass.players.get_player(pid) if pid else None
-        try:
-            q = mass.player_queues.get_active_queue(pid) if pid else None
-        except Exception as exc:  # noqa: BLE001
-            q = None
-        ci = getattr(q, "current_item", None) if q is not None else None
-        st = ma_api.player_state(mass, pid).get("playback", "?") if pid else "?"
-        return (
-            f"pid={pid} playback={st} "
-            f"queue_state={ma_api._queue_state(mass, pid) if pid else '?'} "
-            f"synced_to={getattr(pl, 'synced_to', None) if pl else None} "
-            f"item={getattr(ci, 'name', None) if ci is not None else None} "
-            f"uri={getattr(ci, 'uri', None) if ci is not None else None} "
-            f"eff={ma_api._is_effectively_playing(mass, pid) if pid else '?'}"
-        )
+        parts_dbg = []
+        for pl in mass.players.all_players():
+            pid = str(pl.player_id)
+            try:
+                q = mass.player_queues.get_active_queue(pid)
+            except Exception:  # noqa: BLE001
+                q = None
+            ci = getattr(q, "current_item", None) if q is not None else None
+            st = ma_api.player_state(mass, pid).get("playback", "?")
+            parts_dbg.append(
+                f"{pl.name} [{pid}] pb={st} "
+                f"q={ma_api._queue_state(mass, pid)} "
+                f"synced_to={getattr(pl, 'synced_to', None)} "
+                f"group={list(getattr(pl, 'group_members', []) or [])} "
+                f"static={list(getattr(pl, 'static_group_members', []) or [])} "
+                f"item={getattr(ci, 'name', None) if ci is not None else None}"
+            )
+        return " | ".join(parts_dbg)
     if action in ("toggle_music", "play_pause"):
         # play_pause — кнопка пульта: тот же toggle по текущему состоянию
         st = ma_api.player_state(mass, pid)

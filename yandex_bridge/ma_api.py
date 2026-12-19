@@ -595,39 +595,62 @@ async def switch_here(mass, ctx, target_room: str) -> str:
         # формулировка с «нет такой…» — скрипт станции её ОЗВУЧИВАЕТ
         # (hook_switch_room: case «нет такой*»)
         return f"нет такой комнаты или плеера: {wanted}"
-    # «Переключи сюда» при цели, УЖЕ играющей в синхрогруппе (в т.ч. лидер):
-    # разобрать группу — остальные уходят к своим очередям, цель продолжает
-    # играть. Владелец 19.12: Спальня+Улица вместе, «переключи музыку сюда»
-    # на Спальню оставляло пару играть вместе — теперь группа разбирается.
+    # «Переключи сюда» при цели, играющей ВНУТРИ группы (MA 2.11 group player
+    # с group_members или синхрогруппа через synced_to): группу разбираем —
+    # все члены выходят к своим очередям, цель продолжает играть.
+    # Владелец 19.12: Спальня+Улица вместе — «сюда» на Спальню оставляло
+    # пару играть вместе, а надо: группу разобрать, Спальня играет.
+    target_pid_s = str(target_pid) if target_pid else ""
     target_pl = mass.players.get_player(target_pid) if target_pid else None
+    parent_pid = ""
+    parent_members: list[str] = []
     t_synced = str(getattr(target_pl, "synced_to", "") or "") if target_pl else ""
-    followers = [
-        str(pl.player_id)
-        for pl in mass.players.all_players()
-        if str(pl.player_id) != target_pid
+    for pl in mass.players.all_players():
+        gm = [str(x) for x in (getattr(pl, "group_members", None) or [])]
+        if target_pid_s and target_pid_s in gm:
+            parent_pid = str(pl.player_id)
+            parent_members = gm
+            break
+    t_has_followers = any(
+        str(pl.player_id) != target_pid
         and str(getattr(pl, "synced_to", "") or "") == target_pid
-    ]
-    if target_pl and (t_synced or followers) and _is_effectively_playing(mass, target_pid):
+        for pl in mass.players.all_players()
+    )
+    if target_pl and (parent_members or t_synced or t_has_followers) and _is_effectively_playing(
+        mass, target_pid
+    ):
         left: list[str] = []
+        # MA-группа (group player): вывести каждого члена
+        for member in parent_members:
+            if member == target_pid_s:
+                continue
+            if await ungroup(mass, member):
+                left.append(member)
+        # синхрогруппа через synced_to: участники и лидер
         for pl in mass.players.all_players():
             pid2 = str(pl.player_id)
             if pid2 == target_pid or not getattr(pl, "available", True):
                 continue
             s2 = str(getattr(pl, "synced_to", "") or "")
-            if pid2 == t_synced or s2 == target_pid or s2 == t_synced:
+            # пустые s2/t_synced не матчатся (иначе под разбор попадают все
+            # плееры без synced_to — кейс 18.12: дубль ungroup grp1/ph2)
+            hit = (t_synced and (pid2 == t_synced or s2 == t_synced)) or s2 == target_pid
+            if hit:
                 if await ungroup(mass, pid2):
-                    left.append(str(getattr(pl, "name", "") or pid2))
-        if t_synced:
-            await ungroup(mass, target_pid)  # цель — бывший член группы
-            if player_state(mass, target_pid).get("playback") != "playing":
-                try:
-                    await play(mass, target_pid)
-                except Exception:  # noqa: BLE001
-                    pass
-            left.append(target_room)
+                    left.append(pid2)
+        # сама цель — член группы/synced: вывести её тоже (вернётся к своей очереди)
+        if target_pid_s and (target_pid_s in parent_members or t_synced):
+            await ungroup(mass, target_pid)
+            left.append(target_pid_s)
+        # цель продолжает играть свою очередь
+        if player_state(mass, target_pid).get("playback") != "playing":
+            try:
+                await play(mass, target_pid)
+            except Exception:  # noqa: BLE001
+                pass
         if left:
-            return f"MA: группу разобрал — {target_room} играет отдельно (вышли: {', '.join(left)})"
-        return f"MA: {target_room} уже играет отдельно"
+            return f"MA: группу разобрал — {target_room or 'цель'} играет свою очередь (вышли: {', '.join(left)})"
+        return f"MA: {target_room or 'цель'} уже играет отдельно"
     src_room = src_pid = None
     src_stopped: tuple[str, str] | None = None
     # источник ищется по ВСЕМ доступным плеерам, а не только по комнатам:
