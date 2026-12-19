@@ -41,11 +41,13 @@ cp publish/install.sh "$WORKTREE"/install.sh
 cp publish/LICENSE "$WORKTREE"/LICENSE
 mkdir -p "$WORKTREE"/img && cp publish/img/* "$WORKTREE"/img/
 
-if git -C "$WORKTREE" diff --quiet && git -C "$WORKTREE" diff --cached --quiet; then
+# add до проверки: НОВЫЕ файлы (untracked) git diff без add не видит
+# (кейс 19.12: LICENSE добавлен, а скрипт решил «публикация не нужна»)
+git -C "$WORKTREE" add -A
+if git -C "$WORKTREE" diff --cached --quiet; then
   echo "Публикация не нужна: публичное дерево совпадает с $REMOTE/main"
   exit 0
 fi
-git -C "$WORKTREE" add -A
 git -C "$WORKTREE" commit -q -m "$MSG (ma_client $(git rev-parse --short master))"
 git -C "$WORKTREE" push "$REMOTE" HEAD:main
 echo "Опубликовано: $REMOTE main ← ma_client $(git rev-parse --short master)"

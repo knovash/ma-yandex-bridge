@@ -29,6 +29,10 @@
    label submission. Релиз v1.0.0 опубликован (19.12 12:08, latest).
    Дальше: автопроверки комментарием к issue → чтение релиза Claude →
    ревью мейнтейнера. Монитор: /tmp/catalog_watch.log (каждые 15 мин).
+   Проверки #242 (12:11): всё ✅ кроме «A licence GitHub recognises: none».
+   Фикс: MIT LICENSE в корень публичного репо (20a7f5f), GitHub распознал
+   (license: MIT). publish_github.sh: fix — add до diff-проверки (untracked).
+   След шаг владельца: Edit → Save у issue (или close+reopen) → реран проверок.
    Новые версии после принятия: просто GitHub-release — реестр подхватит сам.
 4. **После попадания в каталог**: удалить drop-in копию с .112
    (/app/venv/.../providers/yandex_bridge) и поставить провайдер из
