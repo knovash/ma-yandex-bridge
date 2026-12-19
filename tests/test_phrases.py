@@ -65,6 +65,7 @@ class _FakePlayers:
         self.play_calls: list[str] = []
         self.stop_calls: list[str] = []
         self.volume_calls: list[tuple[str, int]] = []
+        self.ungroup_calls: list[str] = []
 
     def all_players(self) -> list[_FakePlayer]:
         return list(self._players.values())
@@ -77,6 +78,9 @@ class _FakePlayers:
 
     async def cmd_previous_track(self, pid: str) -> None:
         self.prev_calls.append(pid)
+
+    async def cmd_ungroup(self, pid: str) -> None:
+        self.ungroup_calls.append(pid)
 
     async def cmd_play_pause(self, pid: str) -> None:
         self.play_pause_calls.append(pid)
@@ -753,6 +757,29 @@ def test_ma_vol_up_dn_step() -> None:
     dn = asyncio.run(handle_phrase(_ctx(mass), {"action": "ma_vol_dn", "player": "p1"}))
     assert "15→25" in up and "15→5" in dn
     assert mass.players.volume_calls == [("p1", 25), ("p1", 5)]
+
+
+def test_switch_here_dissolves_group_when_target_playing() -> None:
+    """«Переключи сюда» при цели, играющей в синхрогруппе: группа разбирается,
+    остальные уходят к своим очередям, цель продолжает играть.
+    Кейс владельца 19.12: Спальня+Улица вместе — «сюда» на Спальню оставляло
+    пару играть вместе."""
+    mass = _FakeMass([
+        _FakePlayer("p1", "Улица-спикер", playback="playing", synced_to="p2"),
+        _FakePlayer("p2", "Спальня-колонка", playback="playing"),
+    ])
+    item = _FakeQueueItem("LoFi Hip-Hop", uri="library://radio/21")
+    for qid in ("p1", "p2"):
+        q = _FakeQueue(item)
+        q.state = "playing"
+        mass.player_queues.by_id[qid] = q
+    ctx = _ctx(mass)
+    ctx.provider._collect_rooms = lambda: {"Улица": "p1", "Спальня": "p2"}
+    text = asyncio.run(handle_phrase(ctx, {
+        "action": "switch_here", "room": "Спальня",
+    }))
+    assert "группу разобрал" in text, text
+    assert mass.players.ungroup_calls == ["p1"], mass.players.ungroup_calls
 
 
 def test_whats_playing_echo_of_transfer() -> None:

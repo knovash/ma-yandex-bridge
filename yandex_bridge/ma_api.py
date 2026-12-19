@@ -595,6 +595,39 @@ async def switch_here(mass, ctx, target_room: str) -> str:
         # формулировка с «нет такой…» — скрипт станции её ОЗВУЧИВАЕТ
         # (hook_switch_room: case «нет такой*»)
         return f"нет такой комнаты или плеера: {wanted}"
+    # «Переключи сюда» при цели, УЖЕ играющей в синхрогруппе (в т.ч. лидер):
+    # разобрать группу — остальные уходят к своим очередям, цель продолжает
+    # играть. Владелец 19.12: Спальня+Улица вместе, «переключи музыку сюда»
+    # на Спальню оставляло пару играть вместе — теперь группа разбирается.
+    target_pl = mass.players.get_player(target_pid) if target_pid else None
+    t_synced = str(getattr(target_pl, "synced_to", "") or "") if target_pl else ""
+    followers = [
+        str(pl.player_id)
+        for pl in mass.players.all_players()
+        if str(pl.player_id) != target_pid
+        and str(getattr(pl, "synced_to", "") or "") == target_pid
+    ]
+    if target_pl and (t_synced or followers) and _is_effectively_playing(mass, target_pid):
+        left: list[str] = []
+        for pl in mass.players.all_players():
+            pid2 = str(pl.player_id)
+            if pid2 == target_pid or not getattr(pl, "available", True):
+                continue
+            s2 = str(getattr(pl, "synced_to", "") or "")
+            if pid2 == t_synced or s2 == target_pid or s2 == t_synced:
+                if await ungroup(mass, pid2):
+                    left.append(str(getattr(pl, "name", "") or pid2))
+        if t_synced:
+            await ungroup(mass, target_pid)  # цель — бывший член группы
+            if player_state(mass, target_pid).get("playback") != "playing":
+                try:
+                    await play(mass, target_pid)
+                except Exception:  # noqa: BLE001
+                    pass
+            left.append(target_room)
+        if left:
+            return f"MA: группу разобрал — {target_room} играет отдельно (вышли: {', '.join(left)})"
+        return f"MA: {target_room} уже играет отдельно"
     src_room = src_pid = None
     src_stopped: tuple[str, str] | None = None
     # источник ищется по ВСЕМ доступным плеерам, а не только по комнатам:
