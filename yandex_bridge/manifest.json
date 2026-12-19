@@ -4,11 +4,15 @@
   "name": "MA Yandex bridge",
   "description": "Creates MA player devices in Yandex Smart Home (УДЯ).",
   "stage": "beta",
-  "codeowners": ["@knovash"],
+  "codeowners": [
+    "@knovash"
+  ],
   "provides": [],
-  "requirements": ["websockets>=12,<16", "asyncssh>=2"],
+  "requirements": [
+    "websockets>=14",
+    "asyncssh>=2"
+  ],
   "documentation": "https://github.com/knovash/ma-yandex-bridge",
   "support_url": "https://t.me/yandex_bridge",
   "icon": "account-voice"
 }
-

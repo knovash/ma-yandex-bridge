@@ -33,6 +33,12 @@
    Фикс: MIT LICENSE в корень публичного репо (20a7f5f), GitHub распознал
    (license: MIT). publish_github.sh: fix — add до diff-проверки (untracked).
    След шаг владельца: Edit → Save у issue (или close+reopen) → реран проверок.
+   Реран 12:35: лицензия ✅ mit, но ❌ deps: websockets>=12,<16 clash с сервером
+   (пин ==17.4). Фикс: manifest websockets>=14 (cloud.py использует asyncio-API
+   websockets.connect+additional_headers — это websockets >=14; в проде .112
+   давно работает на 17.4 сервера). Опубликован main с новым манифестом,
+   тег v1.0.1 переставлен на него. Осталось: релиз v1.0.1 (body в
+   docs/RELEASE_BODY_v1.0.1.md) → Edit issue → реран.
    Новые версии после принятия: просто GitHub-release — реестр подхватит сам.
 4. **После попадания в каталог**: удалить drop-in копию с .112
    (/app/venv/.../providers/yandex_bridge) и поставить провайдер из
