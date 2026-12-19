@@ -795,6 +795,21 @@ def test_whats_playing_follower_reports_leader_queue() -> None:
     assert text == "Сейчас играет Лошадка, громкость 10"
 
 
+def test_switch_room_resolves_player_by_soft_translit() -> None:
+    """«переключи музыку на Стрит» -> плеер «Street»: имена ПЛЕЕРОВ матчятся
+    с мягким порогом (транслит «стрит»->strit vs street = 0.77 >= 0.75).
+    Кейс владельца 19.12: «нет такой комнаты или плеера: стрит»."""
+    mass = _FakeMass([
+        _FakePlayer("p1", "Душ-спикер", playback="playing"),
+        _FakePlayer("p2", "Street"),
+    ])
+    text = asyncio.run(handle_phrase(_ctx(mass), {
+        "action": "switch_room", "room": "Душ", "value": "стрит",
+    }))
+    assert "перенёс" in text.lower(), text
+    assert mass.player_queues.transfers == [("p1", "p2", None)]
+
+
 def test_switch_room_transfers_playing() -> None:
     mass = _FakeMass([
         _FakePlayer("p1", "Душ-спикер", playback="playing"),

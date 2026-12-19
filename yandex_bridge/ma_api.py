@@ -585,8 +585,10 @@ async def switch_here(mass, ctx, target_room: str) -> str:
                     target_pid = ctx.rooms[room]
                     break
         if not target_pid:
+            # имена ПЛЕЕРОВ: порог мягче (0.7) — транслит «стрит»->strit vs
+            # Street = 0.727; для комнат/избранного остаётся строгий 0.8
             for pl in mass.players.all_players():
-                if getattr(pl, "available", True) and _fav_match(wanted, pl.name or ""):
+                if getattr(pl, "available", True) and _fav_match(wanted, pl.name or "", cutoff=0.7):
                     target_pid = pl.player_id
                     break
     if not target_pid:
@@ -1317,7 +1319,7 @@ def _fav_squeeze(s: str) -> str:
     return re.sub(r"[^a-z0-9]", "", s.lower().translate(_RU_TRANS))
 
 
-def _fav_match(query: str, name: str) -> bool:
+def _fav_match(query: str, name: str, cutoff: float = 0.8) -> bool:
     """Матч запроса с именем избранного (владелец 15.12: не по всем названиям).
 
     1) точная подстрока нормализованных строк (пробелы/дефисы выброшены,
@@ -1341,7 +1343,7 @@ def _fav_match(query: str, name: str) -> bool:
             r = difflib.SequenceMatcher(None, sq, sn[i:i + w]).ratio()
             if r > best:
                 best = r
-    return best >= 0.8
+    return best >= cutoff
 
 
 def _queue_state(mass: MusicAssistant, player_id: str) -> str:
