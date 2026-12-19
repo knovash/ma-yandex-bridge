@@ -37,8 +37,14 @@
    (пин ==17.4). Фикс: manifest websockets>=14 (cloud.py использует asyncio-API
    websockets.connect+additional_headers — это websockets >=14; в проде .112
    давно работает на 17.4 сервера). Опубликован main с новым манифестом,
-   тег v1.0.1 переставлен на него. Осталось: релиз v1.0.1 (body в
-   docs/RELEASE_BODY_v1.0.1.md) → Edit issue → реран.
+   тег v1.0.1 переставлен на него. Релиз v1.0.1 опубликован 12:46, Edit issue
+   → реран 12:46: ВСЕ 9 проверок ✅ (license mit, deps websockets>=14 на всех
+   3 каналах). Claude reading ПРИДЕРЖАЛ релиз из-за 4 статических бинарников
+   station_features (btrcv/squeezelite/alice_ipc_mon/tcpcat — не читаются).
+   PR #243 «Admit yandex_bridge» открыт (mergeable: clean) — мерж мейнтейнера
+   = принятие. Мониторы: /tmp/catalog_watch.log (issue), /tmp/pr243_watch.log
+   (PR, ждёт merged=true). После мержа: убрать drop-in с .112 → ставить из
+   Marketplace. Опционально: комментарий автора в #242 с объяснением бинарников.
    Новые версии после принятия: просто GitHub-release — реестр подхватит сам.
 4. **После попадания в каталог**: удалить drop-in копию с .112
    (/app/venv/.../providers/yandex_bridge) и поставить провайдер из
