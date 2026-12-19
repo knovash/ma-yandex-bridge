@@ -38,6 +38,7 @@ tar cf - --exclude='__pycache__' --exclude='data' yandex_bridge |
   tar xf - -C "$WORKTREE"/yandex_bridge --strip-components=1
 cp publish/README.md "$WORKTREE"/README.md
 cp publish/install.sh "$WORKTREE"/install.sh
+cp publish/LICENSE "$WORKTREE"/LICENSE
 mkdir -p "$WORKTREE"/img && cp publish/img/* "$WORKTREE"/img/
 
 if git -C "$WORKTREE" diff --quiet && git -C "$WORKTREE" diff --cached --quiet; then
