@@ -24,10 +24,12 @@
 2. **Опубликовать Release** на github.com/knovash/ma-yandex-bridge:
    тег v1.0.0 (уже запушен), текст релиза — из раздела «Release notes» ниже
    (текст становится «What's new» в Marketplace, до 5000 символов).
-3. **Сабмит**: в community-catalog → форма добавления провайдера (issue):
-   repository=knovash/ma-yandex-bridge, релиз v1.0.0. Пройти автопроверки
-   (комментарием к issue) → чтение релиза Claude → ревью мейнтейнера.
-   Дальше каждый новый GitHub-release реестр подхватывает сам (раз в час).
+3. [x] **Сабмит отправлен 2026-12-19 12:11**: issue #242
+   (https://github.com/music-assistant/community-catalog/issues/242),
+   label submission. Релиз v1.0.0 опубликован (19.12 12:08, latest).
+   Дальше: автопроверки комментарием к issue → чтение релиза Claude →
+   ревью мейнтейнера. Монитор: /tmp/catalog_watch.log (каждые 15 мин).
+   Новые версии после принятия: просто GitHub-release — реестр подхватит сам.
 4. **После попадания в каталог**: удалить drop-in копию с .112
    (/app/venv/.../providers/yandex_bridge) и поставить провайдер из
    Marketplace (community_providers переживает апдейты MA + auto-update).
