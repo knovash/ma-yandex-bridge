@@ -38,6 +38,8 @@ from .config import (
     CONF_PHRASES_PORT,
     CONF_RADIO_ORDER,
     CONF_REMOTE_VOLUME_STEP,
+    CONF_VOICE_VOLUME_STEP,
+    CONF_VOICE_VOLUME_USE_STEP,
     CONF_ROOMS,
     CONF_SKILL_ID,
     CONF_STATIONS,
@@ -256,6 +258,27 @@ class YandexBridgeProvider(PluginProvider):
                     ":8888). Действует на плеер комнаты, в которой стоит колонка."
                 ),
                 default_value=3,
+            ),
+            ConfigEntry(
+                key=CONF_VOICE_VOLUME_USE_STEP,
+                type=ConfigEntryType.BOOLEAN,
+                label="Свой шаг громкости (голос УДЯ)",
+                description=(
+                    "ВКЛ — голосовые «музыку громче/тише» меняют громкость на "
+                    "фиксированный шаг ниже (дефолт 10). ВЫКЛ — использовать "
+                    "значение, как прислал Яндекс (дельта из запроса)."
+                ),
+                default_value=False,
+            ),
+            ConfigEntry(
+                key=CONF_VOICE_VOLUME_STEP,
+                type=ConfigEntryType.INTEGER,
+                label="Шаг громкости голоса УДЯ (%)",
+                description=(
+                    "Применяется только при включённом тогле «Свой шаг "
+                    "громкости» выше. Дефолт 10."
+                ),
+                default_value=10,
             ),
             # скрытые хранилища: поля в UI MA больше нет, но значения ещё
             # читаются get_config_value — оставляем записи с hidden=True

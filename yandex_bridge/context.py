@@ -19,8 +19,12 @@ try:
     from . import timevol as timevol_mod
     from .config import (
         BUTTONS_UNSUPPORTED,
+        CONF_VOICE_VOLUME_STEP,
+        CONF_VOICE_VOLUME_USE_STEP,
         channel_source,
         radio_order_key,
+        voice_volume_step,
+        voice_volume_use_step,
     )
 except ImportError:  # standalone-загрузка модуля по файлу (tests, scripts/local_run.py)
     import ma_api  # type: ignore[no-redef]
@@ -31,8 +35,12 @@ except ImportError:  # standalone-загрузка модуля по файлу 
     try:
         from config import (  # type: ignore[no-redef]
             BUTTONS_UNSUPPORTED,
+            CONF_VOICE_VOLUME_STEP,
+            CONF_VOICE_VOLUME_USE_STEP,
             channel_source,
             radio_order_key,
+            voice_volume_step,
+            voice_volume_use_step,
         )
     except ImportError:  # пофайловая загрузка без sys.path на yandex_bridge
         import importlib.util
@@ -296,6 +304,27 @@ class MassBridgeContext(BridgeContext):
         """Последний сыгранный канал комнаты (после рестарта — 1)."""
         return self._last_channel.get(room, 1)
 
+    def voice_volume_step(self) -> int:
+        """Шаг громкости голосовых «громче/тише» из УДЯ (config провайдера).
+
+        Отдельно от BT-пульта (remote_volume_step): УДЯ присылает только
+        «направление» и дельту-подсказку, мост применяет свой шаг.
+        """
+        provider = getattr(self, "provider", None)
+        getter = getattr(provider, "get_config_value", None)
+        raw = getter(CONF_VOICE_VOLUME_STEP) if callable(getter) else None
+        return voice_volume_step(raw)
+
+    def voice_volume_use_step(self) -> bool:
+        """Тогл «свой шаг громкости» (config провайдера).
+
+        ВКЛ — применять voice_volume_step; ВЫКЛ — дельта как из УДЯ.
+        """
+        provider = getattr(self, "provider", None)
+        getter = getattr(provider, "get_config_value", None)
+        raw = getter(CONF_VOICE_VOLUME_USE_STEP) if callable(getter) else None
+        return voice_volume_use_step(raw)
+
     def _player_by_id(self, player_id: str):
         """Player объект по id или None."""
         try:
@@ -377,6 +406,37 @@ class MassBridgeContext(BridgeContext):
             st["playback"] = "playing"
         return st
 
+    async def _channel_anchor_by_playback(self, player_id: str, items) -> int | None:
+        """Индекс ИГРАЮЩЕЙ записи каналов в items — якорь ±1 по факту (бэклог 17.12).
+
+        Матч: uri активной очереди против uri записи (равно/префикс — у стримов
+        бывают хвосты-параметры), фолбэк — точное имя записи. Играющего нет
+        (пустая очередь/пауза без current_item) или не найдено → None
+        (вызывающий возьмёт сохранённый якорь).
+        """
+        try:
+            queue = self.mass.player_queues.get_active_queue(player_id)
+            item = getattr(queue, "current_item", None) if queue is not None else None
+        except Exception as exc:  # noqa: BLE001 — нет очереди = нет якоря
+            LOGGER.debug("channel anchor: очередь %s недоступна: %s", player_id, exc)
+            return None
+        if item is None:
+            return None
+        cur_uri = str(getattr(item, "uri", "") or "").strip()
+        cur_name = str(getattr(item, "name", "") or "").strip().casefold()
+        for idx, entry in enumerate(items, start=1):
+            uri = str(getattr(entry, "uri", "") or "").strip()
+            if (
+                cur_uri
+                and uri
+                and (cur_uri == uri or cur_uri.startswith(uri) or uri.startswith(cur_uri))
+            ):
+                return idx
+            name = str(getattr(entry, "name", "") or "").strip().casefold()
+            if cur_name and name and cur_name == name:
+                return idx
+        return None
+
     async def do_command(self, room: str, instance: str, value, relative: bool) -> bool:
         player_id = self.resolve_player_id(room)
         if not player_id or self.mass is None:
@@ -386,7 +446,23 @@ class MassBridgeContext(BridgeContext):
                 if relative:
                     player = self._player_by_id(player_id)
                     cur = int(getattr(player, "volume_level", 0) or 0) if player else 0
-                    value = max(1, min(100, cur + int(value or 0)))
+                    direction = 1 if (value or 0) >= 0 else -1
+                    if self.voice_volume_use_step():
+                        # свой шаг вместо дельты Яндекса (кейс владельца 17.12:
+                        # «громче» = ±3 от УДЯ — слишком мелко; тогл + шаг в
+                        # настройках провайдера, дефолт 10)
+                        delta = direction * self.voice_volume_step()
+                        value = max(1, min(100, cur + delta))
+                        LOGGER.info(
+                            "volume %s: %s → %s (УДЯ relative, свой шаг %+d)",
+                            room, cur, value, delta,
+                        )
+                    else:
+                        value = max(1, min(100, cur + int(value or 0)))
+                        LOGGER.info(
+                            "volume %s: %s → %s (УДЯ relative, дельта Яндекса %+d)",
+                            room, cur, value, int(value or 0),
+                        )
                 return await ma_api.volume_set(self.mass, player_id, int(value))
             if instance == "channel":
                 # включение воспроизведения каналом: пресет «Время-Громкость»
@@ -397,9 +473,12 @@ class MassBridgeContext(BridgeContext):
                 order_by = radio_order_key(getattr(self.provider, "radio_order", None))
                 if relative:
                     # ±1 («канал вперёд/назад») — листание ПО ИСТОЧНИКУ
-                    # (Shortcuts/Favorite radio), а не next/prev трека очереди:
-                    # последний сыгранный канал комнаты ± 1 с клампом
-                    # 1..размер списка («дыры» сохраняют нумерацию)
+                    # (Shortcuts/Favorite radio), а не next/prev трека очереди.
+                    # ЯКОРЬ ПО ФАКТУ (бэклог 17.12): при каждом переключении
+                    # сверяем сохранённый канал с играющим — если играющая
+                    # запись найдена в источнике, якорь переопределяется на её
+                    # индекс (ручные включения через MA UI/LMS не сбивают
+                    # листание); не найдена — сохранённый якорь (нет — база 0).
                     items = await ma_api.channel_list(
                         self.mass, source=source, order_by=order_by
                     )
@@ -408,6 +487,13 @@ class MassBridgeContext(BridgeContext):
                         LOGGER.warning("channel ±1: источник %s пуст — игнор", source)
                         return False
                     base = self._last_channel.get(room, 0)
+                    played = await self._channel_anchor_by_playback(player_id, items)
+                    if played is not None and played != base:
+                        LOGGER.info(
+                            "channel anchor [%s]: %s → %s (по факту играет)",
+                            source, base, played,
+                        )
+                        base = played
                     target = max(1, min(count, base + (1 if (value or 0) > 0 else -1)))
                     done = await ma_api.play_radio_channel(
                         self.mass, player_id, target, order_by=order_by, source=source

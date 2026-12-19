@@ -28,13 +28,14 @@ import logging
 import re
 import socket
 from datetime import datetime
+from pathlib import Path
 
 import aiohttp
 
 try:
-    from .config import CONF_STATIONS
+    from .config import CONF_CLOUD_TOKEN, CONF_STATIONS
 except ImportError:  # standalone-загрузка модуля по файлу (tests, scripts)
-    from config import CONF_STATIONS  # type: ignore[no-redef]
+    from config import CONF_CLOUD_TOKEN, CONF_STATIONS  # type: ignore[no-redef]
 
 LOGGER = logging.getLogger(__name__)
 
@@ -74,6 +75,7 @@ EMPTY_STATION = {
     "btBonds": "",
     "btConf": "",
     "btPlayer": "",
+    "aliceId": "",
     "statusAt": "",
 }
 
@@ -265,6 +267,7 @@ def script_status() -> str:
         " | head -1 | sed \"s/[[:space:]]*#.*$//; s/^['\\\"]//; s/['\\\"]$//\")\n"
         "echo \"MAC=$MAC\"\n"
         "echo \"SERIAL=$SERIAL\"\n"
+        "echo \"ALICEID=$(grep -m1 '^ALICEID=' /data/opt/bin/commandslistener.sh 2>/dev/null | cut -d= -f2- | sed \"s/^['\\\"]//; s/['\\\"]$//\")\"\n"
         "echo \"ROOM=$ROOM\"\n"
         "echo \"LMS=$(grep '^LMS=' /data/opt/bin/commandslistener.sh 2>/dev/null | head -1 | cut -d= -f2-)\"\n"
         "echo \"SAC=$(grep '^SAC=' /data/opt/bin/commandslistener.sh 2>/dev/null | head -1 | cut -d= -f2-)\"\n"
@@ -355,7 +358,7 @@ def script_room_sync(room: str) -> str:
         "if [ \"$OLD\" != \"$NEW\" ]; then\n"
         "  mount -o remount,rw / 2>/dev/null\n"
         "  for F in $WP1 $WP2; do\n"
-        "    [ -f \"$F\" ] && sed -i \"s/^ROOM=.*/ROOM=$NEW/\" \"$F\"\n"
+        "    [ -f \"$F\" ] && sed -i \"s/^ROOM=.*/ROOM='$NEW'/\" \"$F\"\n"
         "  done\n"
         "  sync; mount -o remount,ro / 2>/dev/null\n"
         "  echo ROOM_updated\n"
@@ -502,15 +505,45 @@ BT_CONNECT_CMD = (
 )
 
 # комплект фич рут-станции для переустановки на «чистой» станции
-# (features_install: base64-релей через сервер со станции-донора)
-FEATURE_FILES = (
-    "/data/opt/bin/commandslistener.sh",
-    "/data/opt/bin/whatplays.sh",
-    "/data/opt/bin/btrcv",
-    "/data/opt/bin/bt-listeners-start.sh",
-    "/data/opt/bin/bt-connect.sh",
-    "/etc/init.d/S97cmdlistener",
-)
+# Актуальные версии фич — в РЕПОЗИТОРИИ (station_features/, сняты со станций
+# 17.12: wp с Веранды/Гостиной, bt с Гостиной/Веранды; sq/ap — из
+# sa_client/alice-root-wizard payloads). «установить» ставит фичу из этих
+# файлов — донор не нужен.
+STATION_FEATURE_DIR = Path(__file__).parent / "station_features"
+
+# сервис → ((файл в station_features/<svc>/, путь на станции, exec), …)
+SERVICE_FILES: dict[str, tuple[tuple[str, str, bool], ...]] = {
+    "wp": (
+        ("commandslistener.sh", "/data/opt/bin/commandslistener.sh", True),
+        ("alice_ipc_mon", "/data/opt/bin/alice_ipc_mon", True),
+        ("tcpcat", "/data/opt/bin/tcpcat", True),
+        ("S97cmdlistener", "/etc/init.d/S97cmdlistener", True),
+    ),
+    "bt": (
+        ("btrcv", "/data/opt/bin/btrcv", True),
+        ("bt-listeners-start.sh", "/data/opt/bin/bt-listeners-start.sh", True),
+        ("bt-connect.sh", "/data/opt/bin/bt-connect.sh", True),
+        ("btkeys-grab.sh", "/data/opt/bin/btkeys-grab.sh", True),
+        ("S99btkeys", "/etc/init.d/S99btkeys", True),
+    ),
+    "sq": (
+        ("squeezelite", "/data/opt/bin/squeezelite", True),
+        ("S98squeeze", "/etc/init.d/S98squeeze", True),
+    ),
+    "ap": (
+        ("airplay.asoundrc", "/data/opt/airplay/.asoundrc", False),
+        ("airplay-shairport-sync.conf", "/data/opt/airplay/shairport-sync.conf", False),
+        ("S99zairplay-lite1", "/etc/init.d/S99zairplay-lite1", True),
+    ),
+}
+
+
+def service_files_available(service: str) -> bool:
+    """Есть ли в репо ПОЛНЫЙ комплект файлов фичи (для кнопки «установить»)."""
+    manifest = SERVICE_FILES.get(service) or ()
+    return bool(manifest) and all(
+        (STATION_FEATURE_DIR / service / base).exists() for base, _, _ in manifest
+    )
 
 
 # ==================== разбор статуса и УДЯ-инфо ====================
@@ -524,29 +557,6 @@ def parse_kv(res: str) -> dict[str, str]:
         if 0 < i <= 16 and KEY_RE.match(line[:i]):
             kv[line[:i]] = line[i + 1:].strip()
     return kv
-
-
-def parse_bt_player(conf: str) -> str:
-    """Пульты рулят плеером: строки bt.conf «uniq|default <плеер…> <комната>»."""
-    if not (conf or "").strip():
-        return ""
-    out: list[str] = []
-    default = ""
-    for line in (conf or "").split("|"):
-        words = line.strip().split()
-        if len(words) < 2:
-            continue
-        uniq = bool(MAC_RE.match(words[0]))
-        is_def = words[0] == "default"
-        if not uniq and not is_def:
-            continue
-        player = " ".join(words[1:-1]) if len(words) >= 3 else words[1]
-        if uniq:
-            if player not in out:
-                out.append(player)
-        elif not default:
-            default = player
-    return ", ".join(out) if out else default
 
 
 def remotes_of(st: dict) -> dict[str, str]:
@@ -582,13 +592,19 @@ def is_yandex_mac(mac: str, root: dict) -> bool:
     return mac[:8].upper() in root.get("yandexOui") or []
 
 
-def session_token(raw_cookies: str) -> str:
-    """Session_id из строки кук (config.yandexToken java — то же значение)."""
-    for part in (raw_cookies or "").split(";"):
-        k, _, v = part.strip().partition("=")
-        if k.strip() == "Session_id":
-            return v.strip()
-    return ""
+def cloud_token(provider) -> str:
+    """OAuth-токен облака (CONF_CLOUD_TOKEN, как на «Настройках») для api.iot.yandex.net.
+
+    НЕ Session_id из кук: iot api принимает OAuth Bearer — кука Session_id
+    давала HTTP 401 на каждый «обновить всё» (имена/комнаты УДЯ не подтягивались).
+    """
+    getter = getattr(provider, "get_config_value", None)
+    if not callable(getter):
+        return ""
+    try:
+        return str(getter(CONF_CLOUD_TOKEN) or "").strip()
+    except Exception:  # noqa: BLE001 — нет токена = нет матчинга, станции не трогаем
+        return ""
 
 
 async def fetch_yandex_info(token: str) -> dict | None:
@@ -715,15 +731,15 @@ def apply_status_sync(root: dict, st: dict, res: str, yinfo: dict | None) -> str
             "run": kv.get(f"{pref}_RUN") == "1",
         }
     st["services"] = services
+    st["aliceId"] = kv.get("ALICEID", "").strip("'\"")
     st["btRemotes"] = kv.get("BT_REMOTES", "0")
     st["btBonds"] = kv.get("BT_BONDS", "")
     st["btConf"] = kv.get("BT_CONF", "")
-    bt_player = parse_bt_player(kv.get("BT_CONF", ""))
-    if bt_player:
-        st["btPlayer"] = bt_player
-    # ПРАВИЛО ВЛАДЕЛЬЦА: пульт лайта рулит LMS-плеером его КОМНАТЫ (привязка
-    # комнаты к плееру — конфиг провайдера); комната может переехать — плеер
-    # меняется вместе с комнатой УДЯ, а не «прицепом» из bt.conf.
+    # «рулит плеером» — ТОЛЬКО реальный плеер из привязки комната→плеер.
+    # bt.conf default теперь хранит КОМНАТУ УДЯ (пишет room_sync), поэтому
+    # парсить его в плеер нельзя — иначе в поле «плеер» попадает комната
+    # (кейс .115: «рулит плеером: Гостиная» при пустой комнате).
+    st["btPlayer"] = ""
     room_player = player_of_room(_current_ctx(), str(st.get("room") or ""))
     if room_player:
         st["btPlayer"] = room_player
@@ -765,6 +781,12 @@ class StationsManager:
         self.last_round_at = ""
         self.last_round_log = ""
         self.last_scan_rows: list[dict] = []
+        # адрес моста, с которым пользователь реально работает в LAN
+        # (request.host кнопки на /stations) — приоритетнее UDP-пробы:
+        # у хоста два адреса в одной сети (.112 static wlan0 + .123 DHCP
+        # end1), проба возвращает адрес default-роута (.123), а станции
+        # должны репойнтиться на статический адрес
+        self.last_request_host: str = ""
         self.last_scan_at = ""
         self.last_scan_rooted: list[str] = []
         set_context(ctx)
@@ -814,7 +836,7 @@ class StationsManager:
     async def _run_round_inner(self, only: str) -> str:
         root = self._root()
         password = root["sshPassword"]
-        token = session_token(getattr(self._ctx.provider, "ya_cookies_raw", lambda: "")())
+        token = cloud_token(self._ctx.provider)
         # свежие устройства/комнаты УДЯ (сопоставление станций по серийнику)
         yinfo = await fetch_yandex_info(token) if token else None
         if token and yinfo is None:
@@ -837,6 +859,25 @@ class StationsManager:
                     sync_out = await ssh_run(ip, st.get("port", SSH_PORT), password, script_room_sync(room_sync))
                     out.append(f"room-sync: {room_sync}\n{sync_out}")
                     LOGGER.info("stations room-sync %s -> %s", ip, room_sync)
+                # ALICEID-сверка (владелец 18.12): чужой профиль Алисы в скрипте
+                # станции -> объявления уходят на колонку донора. «Обновить»
+                # перепрописывает ALICEID по привязке комнаты и перезапускает
+                # слушателя
+                alice_id = self._quasar_uuid_for_serial(yinfo, str(st.get("serial") or ""))
+                if alice_id and str(st.get("aliceId") or "") != alice_id:
+                    fix = (
+                        "mount -o remount,rw / 2>/dev/null\n"
+                        f"sed -i 's/^ALICEID=.*/ALICEID={alice_id}/' "
+                        "/data/opt/bin/commandslistener.sh /data/opt/bin/whatplays.sh 2>/dev/null\n"
+                        "mount -o remount,ro / 2>/dev/null\n"
+                        "/etc/init.d/S97cmdlistener stop 2>/dev/null\n"
+                        "ps | grep 'commandslistene[r]' | awk '{print $1}' | xargs -r kill 2>/dev/null\n"
+                        "/etc/init.d/S97cmdlistener start 2>/dev/null\n"
+                        "echo ALICEID_synced\n"
+                    )
+                    out.append(await ssh_run(ip, st.get("port", SSH_PORT), password, fix))
+                    st["aliceId"] = alice_id
+                    LOGGER.info("stations alice-sync %s -> %s", ip, alice_id[:12])
             else:
                 st["statusAt"] = datetime.now().strftime("%d.%m %H:%M")
         if only and not touched:
@@ -901,12 +942,19 @@ class StationsManager:
         return res
 
     async def _server_ip(self) -> str:
-        """Адрес моста для репойнта станций: приоритет — mass.streams.base_url
-        (его уже используют игроки для стримов), фолбэк — UDP-проба local_ip().
+        """Адрес моста для репойнта станций (bt.conf/SAC слушателя).
+
+        Приоритет: 1) адрес из ЗАПРОСА пользователя (кнопки /stations ходят
+        на тот адрес, по которому он реально открывает мост — статический
+        .112); 2) mass.streams.base_url (может указывать на старый DHCP-адрес
+        — тогда он НЕ должен перебивать явный request host); 3) UDP-проба
+        local_ip() (адрес default-роута — самый ненадёжный).
 
         Хост может иметь несколько адресов в одной LAN (кейс 16.12: static
-        .112 на wlan0 + DHCP .123 на end1 — UDP-проба возвращает адрес
-        default-роута, который уедет при реклейме DHCP)."""
+        .112 на wlan0 + DHCP .123 на end1)."""
+        rh = str(getattr(self, "last_request_host", "") or "").strip()
+        if rh and not rh.startswith("127.") and rh != "localhost":
+            return rh
         try:
             burl = str(getattr(
                 getattr(getattr(self._ctx, "mass", None), "streams", None),
@@ -915,70 +963,185 @@ class StationsManager:
             host = burl.split("//")[-1].split(":")[0].strip()
             if host:
                 return host
-        except Exception:  # noqa: BLE001 — фолбэк на local_ip()
+        except Exception:  # noqa: BLE001 — фолбэк на UDP-пробу
             pass
         return await local_ip()
 
-    async def features_install(self, ip: str, source_ip: str) -> str:
-        """Установить комплект фич на станцию, копируя его со станции-донора
-        (base64-релей через сервер — бинарники не портятся).
+    @staticmethod
+    def _quasar_uuid_for_serial(yinfo: dict | None, serial: str) -> str:
+        """УДЯ-UUID станции (dv.id) — цель сценария «SA voice» в voice_say.
 
-        У моста нет эталонных «последних версий» — содержимое берётся с
-        донора (Гостиная/Душ: комплект проверен владельцем). Комната и
-        bt.conf цели настраиваются из её записи (room из УДЯ), сервисы
-        стартуются, статус обновляется."""
-        out: list[str] = [f"фичи: {source_ip or '?'} → {ip}"]
-        if not source_ip or source_ip == ip:
-            return "укажи станцию-донор: src=<ip рабочей станции>"
+        Устройство ищется по серийнику (quasar_info.device_id == serial).
+        НЕ путать с hex-id навыка «Раз Два» (alice_rooms) — другой idSpace:
+        кейс 18.12 — hex в ALICEID давал 404 DEVICE_NOT_FOUND на voice_say.
+        Пусто -> станции нет в УДЯ/нет yinfo (вызывающий оставит ALICEID).
+        """
+        if not yinfo or not serial:
+            return ""
+        for dv in yinfo.get("devices") or []:
+            qi = dv.get("quasar_info") or {}
+            if str(qi.get("device_id") or "") == serial:
+                dv_id = str(dv.get("id") or "")
+                if dv_id:
+                    return dv_id
+                return str(qi.get("uuid") or "")
+        return ""
+
+    async def features_install_repo(
+        self, ip: str, service: str, server_ip: str | None = None
+    ) -> str:
+        """Установить фичу ИЗ РЕПОЗИТОРИЯ (station_features/<svc>/).
+
+        Не зависит от станции-донора: файлы — актуальные версии, снятые
+        в репо 17.12 (wp/bt) и из alice-root-wizard (sq/ap). После записи —
+        bt.conf/room-sync/SAC (wp/bt), Entware+уникализация (ap),
+        имя плеера = комната (sq), старт init, обновление статуса.
+        server_ip — адрес моста для SAC/bt.conf станции (по умолчанию
+        mass.streams.base_url → local_ip).
+        """
+        service = (service or "").strip()
+        manifest = SERVICE_FILES.get(service) or ()
+        if not manifest:
+            return (
+                f"установка из репо недоступна для фичи {service!r}: файлы не "
+                "хранятся в репо"
+            )
+        missing = [
+            base for base, _, _ in manifest
+            if not (STATION_FEATURE_DIR / service / base).exists()
+        ]
+        if missing:
+            return f"в репо нет файлов: {', '.join(missing)}"
         root = self._root()
         st_t = find_by_ip(root["stations"], ip)
         room = str((st_t or {}).get("room") or "")
-        server_ip = await self._server_ip()
-        out.append(f"  сервер: {server_ip}, комната цели: {room or '?'}")
+        server_ip = server_ip or await self._server_ip()
         password = root["sshPassword"]
         port_t = (st_t or {}).get("port", SSH_PORT) if st_t else SSH_PORT
+        out: list[str] = [
+            f"фичи ({service}) из репо → {ip}; комната: {room or '?'}"
+        ]
         await self.op_ssh(ip, "mount -o remount,rw / 2>/dev/null")
-        for path in FEATURE_FILES:
-            data = await self.op_ssh_bytes(
-                source_ip, f"cat '{path}' 2>/dev/null"
-            )
-            if not data:
-                out.append(f"  {path}: нет на доноре — пропущено")
-                continue
+        for base, path, executable in manifest:
+            data = (STATION_FEATURE_DIR / service / base).read_bytes()
             await self.op_ssh(ip, f"mkdir -p '{path.rsplit('/', 1)[0]}'")
-            await ssh_put(ip, port_t, password, path, data, executable=True)
+            await ssh_put(ip, port_t, password, path, data, executable)
             out.append(f"  {path}: ok ({len(data)} байт)")
         await self.op_ssh(ip, "mount -o remount,ro / 2>/dev/null")
-        if room:
-            res = await self.op_ssh(ip, script_room_sync(room))
-            out.append(f"  room-sync: {res[:90]}")
-        bt_conf = f"server {server_ip}:8888\ndefault {room}\n"
-        res = await self.op_ssh(ip, (
-            "mount -o remount,rw / 2>/dev/null\n"
-            "mkdir -p /data/opt\n"
-            f"cat > /data/opt/bt.conf <<'BT'\n{bt_conf}\nBT\n"
-            "mount -o remount,ro / 2>/dev/null\n"
-            "sh /data/opt/bin/bt-listeners-start.sh 2>&1 | tail -2\n"
-            "if [ -f /etc/init.d/S97cmdlistener ]; then "
-            "/etc/init.d/S97cmdlistener restart 2>/dev/null || "
-            "/etc/init.d/S97cmdlistener start; fi\n"
-            "sleep 1\n"
-        ) + "\n" + script_status())
+        # УДЯ-истина по серийнику: UUID устройства (цель voice_say) и комната.
+        # Авторитетнее сохранённой записи: комната могла уехать в УДЯ, а в
+        # записи остаться с прошлого repos-инсталла («Гостиная» у Улицы).
+        ud_uuid = ud_room = ""
+        try:
+            provider = getattr(self._ctx, "provider", None)
+            token = str(provider.get_config_value("cloud_token") or "").strip() if provider else ""
+            yinfo = await fetch_yandex_info(token) if token else None
+            serial = str((st_t or {}).get("serial") or "")
+            for dv in (yinfo or {}).get("devices") or []:
+                qi = dv.get("quasar_info") or {}
+                if str(qi.get("device_id") or "") == serial:
+                    ud_uuid = str(dv.get("id") or "")
+                    ud_room = next(
+                        (str(rr.get("name") or "") for rr in (yinfo or {}).get("rooms") or []
+                         if str(rr.get("id") or "") == str(dv.get("room") or "")), "")
+                    break
+        except Exception:  # noqa: BLE001 — УДЯ недоступна: не трогаем
+            pass
+        room_for_scripts = ud_room or room
+        bt_conf = f"server {server_ip}:8888\ndefault {room_for_scripts}\n"
+        if service in ("wp", "bt"):
+            tail = (
+                "mount -o remount,rw / 2>/dev/null\n"
+                "mkdir -p /data/opt\n"
+                # существующий bt.conf: обновить только строки server/default —
+                # строки привязок пультов (кейс Гостиной: G20S PRO) сохранить;
+                # нового файла — создать целиком
+                "if [ -f /data/opt/bt.conf ]; then\n"
+                f"  sed -i 's|^server .*|server {server_ip}:8888|' /data/opt/bt.conf\n"
+                f"  sed -i 's|^default .*|default {room}|' /data/opt/bt.conf\n"
+                "else\n"
+                f"  printf 'server {server_ip}:8888\\ndefault {room}\\n' > /data/opt/bt.conf\n"
+                "fi\n"
+                # SAC слушателя — тоже на актуальный адрес моста (в репо-снапшоте
+                # командlistener-а остался адрес донорской станции)
+                f"sed -i 's|http://[0-9.]*:8888|http://{server_ip}:8888|g' "
+                "/data/opt/bin/commandslistener.sh\n"
+                # ROOM слушателя — комната станции (в репо-снапшоте донорская
+                # «Гостиная»; кавычки обязательны: комнаты бывают с пробелом)
+                f"sed -i \"s/^ROOM=.*/ROOM='{room_for_scripts}'/\" "
+                "/data/opt/bin/commandslistener.sh /data/opt/bin/whatplays.sh 2>/dev/null\n"
+            )
+            # ALICEID — профиль Алисы, привязанный к КОМНАТЕ станции (в репо-
+            # снапшоте донорский: иначе озвучка уходит на колонку донора —
+            # кейс 18.12: спросили на Веранде, ответил Лайт Гостиной)
+            alice_id = ""
+            try:
+                provider = getattr(self._ctx, "provider", None)
+                token = str(provider.get_config_value("cloud_token") or "").strip() if provider else ""
+                yinfo = await fetch_yandex_info(token) if token else None
+                alice_id = self._quasar_uuid_for_serial(
+                    yinfo, str((st_t or {}).get("serial") or ""))
+            except Exception:  # noqa: BLE001 — нет yinfo: ALICEID не трогаем
+                alice_id = ""
+            if ud_uuid:
+                tail += (
+                    "mount -o remount,rw / 2>/dev/null\n"
+                    f"sed -i 's/^ALICEID=.*/ALICEID={ud_uuid}/' "
+                    "/data/opt/bin/commandslistener.sh /data/opt/bin/whatplays.sh 2>/dev/null\n"
+                    "mount -o remount,ro / 2>/dev/null\n"
+                )
+            tail += (
+                "mount -o remount,ro / 2>/dev/null\n"
+                + script_service(service, True)
+                + "\n" + script_status()
+            )
+        elif service == "sq":
+            # имя squeezelite-плеера в Lyrion = комната станции (как squeezelite.sh)
+            tail = (
+                f"sed -i 's#^N=.*#N=\\\"{room}\\\"#' /etc/init.d/S98squeeze\n"
+                "mount -o remount,ro / 2>/dev/null\n"
+                + script_service("sq", True)
+                + "\n" + script_status()
+            )
+        else:  # ap
+            # Entware: shairport-sync/nqptp/avahi + уникальный avahi host-name
+            tail = (
+                "/opt/bin/opkg update >/dev/null 2>&1 || true\n"
+                "/opt/bin/opkg install shairport-sync nqptp avahi >/dev/null 2>&1 || true\n"
+                "SN=$(tr ' ' '\\n' < /proc/cmdline | grep androidboot.serialno | cut -d= -f2)\n"
+                "[ -n \"$SN\" ] && sed -i \"s#yandexmicro-[A-Za-z0-9_-]*#yandexmicro-$SN#g\" "
+                "/etc/init.d/S99zairplay-lite1\n"
+                "mount -o remount,ro / 2>/dev/null\n"
+                + script_service("ap", True)
+                + "\n" + script_status()
+            )
+        out.append(f"TAIL-DEBUG:\n{tail}")
+        res = await self.op_ssh(ip, tail)
+        if ud_room:
+            st_t["room"] = ud_room
+        if ud_uuid:
+            st_t["aliceId"] = ud_uuid
         if st_t is not None:
             apply_status_sync(root, st_t, res, None)
             await self._save(root)
-        out.append(f"  bt.conf: {bt_conf.replace(chr(10), ' | ')}")
+        if service in ("wp", "bt"):
+            out.append(f"  bt.conf: {bt_conf.replace(chr(10), ' | ')}")
         out.append(f"  статус: {res[:220]}")
         return "\n".join(out)
 
     # --- список/скан ---
 
     async def add_station(self, ip_or_line: str) -> str:
-        """Добавить станцию по ip («*» = все найденные с рутом после скана)."""
+        """Добавить станцию по ip («*» = все найденные с рутом после скана).
+
+        Сразу после добавления — опрос статуса (mac/sn/фичи) + имя/комната
+        из УДЯ по серийнику: строка появляется в списке уже осмысленной,
+        а не «станция ip» с пустой комнатой до первого «обновить всё».
+        """
         root = self._root()
         targets = self.last_scan_rooted if ip_or_line.strip() in ("*", "ALL") else [ip_or_line]
         out: list[str] = []
-        added = 0
+        added: list[dict] = []
         for raw in targets:
             ip = extract_ip(raw)
             if not ip or find_by_ip(root["stations"], ip):
@@ -986,12 +1149,85 @@ class StationsManager:
             st = dict(EMPTY_STATION)
             st["ip"] = ip
             st["port"] = SSH_PORT
-            st["name"] = f"станция {ip}"
             root["stations"].append(st)
-            out.append(f"добавлена {ip} (имя подтянется после «Обновить»)")
-            added += 1
+            added.append(st)
+        if not added:
+            return "Новых станций нет — все уже в списке"
+        provider = getattr(self._ctx, "provider", None)
+        token = cloud_token(provider)
+        yinfo = await fetch_yandex_info(token) if token else None
+        password = root["sshPassword"]
+        for st in added:
+            res = await ssh_run(st["ip"], st["port"], password, script_status())
+            at = datetime.now().strftime("%d.%m %H:%M")
+            if res.startswith(("SSH", "таймаут", "ошибка")):
+                st["name"] = f"станция {st['ip']}"
+                st["statusAt"] = at
+                out.append(f"добавлена {st['ip']} — статус недоступен ({res.splitlines()[0][:80]})")
+                continue
+            apply_status_sync(root, st, res, yinfo)
+            if not str(st.get("name") or ""):
+                st["name"] = f"станция {st['ip']}"
+            out.append(
+                f"добавлена {st['ip']}: {st.get('name')}"
+                f" / комната: {st.get('room') or '?'}"
+            )
         await self._save(root)
-        return f"Добавлено станций: {added}\n" + "\n".join(out)
+        return "\n".join(out)
+
+    async def udja_debug(self) -> str:
+        """Диагностика сопоставления «серийник списка ↔ устройства УДЯ».
+
+        Показывает для каждой станции, что вернул матч по серийнику
+        (quasar_info.device_id), и quasar-устройства УДЯ вне списка —
+        чтобы было видно, почему у станции пустые имя/комната.
+        """
+        root = self._root()
+        provider = getattr(self._ctx, "provider", None)
+        token = cloud_token(provider)
+        yinfo = await fetch_yandex_info(token) if token else None
+        if not yinfo:
+            return (
+                "УДЯ недоступен (нет токена или api не ответил) — "
+                "матч имени/комнаты по серийнику невозможен"
+            )
+        out = [
+            f"УДЯ: устройств {len(yinfo['devices'])}, комнат {len(yinfo['rooms'])}"
+        ]
+        for st in root["stations"]:
+            serial = str(st.get("serial") or "")
+            if not serial:
+                out.append(f"{st['ip']}: серийника нет — нажми «обновить» на станции")
+                continue
+            y_name, y_room = yandex_device_by_serial(yinfo, serial)
+            out.append(
+                f"{st.get('name') or st['ip']} ({st['ip']}) sn={serial[:10]}… → "
+                + (
+                    f"УДЯ: «{y_name}», комната «{y_room}»"
+                    if y_name
+                    else "В УДЯ НЕ НАЙДЕН (имя/комната не подтягиваются)"
+                )
+            )
+        known = {str(st.get("serial") or "") for st in root["stations"]}
+        extra: list[str] = []
+        for dv in yinfo["devices"]:
+            qi = dv.get("quasar_info") or {}
+            did = str(qi.get("device_id") or "")
+            if not did or did in known:
+                continue
+            room = next(
+                (
+                    str(r.get("name") or "")
+                    for r in yinfo["rooms"]
+                    if str(r.get("id") or "") == str(dv.get("room") or "")
+                ),
+                "",
+            )
+            extra.append(f"  «{dv.get('name')}» sn={did[:10]}… комната «{room}»")
+        if extra:
+            out.append("quasar-устройства УДЯ вне списка станций:")
+            out.extend(extra[:15])
+        return "\n".join(out)
 
     async def remove_station(self, ip: str) -> str:
         """Убрать станцию из списка (на самой станции ничего не делается)."""
@@ -1105,31 +1341,37 @@ def _sbtn(name: str, ip: str, args: str, label: str, warn: bool = False) -> str:
     )
 
 
-def _service_html(st: dict, key: str, title: str) -> str:
+def _service_html(st: dict, key: str, title: str, installable: bool = False) -> str:
     """Сервисная ячейка: «работает/остановлен/не установлен» + кнопки
-    вкл/выкл/удалить (только для установленного) — порт java-ячеек сервисов."""
+    вкл/выкл/удалить (у установленного) или «установить» (у отсутствующего,
+    если файлы фичи есть в репо) — порт java-ячеек сервисов."""
     info = (st.get("services") or {}).get(key) or {}
     ip = st.get("ip", "")
     if not info.get("inst"):
-        return f"<span class='off'>{title}: не установлен</span>"
+        if installable:
+            btn = _sbtn("", ip, f"inst:{key}", "установить")
+            return f"<span class='off'>{title}: не установлен</span> {btn}"
+        return (
+            f"<span class='off'>{title}: не установлен "
+            "<span class='muted'>(файлы в репо отсутствуют — установка донором)</span></span>"
+        )
     state = (
         "<span class='ok'>работает</span>" if info.get("run") else "<span class='bad'>остановлен</span>"
     )
     btns = (
         _sbtn("", ip, f"srv:{key}:off", "стоп")
         + _sbtn("", ip, f"srv:{key}:on", "старт")
-        + _sbtn("", ip, f"srvrm:{key}", "удалить фичу", warn=True)
+        + _sbtn("", ip, f"srvrm:{key}", "удалить", warn=True)
     )
     return f"<span class='srv muted'>{title}:</span> {state} {btns}"
 
 
-def _station_row(n: int, st: dict, feat_src: str = "") -> str:
+def _station_row(n: int, st: dict) -> str:
     """Строка таблицы станции — №, статус, пульты, сервисы, кнопки
     (обновить / фичи с донора, если комплект не установлен / убрать)."""
     ip = st.get("ip", "")
     name = st.get("name") or ip
     services = st.get("services") or {}
-    wp_inst = bool((services.get("wp") or {}).get("inst"))
     at = _esc(st.get("statusAt") or "")
     mac = _esc(st.get("mac") or "?")
     serial = _esc(st.get("serial") or "?")
@@ -1161,19 +1403,18 @@ def _station_row(n: int, st: dict, feat_src: str = "") -> str:
     if player:
         bt_cell += f"<br><span class='muted'>рулит плеером: <b>{_esc(player)}</b></span>"
 
-    # сервисные ячейки
-    sq = _service_html(st, "sq", "squeezelite")
-    ap = _service_html(st, "ap", "AirPlay")
-    wp = _service_html(st, "wp", "лок.команды")
-    bt = _service_html(st, "bt", "BT-пульт")
+    # сервисные ячейки («установить» — только если комплект файлов в репо)
+    sq = _service_html(st, "sq", "squeezelite", service_files_available("sq"))
+    ap = _service_html(st, "ap", "AirPlay", service_files_available("ap"))
+    wp = _service_html(st, "wp", "лок.команды", service_files_available("wp"))
+    bt = _service_html(st, "bt", "BT-пульт", service_files_available("bt"))
+
+    # донорная кнопка «фичи (с <ip>)» — только если комплекта НЕТ в репо
+    # (когда wp/bt покрываются репо — установка из station_features, донор не нужен)
+    repo_ready = service_files_available("wp") and service_files_available("bt")
 
     buttons = (
         _sbtn("", ip, "upd", "обновить")
-        + (
-            _sbtn("", ip, f"feat:{feat_src}", f"фичи (с {feat_src})")
-            if (feat_src and feat_src != ip and not wp_inst)
-            else ""
-        )
         + _sbtn("", ip, "rm", "убрать из списка", warn=True)
     )
 
@@ -1218,6 +1459,10 @@ PAGE_INNER_STYLE = """
    color:#666; text-align:right; }
  .ok { color:#3c763d; } .bad { color:#a94442; } .off { color:#999; }
  .muted { color:#777; } .srv { font-size:12px; }
+ .cmdt { font-size:inherit; margin:0; }
+ .cmdt th { text-align:left; padding:0 12px 4px 0; }
+ .cmdt td { color:inherit; padding:2px 12px 2px 0; vertical-align:top; }
+ .cmdt .sp td { height:10px; padding:0; }
  button.danger { color:#a94442; border-color:#c94f44; background:#fbf0ef; }
  pre#out { margin:0 0 16px; padding:10px 12px; background:#f6f6f6;
    border:1px solid #ddd; white-space:pre-wrap; min-height:1em;
@@ -1225,6 +1470,51 @@ PAGE_INNER_STYLE = """
  form.panel { margin:0 0 16px; }
  form.panel button { margin-left:8px; }
 """
+
+
+# Голосовые команды лок.команд (commandslistener v8) — таблица на странице.
+# ПРАВИЛО: меняем фичу (station_features/wp/commandslistener.sh) — обновляй
+# этот список на этой же правке; синхронизацию сторожит тест
+# test_stations_wp_commands_list_matches_script.
+# Формат: (фраза-триггер без «Алиса,» — префикс добавляет рендер, описание).
+WP_COMMANDS = [
+    ("что играет", "озвучивает «артист — трек» плеера комнаты"),
+    ("дальше / назад", "следующий / предыдущий трек"),
+    ("повтор", "вкл/выкл повтор очереди (с озвучкой состояния)"),
+    ("рандом", "вкл/выкл перемешивания (с озвучкой)"),
+    ("переключи сюда", "перевести текущую музыку в плеер этой комнаты"),
+    ("переключи музыку в/на Комнату/Плеер",
+     "передать музыку плееру другой комнаты или плееру по имени "
+     "(ответ, если не найдено)"),
+    ("выбери колонку Имя", "привязать пульт/команды этой комнаты к плееру Имя"),
+    ("спотифай / spotify [альбом|трек|плейлист] Запрос", "поиск Spotify"),
+    ("избранное Имя", "избранное MA по имени"),
+    ("файл Исполнитель", "Поиск в локальных файлах"),
+    ("найди Исполнитель", "Поиск глобально в библиотеке"),
+    ("радио Имя", "радиостанция по имени"),
+    ("лимит N", "задать лимит громкости комнаты"),
+    ("какой лимит", "узнать текущий лимит"),
+]
+WP_COMMANDS_BREAKS = (4, 6)  # индексы строк, после которых пустой разделитель
+
+
+def commands_html() -> str:
+    """Таблица «Голосовые команды лок.команд» для страницы /stations."""
+    rows: list[str] = []
+    for i, (ph, desc) in enumerate(WP_COMMANDS):
+        rows.append(
+            f"<tr><td>«Алиса, {_esc(ph)}»</td><td>{_esc(desc)}</td></tr>"
+        )
+        if i in WP_COMMANDS_BREAKS:
+            rows.append("<tr class='sp'><td colspan='2'></td></tr>")
+    return (
+        "<fieldset><legend><b>Голосовые команды лок.команд</b> "
+        "<small>триггер — первое слово фразы после «Алиса»; команды рулят плеером "
+        "КОМНАТЫ станции; перед выполнением диалог Алисы отменяется, ответ "
+        "озвучивается (Алиса/Piper)</small></legend>"
+        "<table class='cmdt'><tr><th>Фраза</th><th>Что делает</th></tr>"
+        + "".join(rows) + "</table></fieldset>"
+    )
 
 
 def render_page(mgr: StationsManager, root: dict, out_text: str = "",
@@ -1237,17 +1527,12 @@ def render_page(mgr: StationsManager, root: dict, out_text: str = "",
         else f"<span class='bad'>asyncssh не установлен ({_esc(SSH_IMPORT_ERROR)}) — "
         "в контейнере MA: /app/venv/bin/python -m pip install asyncssh</span>"
     )
-    feat_src = ""
-    for st in root["stations"]:
-        if (st.get("services") or {}).get("wp", {}).get("run"):
-            feat_src = str(st.get("ip") or "")
-            break
     stations_html = "".join(
-        _station_row(i + 1, st, feat_src if st.get("ip") != feat_src else "")
-        for i, st in enumerate(root["stations"])
+        _station_row(i + 1, st) for i, st in enumerate(root["stations"])
     )
     scan_html = ""
     if mgr.last_scan_rows:
+        listed = {str(st.get("ip") or "") for st in root["stations"]}
         rows = "".join(
             f"<tr><td class='n'>{i + 1}</td>"
             f"<td>{_esc(r['ip'])}</td>"
@@ -1256,7 +1541,11 @@ def render_page(mgr: StationsManager, root: dict, out_text: str = "",
             f"<td>{'adb :5555' if r['p5'] else '<span class=off>-</span>'}</td>"
             f"<td>{'Яндекс' if r['yandex'] else ''}</td>"
             + (
-                f"<td>{_sbtn('', r['ip'], 'add', 'добавить')}</td>"
+                (
+                    "<td class='muted'>в списке</td>"
+                    if r["ip"] in listed
+                    else f"<td>{_sbtn('', r['ip'], 'add', 'добавить')}</td>"
+                )
                 if r["p2"]
                 else "<td></td>"
             )
@@ -1284,7 +1573,8 @@ def render_page(mgr: StationsManager, root: dict, out_text: str = "",
         "(автораундов нет): опрос станции (mac/sn/room/фичи/пульты) + полный репойнт "
         "на адрес этого сервера с рестартом сервисов; имена/комнаты — из УДЯ по "
         "серийнику; при переезде колонки в другую комнату — синк комнаты.</small></p>"
-        "<table class='st'>"
+        + commands_html()
+        + "<table class='st'>"
         "<tr><th>#</th><th>Станция</th><th>squeezelite</th>"
         "<th>AirPlay</th><th>лок.команды</th><th>BT-пульт</th>"
         "<th>пульты</th><th>операции</th></tr>"
@@ -1293,6 +1583,7 @@ def render_page(mgr: StationsManager, root: dict, out_text: str = "",
         "<div style='margin:0 0 16px'>"
         + _sbtn("", "", "updall", "обновить всё")
         + _sbtn("", "", "scan", "скан сети")
+        + _sbtn("", "", "udja", "диагностика УДЯ")
         + "</div>"
         + scan_html
         + (

@@ -29,8 +29,13 @@ fi
 echo "Путь: $DEST/yandex_bridge"
 
 docker exec "$C" mkdir -p "$DEST/yandex_bridge"
+# провайдер в репо: папка yandex_bridge/ (раскладка каталога MA) — или,
+# в старых клонах до перехода, файлы в корне
+SRC=yandex_bridge
+[ -d "$SRC" ] || SRC=.
+echo "Источник: $SRC"
 tar cf - --exclude='.git' --exclude='__pycache__' --exclude='*.pyc' \
-    --exclude='tmp' --exclude='img' . |
+    --exclude='tmp' --exclude='img' -C "$SRC" . |
   docker exec -i "$C" tar xf - -C "$DEST/yandex_bridge"
 
 echo '--- requirements из манифеста (MA ставит их только при установке провайдера — при рестартах не доустанавливает)'

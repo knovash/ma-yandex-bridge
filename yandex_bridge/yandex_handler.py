@@ -128,15 +128,32 @@ def _alice_id_for_room(ctx, room: str) -> str | None:
 
 
 async def _whats_say_prepare(ctx, room: str) -> tuple[str, str] | None:
-    """Локальная (быстрая) подготовка кнопки «Что играет»: ВСЕ играющие
-    плееры MA (whats_playing_all_text — тот же метод, что в навыке;
-    владелец 15.12) → текст статуса → станция с aliceId.
+    """Локальная (быстрая) подготовка кнопки «Что играет»: ЕДИНЫЙ текст
+    «что играет» (whats_playing_report, владелец 18.12) по привязанной
+    комнате → текст статуса → станция с aliceId.
     None = нет привязанной станции → NOT_SUPPORTED сразу.
     «Ничего не играет» — тоже озвучивается (кнопка отвечает всегда).
 
     Сеть (сам voice_say) сюда не входит — она уходит в фон (пункт 1 анализа
     2026-12-12: ответ УДЯ не ждёт озвучку)."""
-    text = str(await ma_api.whats_playing_all_text(ctx.mass) or "").strip()
+    resolver = getattr(ctx, "resolve_player_id", None)
+    pid = None
+    if callable(resolver):
+        try:
+            pid = resolver(room)
+        except Exception as exc:  # noqa: BLE001
+            LOGGER.debug("whats_say: resolve %s failed: %s", room, exc)
+    pname = ""
+    if pid and getattr(ctx, "mass", None):
+        try:
+            pl = ctx.mass.players.get_player(pid)
+            pname = str(getattr(pl, "name", "") or "") if pl else ""
+        except Exception:  # noqa: BLE001
+            pname = ""
+    text = str(
+        await ma_api.whats_playing_report(getattr(ctx, "mass", None), pid, pname or room)
+        or ""
+    ).strip()
     if text.startswith("MA: "):
         text = text[len("MA: "):]
     if not text or text.startswith(("ERROR", "плеер недоступен")):
@@ -480,6 +497,7 @@ async def _action(request_id: str | None, body: dict[str, Any], ctx: BridgeConte
             cap_descs.append(
                 f"{button or (instance or cap_type)}="
                 + ("-" if value is None else str(value))
+                + (" (относительно)" if relative else "")
                 + (" (не поддержано)" if unsupported else "")
             )
 

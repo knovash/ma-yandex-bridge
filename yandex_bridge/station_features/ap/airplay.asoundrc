@@ -1,0 +1,25 @@
+# ~/.asoundrc для AirPlay (shairport-sync) на Станции Лайт.
+# Устройство «airplay» (output_device в shairport-sync.conf):
+#   softvol-регулятор «AirPlay» → dmix 48кГц (карта Лайта играет только 48кГц,
+#   44.1 «принимает молча и дрейфует»; dmix — Алиса говорит поверх музыки).
+# HOME при старте S99zairplay-lite1 = /data/opt/airplay — этот файл подхватывается.
+pcm.airplay {
+    type softvol
+    slave.pcm {
+        type dmix
+        ipc_key 539391
+        slave {
+            pcm "hw:0,0"
+            rate 48000
+            format S16_LE
+        }
+    }
+    control {
+        name "AirPlay"
+        card 0
+    }
+}
+ctl.airplay {
+    type hw
+    card 0
+}

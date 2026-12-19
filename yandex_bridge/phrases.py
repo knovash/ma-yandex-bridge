@@ -47,6 +47,7 @@ import json
 import logging
 import re
 import socket
+import struct
 import time
 import uuid
 from pathlib import Path
@@ -165,15 +166,15 @@ PAGE_TITLE = "Music Assistant Yandex Bridge"
 # ряд закладок в шапке (как pageOuter java sa_client): Настройки = статус/настройки моста
 PAGE_TABS = (
     ("/", "Настройки"),
-    ("/music", "Музыка"),
     ("/settings_buttons", "Кнопки действия"),
     ("/razdva", "Раз Два"),
-    ("/ya_cookies", "Cookies"),
     ("/tasker", "Tasker"),
-    ("/stations", "root Ястанции"),
     ("/btremote", "BT remote"),
+    ("/stations", "root Ястанции"),
+    ("/ya_cookies", "Cookies"),
+    ("/music", "Дашборд HA"),
     ("/command_table", "Таблица команд"),
-    ("/requests", "История голосовых запросов"),
+    ("/requests", "История"),
 )
 
 # Таблица команд на :8888 — 1:1 как comparison_commands.xlsx владельца:
@@ -279,8 +280,54 @@ async function musGo(kind) {
     });
   });
 })();
+async function musMdns() {
+  var out = document.getElementById('m_out');
+  out.textContent = 'mDNS-опрос плееров (_airplay/_raop)…';
+  try {
+    var r = await fetch('/music_mdns_wakeup', {method: 'POST'});
+    var j = await r.json();
+    out.textContent = (j.ok ? '✔ ' : '⚠ ') + (j.result || j.error || '');
+  } catch (e) {
+    out.textContent = '⚠ ' + e;
+  }
+}
 </script>
 """
+
+
+def _mdns_query_packet(names: list[str]) -> bytes:
+    """Собрать mDNS-запрос (PTR, IN) для списка имён — ответ придёт мультикастом."""
+    pkt = struct.pack(">HHHHHH", 0, 0, 0, len(names), 0, 0)
+    for name in names:
+        for label in name.split("."):
+            raw = label.encode()
+            pkt += bytes([len(raw)]) + raw
+        pkt += b"\x00" + struct.pack(">HH", 12, 1)
+    return pkt
+
+
+async def _mdns_wakeup_burst() -> str:
+    """Разбудить AirPlay-плееры: 4 mDNS-опроса _airplay/_raop с шагом 1 с.
+
+    После старта MA часть mDNS-событий теряется (DiscoveryController ещё
+    не готов — «DiscoveryController is not initialized» в логе), и
+    HomePod-ы появляются только на следующих спонтанных анонсах (минуты).
+    Опрос из любого процесса хоста (MA в network=host) заставляет
+    устройства ответить мультикастом, который уже работающий MA слышит
+    и регистрирует плееры за секунды.
+    """
+    pkt = _mdns_query_packet(["_airplay._tcp.local", "_raop._tcp.local"])
+    sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+    sent = 0
+    try:
+        for _ in range(4):
+            sock.sendto(pkt, ("224.0.0.251", 5353))
+            sent += 1
+            await asyncio.sleep(1)
+    finally:
+        sock.close()
+    return f"отправлено {sent} mDNS-опросов (_airplay/_raop) на 224.0.0.251:5353"
 
 
 _MUSIC_HA_DEFAULTS = {
@@ -549,6 +596,7 @@ class PhraseServer:
         app.router.add_get("/rooms.json", self._handle_rooms)
         app.router.add_post("/music_ha_unpack", self._handle_music_ha_unpack)
         app.router.add_post("/music_ha_dashboard", self._handle_music_ha_dashboard)
+        app.router.add_post("/music_mdns_wakeup", self._handle_music_mdns_wakeup)
         app.router.add_get("/btremote", self._handle_btremote)
         app.router.add_get("/btreceiver", self._handle_btreceiver)
         app.router.add_post("/btremote", self._handle_btremote)
@@ -581,13 +629,43 @@ class PhraseServer:
             await self.stop()
             return False
         LOGGER.info("PhraseServer: слушаю http://0.0.0.0:%s/cmd", self.port)
+        # mDNS-будильник: после старта MA mDNS-события теряются
+        # (DiscoveryController ещё не готов) — опрос из моста заставляет
+        # AirPlay-плееры (HomePod-ы) объявиться, когда MA уже готов их слушать
+        self._mdns_task = asyncio.get_running_loop().create_task(self._mdns_wake_loop(18))
         return True
+
+    async def _mdns_wake_loop(self, cycles: int = 18) -> str:
+        """mDNS-опрос каждые 10 с, пока не появятся HomePod-ы (AirPlay).
+
+        Циклы ~10 с: HomePod-ы после тишины отвечают не сразу — нужен
+        свежий запрос, когда их Wi-Fi-стек проснулся.
+        """
+        try:
+            for i in range(cycles):
+                await _mdns_wakeup_burst()
+                await asyncio.sleep(10)
+                names = [p.name for p in _all_players(self.ctx)]
+                homepods = [n for n in names if n.lower().startswith("homepod")]
+                if homepods:
+                    msg = f"плееры появились после {i + 1} опросов: {', '.join(names)}"
+                    LOGGER.info("mDNS wake loop: %s", msg)
+                    return msg
+            msg = f"HomePod-ы не появились за {cycles} опросов; плееры: {', '.join(p.name or '' for p in _all_players(self.ctx)) or 'нет'}"
+            LOGGER.info("mDNS wake loop: %s", msg)
+            return msg
+        except Exception as exc:  # noqa: BLE001 — опрос не роняет сервер
+            LOGGER.warning("mDNS wake loop failed: %s", exc)
+            return f"ошибка mDNS-опроса: {exc}"
 
     async def stop(self) -> None:
         """Остановить HTTP-сервер (restарт провайдера / выгрузка MA)."""
         for task in list(self._auth_tasks):
             task.cancel()
         self._auth_tasks.clear()
+        task = getattr(self, "_mdns_task", None)
+        if task is not None and not task.done():
+            task.cancel()
         if self.stations_mgr is not None:
             self.stations_mgr.stop()
             self.stations_mgr = None
@@ -979,7 +1057,9 @@ class PhraseServer:
             '<div class="mus-row"><span class="mus-lbl">Радио</span>'
             '<input id="m_radio" class="mus-q" placeholder="например: европа плюс">'
             "<button class='btn-s' onclick=\"musGo('radio')\">Найти и включить</button></div>"
-            '<div id="m_out" class="mus-out">&nbsp;</div>'
+            '<div class="mus-row"><button type="button" class="btn-s" onclick="musMdns()">Разбудить плееры (mDNS-опрос)</button>'
+        '<span style="color:#888;align-self:center">— если после рестарта MA плееры долго не появляются</span></div>'
+        '<div id="m_out" class="mus-out">&nbsp;</div>'
             + _MUSIC_JS
             + "</fieldset>"
         )
@@ -1029,6 +1109,12 @@ class PhraseServer:
         )
         ok = "UNPACK_OK" in out
         return web.json_response({"ok": ok, "result": out.strip()[-400:]})
+
+    async def _handle_music_mdns_wakeup(self, request: web.Request) -> web.Response:
+        """POST /music_mdns_wakeup — разбудить AirPlay-плееры (mDNS-опрос)."""
+        result = await self._mdns_wake_loop(9)
+        LOGGER.info("music mdns wakeup: %s", result)
+        return web.json_response({"ok": True, "result": result})
 
     async def _handle_music_ha_dashboard(self, request: web.Request) -> web.Response:
         """POST /music_ha_dashboard — шаг 2: dashboards/music.yaml +
@@ -1204,8 +1290,14 @@ class PhraseServer:
             form = await request.post()
             op = str(form.get("op") or "").strip()
             ip = str(form.get("ip") or "").strip()
+            # адрес моста из запроса пользователя (репойнт станций должен
+            # идти на тот же адрес, по которому он сам открывает мост)
+            mgr.last_request_host = str(request.host or "").split(":")[0]
             try:
-                out_text = await self._stations_op(mgr, op, ip, form)
+                out_text = await self._stations_op(
+                    mgr, op, ip, form,
+                    server_ip=str(request.host or "").split(":")[0],
+                )
             except Exception as exc:  # noqa: BLE001 — ошибка операции видна на странице
                 LOGGER.exception("stations op %s failed", op)
                 out_text = f"ОШИБКА: {exc}"
@@ -1219,7 +1311,9 @@ class PhraseServer:
             content_type="text/html",
         )
 
-    async def _stations_op(self, mgr, op: str, ip: str, form) -> str:
+    async def _stations_op(
+        self, mgr, op: str, ip: str, form, server_ip: str = ""
+    ) -> str:
         """Диспетчер POST-операций страницы /stations (по op= из формы)."""
         if op == "pwd":
             root = mgr._root()
@@ -1234,14 +1328,14 @@ class PhraseServer:
             return await mgr.remove_station(ip)
         if op == "updall":
             return await mgr.run_round("")
+        if op == "udja":
+            return await mgr.udja_debug()
         if op == "upd":
             return await mgr.run_round(ip)
         if op == "btconn":
             return await mgr.bt_connect(ip)
         if op.startswith("btrm:"):
             return await mgr.bt_remove(ip, op.split(":", 1)[1])
-        if op.startswith("feat:"):
-            return await mgr.features_install(ip, op.split(":", 1)[1])
         if op == "run":
             return await mgr.op_ssh(ip, str(form.get("script") or "").strip())
         if op.startswith("srv:"):
@@ -1249,6 +1343,10 @@ class PhraseServer:
             return await mgr.service(ip, key, state == "on")
         if op.startswith("srvrm:"):
             return await mgr.service_remove(ip, op.split(":", 1)[1])
+        if op.startswith("inst:"):
+            return await mgr.features_install_repo(
+                ip, op.split(":", 1)[1], server_ip
+            )
         return f"неизвестная операция: {op}"
 
     async def _handle_player_rename(self, request: web.Request) -> web.Response:
@@ -1802,7 +1900,9 @@ class PhraseServer:
             "<fieldset><legend><b>Одноразовая ссылка доступа к навыку</b></legend>"
             "<p>Генерирует ссылку <code>dialogs.yandex.ru/share?key=…</code>: "
             "первый переход даёт доступ к приватному навыку, потом ссылка "
-            "гаснет. Используются куки автора навыка</p>"
+            "гаснет. Ссылку генерируют куки со страницы Cookies — сессия "
+            "аккаунта автора навыка (чужой аккаунт навык расшарить не может); "
+            "пользователям ссылку выдаёт автор: t.me/yandex_bridge</p>"
             "<form method='POST' action='/razdva_share'>"
             " <button type='submit' class='btn'>Сгенерировать ссылку</button>"
             "</form>" + share_result + "</fieldset>"
@@ -2460,6 +2560,7 @@ async def handle_phrase(ctx, params: dict) -> str:
         "channel", "next_channel", "prev_channel",
         "volume_get", "bind_player", "repeat_toggle", "shuffle_toggle",
         "repeat_on", "repeat_off", "shuffle_on", "shuffle_off",
+        "queue_debug",
     ):
         return await _room_command(ctx, action, room, value)
 
@@ -2601,9 +2702,39 @@ async def _room_command(ctx, action: str, room: str | None, value: str | None) -
         # имя/id плеера MA напрямую (кейс владельца 17.12: HA-дашборд «Музыка»
         # шлёт название ПЛЕЕРА в поле room — «Улица», «HomePod1» и т.п.)
         pid = _player_ref(ctx, room)
+    if action in ("whats_playing", "whats_playing_text", "title"):
+        # ЕДИНЫЙ текст (владелец 18.12) — ДО guard'а: работает и когда плеер
+        # комнаты недоступен (спека: «плеер не играет → Сейчас <Плеер> не
+        # играет, играет …»); pid None = считаем не играющим
+        mass = ctx.mass
+        pname = ""
+        if pid:
+            pl = mass.players.get_player(pid)
+            pname = str(getattr(pl, "name", "") or "") if pl else ""
+        text = await ma_api.whats_playing_report(mass, pid, pname or room or "")
+        return re.sub(r"^MA:\s*", "", text, count=1)
     if not pid:
         return f"ERROR: комната не найдена или плеер недоступен (room={room})\n{_players_text(ctx)}"
     mass = ctx.mass
+    if action == "queue_debug":
+        parts_dbg = []
+        for pl in mass.players.all_players():
+            pid = str(pl.player_id)
+            try:
+                q = mass.player_queues.get_active_queue(pid)
+            except Exception:  # noqa: BLE001
+                q = None
+            ci = getattr(q, "current_item", None) if q is not None else None
+            st = ma_api.player_state(mass, pid).get("playback", "?")
+            parts_dbg.append(
+                f"{pl.name} [{pid}] pb={st} "
+                f"q={ma_api._queue_state(mass, pid)} "
+                f"synced_to={getattr(pl, 'synced_to', None)} "
+                f"group={list(getattr(pl, 'group_members', []) or [])} "
+                f"static={list(getattr(pl, 'static_group_members', []) or [])} "
+                f"item={getattr(ci, 'name', None) if ci is not None else None}"
+            )
+        return " | ".join(parts_dbg)
     if action in ("toggle_music", "play_pause"):
         # play_pause — кнопка пульта: тот же toggle по текущему состоянию
         st = ma_api.player_state(mass, pid)
@@ -2678,15 +2809,13 @@ async def _room_command(ctx, action: str, room: str | None, value: str | None) -
         if not await ctx.do_command(room, "channel", delta, True):
             return "ERROR ma channel step"
         return f"MA: канал {ctx.current_channel(room)}"
-    if action in ("whats_playing", "whats_playing_text", "title"):
-        # «MA:» — служебный префикс ma_api, голосом станции не произносится
-        text = await ma_api.whats_playing_text(mass, pid)
-        return re.sub(r"^MA:\s*", "", text, count=1)
     if action == "switch_here":
         return await ma_api.switch_here(ctx.mass, ctx, room)
     if action == "switch_room":
-        # value — целевая комната (если известна), иначе текущая комната станции
-        target = value if value in ctx.rooms else room
+        # value — целевая комната ИЛИ имя плеера: switch_here сам разрулит
+        # (комната, неточная комната, имя колонки — фаззи, как в избранном);
+        # пусто (пульт без хвоста) — текущая комната станции
+        target = (value or "").strip() or room
         return await ma_api.switch_here(ctx.mass, ctx, target)
     if action in (
         "repeat_toggle", "shuffle_toggle", "repeat_on", "repeat_off",
