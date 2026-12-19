@@ -28,7 +28,7 @@ tar czf "$TAR" --exclude='__pycache__' --exclude='yandex_bridge/data' yandex_bri
 
 echo "=== одна ssh-сессия: бэкап $DEST.bak_$TS → распаковка → py_compile"
 CTAR=/tmp/ma-deploy-$TS.tgz
-$SSH "docker exec -i $C sh -c 'cat > $CTAR && cp -a $DEST $DEST.bak_$TS && tar xzf $CTAR --strip-components=1 -C $DEST && rm -rf $DEST/__pycache__ $CTAR && /app/venv/bin/python -m py_compile $DEST/__init__.py && echo PYCOMPILE_OK'" < "$TAR" | tail -1
+$SSH "docker exec -i $C sh -c 'cat > $CTAR && (cp -a $DEST $DEST.bak_$TS 2>/dev/null || echo нет-прошлого-плагина — первая-установка) && mkdir -p $DEST && tar xzf $CTAR --strip-components=1 -C $DEST && rm -rf $DEST/__pycache__ $CTAR && /app/venv/bin/python -m py_compile $DEST/__init__.py && echo PYCOMPILE_OK'" < "$TAR" | tail -1
 
 echo "=== md5-сверка контейнер ↔ ma_client"
 LOCAL_MD="$(md5sum yandex_bridge/*.py yandex_bridge/manifest.json | sed 's#  yandex_bridge/#  #' | sort -k2)"
