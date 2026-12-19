@@ -6,7 +6,7 @@
 # публичной истории (github/main), рабочее дерево ma_client НЕ трогается.
 #
 # Публичными являются ТОЛЬКО:
-#   yandex_bridge/*.py + yandex_bridge/manifest.json + yandex_bridge/icon.png → корень публичного репо
+#   yandex_bridge/ (провайдер целиком папкой по домену — раскладка каталога MA) → yandex_bridge/
 #   publish/README.md   → README.md   (публичный README с картинками)
 #   publish/install.sh  → install.sh
 #   publish/img/        → img/
@@ -28,9 +28,14 @@ trap cleanup EXIT
 git worktree add --detach "$WORKTREE" "$REMOTE/main" >/dev/null
 
 # свежие публичные файлы (старые .py/manifest/img сносим — состав может меняться)
-rm -f "$WORKTREE"/*.py "$WORKTREE"/manifest.json
-rm -rf "$WORKTREE"/img
-cp yandex_bridge/*.py yandex_bridge/manifest.json yandex_bridge/icon.png "$WORKTREE"/
+rm -f "$WORKTREE"/*.py "$WORKTREE"/manifest.json "$WORKTREE"/icon.png
+rm -rf "$WORKTREE"/img "$WORKTREE"/yandex_bridge "$WORKTREE"/tests
+# каталог-совместимая раскладка (community-catalog): провайдер ЦЕЛИКОМ папкой
+# по домену <domain>/ в корне репо (station_features и icon.png внутри;
+# без data/ и __pycache__)
+mkdir -p "$WORKTREE"/yandex_bridge
+tar cf - --exclude='__pycache__' --exclude='data' yandex_bridge |
+  tar xf - -C "$WORKTREE"/yandex_bridge --strip-components=1
 cp publish/README.md "$WORKTREE"/README.md
 cp publish/install.sh "$WORKTREE"/install.sh
 mkdir -p "$WORKTREE"/img && cp publish/img/* "$WORKTREE"/img/

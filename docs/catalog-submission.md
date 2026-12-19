@@ -1,0 +1,50 @@
+# Сабмит ma-yandex-bridge в community-catalog MA (чеклист владельца)
+
+Дата подготовки: 2026-12-19. Реестр: github.com/music-assistant/community-catalog
+(индекс серверов: catalog.music-assistant.io/v1/<channel>.json; на .112
+подсистема community_catalog уже работает).
+
+## Готово (в коде/репо)
+- [x] Секреты из кода убраны: AUTHOR_COOKIES удалён (куки берутся со страницы
+      Cookies; на .112 проверено живым прогоном — ссылка навыка генерируется).
+- [x] Раскладка каталога: провайдер ЦЕЛИКОМ в `yandex_bridge/` (домен-папка),
+      в корне репо — README.md, install.sh, img/, .gitignore.
+- [x] install.sh layout-agnostic (работает и на старых клонах с файлами в корне).
+- [x] manifest.json: все обязательные поля ProviderManifest (type/domain/name/
+      description/codeowners) + requirements + documentation + support_url + icon;
+      tier по умолчанию community ✓. Домен yandex_bridge не в reserved ✓.
+- [x] Тег v1.0.0 запушен (коммит 7baec4f).
+
+## Осталось владельцу (нужен твой GitHub-аккаунт)
+1. **Отозвать утекшие куки** (ВАЖНО, до/сразу): старые куки аккаунта novashki
+   остались в ПУБЛИЧНОЙ истории репо ma-yandex-bridge (коммиты до 7baec4f).
+   passport.yandex.ru → «Выйти на всех устройствах» (или смена пароля) —
+   сессия с этими куками умрёт. Потом заново «Войти по коду с телефона» на
+   странице Cookies моста (и на .112 всё продолжит работать).
+2. **Опубликовать Release** на github.com/knovash/ma-yandex-bridge:
+   тег v1.0.0 (уже запушен), текст релиза — из раздела «Release notes» ниже
+   (текст становится «What's new» в Marketplace, до 5000 символов).
+3. **Сабмит**: в community-catalog → форма добавления провайдера (issue):
+   repository=knovash/ma-yandex-bridge, релиз v1.0.0. Пройти автопроверки
+   (комментарием к issue) → чтение релиза Claude → ревью мейнтейнера.
+   Дальше каждый новый GitHub-release реестр подхватывает сам (раз в час).
+4. **После попадания в каталог**: удалить drop-in копию с .112
+   (/app/venv/.../providers/yandex_bridge) и поставить провайдер из
+   Marketplace (community_providers переживает апдейты MA + auto-update).
+
+## Release notes (черновик для релиза v1.0.0)
+MA Yandex Bridge — control Music Assistant players with Yandex Alice
+(UДЯ smart home devices, voice search, BT remotes, root-station features).
+
+- Creates a «музыка» device per room in Yandex Smart Home (УДЯ);
+  native Alice commands: play/pause, volume, next/prev, channels 1–9,
+  «переключи сюда» (move playback to this room), group dissolve/join.
+- Voice search through MA providers (Spotify, library): artist/album/
+  track/playlist/radio — via the private «раз два» Alice skill or
+  local phrases on rooted Yandex stations.
+- Multiroom aware: auto-sync groups, universal groups (MA 2.11
+  group players), per-room volume limits and time-based volume.
+- Status pages on :8888 (settings, dashboard, BT remote, stations manager).
+- Requirements: websockets, asyncssh (installed by MA); an external
+  cloud relay (author-hosted) connects the bridge to Yandex — no port
+  forwarding needed; see README for the setup flow.

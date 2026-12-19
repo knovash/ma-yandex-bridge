@@ -7,6 +7,8 @@
   "codeowners": ["@knovash"],
   "provides": [],
   "requirements": ["websockets>=12,<16", "asyncssh>=2"],
-  "documentation": "https://github.com/knovash/ma-yandex-bridge"
+  "documentation": "https://github.com/knovash/ma-yandex-bridge",
+  "support_url": "https://t.me/yandex_bridge",
+  "icon": "account-voice"
 }
 

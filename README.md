@@ -15,7 +15,8 @@ MA-комнат (Душ, Улица). Работает в паре с [sa_client
   включая `stations.py` и навык «Раз Два» `alice_handler.py`);
 - **Публикация в GitHub** (knovash/ma-yandex-bridge):
   `scripts/publish_github.sh ["сообщение"]` — собирает публичное дерево
-  (`yandex_bridge/*.py` + `manifest.json` → корень, `publish/README.md` →
+  (`yandex_bridge/` целиком папкой по домену — раскладка каталога MA;
+  `publish/README.md` →
   `README.md`, `publish/img/`, `publish/install.sh`) во временном worktree и
   пушит `github main`. Рабочее дерево ma_client не трогает; внутреннее
   (этот README, docs/, logs/, .env.token, tests/, scripts/) в GitHub НЕ
@@ -67,7 +68,7 @@ yandex_bridge/            # папка провайдера MA (domain = yandex_
 ├── alice_handler.py      # навык «раз два» (/alice): команды, привязка комнат
 ├── alice_say.py          # voice_say — озвучка голосом Алисы (облачный сценарий УДЯ)
 ├── ya_login.py           # «Войти по коду с телефона» → cookies (CONF_YA_COOKIES)
-├── dialogs_share.py      # одноразовые ссылки доступа к навыку (куки автора в AUTHOR_COOKIES)
+├── dialogs_share.py      # одноразовые ссылки доступа к навыку (куки из конфига — страница Cookies)
 ├── stations.py           # менеджер root-станций (вкладка «root Ястанции»)
 ├── station_features/     # комплекты фич для установки ИЗ РЕПО (wp/bt/sq/ap) — донор не нужен
 └── requests_log.py       # журнал голосовых запросов (вкладка «История»)
@@ -142,8 +143,8 @@ sa_client (Java): `UUID.nameUUIDFromBytes(("музыка|" + uid + "|" + room).g
 - **Кнопки действия** (`/settings_buttons`) — тумблеры кнопок УДЯ →
   `CONF_BUTTONS` провайдера;
 - **Раз Два** (`/razdva`) — описание навыка + привязанные станции +
-  **одноразовая ссылка доступа** (куки автора зашиты в плагин —
-  `dialogs_share.AUTHOR_COOKIES`);
+  **одноразовая ссылка доступа** (куки — со страницы Cookies, сессия
+  аккаунта автора навыка);
 - **Tasker** (`/tasker`) — виджеты (IP:Port Tasker, GET /cmd get_refresh_json),
   колонка «Скрыть/Показать» у плеера;
 - **BT remote** (`/btremote`) — раскладка кнопок BT-пультов + поддерживаемые
@@ -225,15 +226,15 @@ ProviderAction.RunOtherDevice/ProviderQuery.updateOtherDevice):
 (`dialogs_share.py`): GET страницы навыка с куками автора → secretkey
 (CSRF) → POST `app-store-api/apps/<skill_id>/shares/link`.
 
-- Куки автора навыка **зашиты в код плагина** (`dialogs_share.
-  AUTHOR_COOKIES`) — пользователю моста ничего настраивать не нужно и
-  куки не видны; фолбэк — CONF_YA_COOKIES.
+- Куки для консоли Диалогов — из конфига моста (страница Cookies):
+  это сессия аккаунта АВТОРА навыка. Секретов в коде нет
+  (требование каталога MA).
 - ID навыка на странице не показывается (хранится в конфиге провайдера,
   дефолт — навык владельца).
 - Вместо списка чужих доступов страница показывает только аккаунт автора
   (displayName из консоли Диалогов).
-- Протухшие куки → на странице «куки автора навыка протухли — обновите
-  AUTHOR_COOKIES в плагине».
+- Протухшие куки → на странице «куки протухли — обнови их на странице
+  Cookies (сессия аккаунта автора навыка)».
 
 ## Выбор комнат УДЯ на статус-странице (:8888)
 
