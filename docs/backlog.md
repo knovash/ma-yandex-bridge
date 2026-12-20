@@ -129,3 +129,22 @@ Home Assistant Assist, ChatGPT — описание builtin `mcp_server`), уп�
 - descriptions только English; тулы без requires_player требуют явных args.
 - Скоупы юзера: players.control / players.read; тестовый юзер .112 — полный.
 - Конфликт имён исключён: MCP-имя всегда с доменом (yandex_bridge__*).
+
+### Исследование GigaEdge (Сбер, 20.12) — вывод для MCP-плана
+- GigaEdge-LLM (91МБ, MIT) установлен на ноутбуке (~/giga-edge-sdk, собран,
+  виртуальный дом работает: wake → GigaAM v4 STT → LLM → MCP-тулы → TTS).
+- **Для музыки НЕ подходит как «мозг»**: словарь модели — только smart-home
+  функции; music/volume declines (прямо в config.yaml function_calling:
+  «The vocabulary of the model has no music... the model declines such
+  requests»). Проверено живым тестом: запрос «что сейчас играет» к MA /mcp
+  (15 тулов, авторизация Bearer ок) → fallback без единого вызова тула.
+- MCP-сервер MA (.112 :8095/mcp) работает с внешними клиентами: 15 тулов
+  (search_music, play, control_player, set_volume, get_queue, favorites,
+  группы), tools/call живым curl'ом с Bearer-токеном юзера — ок.
+- Значит: mcp_tools моста (этот план) ценны для ПОЛНОЦЕННЫХ LLM-клиентов
+  (Claude Desktop и т.п.), а Гига Ёж полезен как локальный ассистент
+  умного дома (свет/чайник через HA MCP).
+- Голосовое управление музыкой остаётся на существующих каналах моста
+  (рутовые фразы Лайт, УДЯ, навык, BT-пульт).
+- Теоретический путь «Гига Ёж поёт музыку» — fine-tune GigaEdge-LLM на
+  музыкальные функции (модель MIT) — отдельный исследовательский проект.
