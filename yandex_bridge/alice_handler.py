@@ -83,11 +83,14 @@ def _spawn_bg_search(coro) -> None:
     """Запустить поиск/включение в фоне; результат — только в лог."""
 
     async def _run() -> None:
+        ma_api.cmd_begin()
         try:
             res = await coro
             LOGGER.info("alice BG search result: %s", res)
         except Exception as exc:  # noqa: BLE001 — фоновая задача всё логирует
             LOGGER.warning("alice BG search failed: %s", exc)
+        finally:
+            ma_api.cmd_end()
 
     asyncio.create_task(_run(), name="alice_bg_search")
 

@@ -111,6 +111,57 @@ async def ungroup(mass: MusicAssistant, player_id: str) -> bool:
         return False
 
 
+# --- лок команд: шедуллер не разбирает группы, пока выполняется команда ------
+
+_cmd_active = 0
+
+
+def cmd_begin() -> None:
+    """Отметить начало команды моста (счётчик активных команд)."""
+    global _cmd_active
+    _cmd_active += 1
+
+
+def cmd_end() -> None:
+    """Команда моста завершена."""
+    global _cmd_active
+    _cmd_active = max(0, _cmd_active - 1)
+
+
+def commands_running() -> bool:
+    """Выполняется ли сейчас хотя бы одна команда моста (для шедуллера)."""
+    return _cmd_active > 0
+
+
+async def dissolve_idle_groups(mass: MusicAssistant) -> list[str]:
+    """Разобрать universal-группы, которые не играют (шедуллер, владелец 21.12).
+
+    Политика владельца: паузу НЕ трогаем (resume потеряется) — группа
+    разбирается только если групповой плеер и ВСЕ члены idle/stopped.
+    """
+    dissolved: list[str] = []
+    for pl in mass.players.all_players():
+        if not _is_universal_group(pl) or not getattr(pl, "available", True):
+            continue
+        grp_pid = str(pl.player_id)
+        if _is_effectively_playing(mass, grp_pid):
+            continue
+        if player_state(mass, grp_pid).get("playback") == "paused":
+            continue
+        members = _group_members_of(pl)
+        if any(_is_effectively_playing(mass, m) for m in members):
+            continue
+        if any(player_state(mass, m).get("playback") == "paused" for m in members):
+            continue
+        name = str(getattr(pl, "name", "") or grp_pid)
+        try:
+            await mass.players.remove_group_player(grp_pid)
+            dissolved.append(name)
+        except Exception as exc:  # noqa: BLE001
+            LOGGER.warning("dissolve_idle: группа %s не удалась: %s", name, exc)
+    return dissolved
+
+
 async def next_track(mass: MusicAssistant, player_id: str) -> bool:
     """Следующий трек (УДЯ: range instance=channel, relative=+1)."""
     try:
@@ -409,7 +460,14 @@ async def music_on(
                         player_id not in _group_members_of(grp)
                         and player_id != grp_pid
                     ):
-                        await grp.set_members(player_ids_to_add=[player_id])
+                        # Контроллерный API (cmd_set_members на групповой плеер):
+                        # объект из all_players — generic Player без методов
+                        # провайдера, прямой grp.set_members падает
+                        # (кейс 21.12: 'Player' object has no attribute
+                        # 'set_members' → фолбэк вместо подключения к группе)
+                        await mass.players.cmd_set_members(
+                            grp_pid, player_ids_to_add=[player_id]
+                        )
                         # статичный состав тоже дополняем: плагин на idle
                         # откатывает членов к статике — иначе подключённый
                         # плеер выпадет из группы через ~10 c
@@ -486,7 +544,11 @@ async def music_off(mass: MusicAssistant, player_id: str) -> bool:
             rest = [m for m in _group_members_of(grp) if m != player_id]
             try:
                 if len(rest) >= 2:
-                    await grp.set_members(player_ids_to_remove=[player_id])
+                    # Контроллерный API — см. коммент в music_on (кейс 21.12):
+                    # прямой grp.set_members недоступен на generic-объекте.
+                    await mass.players.cmd_set_members(
+                        grp_pid, player_ids_to_remove=[player_id]
+                    )
                     # статичный состав тоже уменьшаем: плагин на idle откатывает
                     # членов к статике — иначе выключенный плеер «вернётся» в
                     # группу (кейс владельца 16.12)
@@ -620,12 +682,28 @@ async def switch_here(mass, ctx, target_room: str) -> str:
         mass, target_pid
     ):
         left: list[str] = []
-        # MA-группа (group player): вывести каждого члена
-        for member in parent_members:
-            if member == target_pid_s:
-                continue
-            if await ungroup(mass, member):
-                left.append(member)
+        # MA 2.11 universal-группа: исключение остальных через cmd_set_members
+        # ГРУППОВОГО плеера — гранулярно и БЕЗ завершения сессии группы
+        # (cmd_ungroup по члену возобновлял его старую очередь и группу
+        # не разбирал — кейс 21.12 11:33: все трое продолжали играть)
+        others = [m for m in parent_members if m != target_pid_s]
+        removed_via_set = False
+        if parent_pid and others:
+            try:
+                await mass.players.cmd_set_members(
+                    parent_pid, player_ids_to_remove=others
+                )
+                left.extend(others)
+                removed_via_set = True
+            except Exception as exc:  # noqa: BLE001
+                LOGGER.warning(
+                    "switch_here: cmd_set_members(%s, remove=%s) failed: %s",
+                    parent_pid, others, exc,
+                )
+        if not removed_via_set:
+            for member in others:
+                if await ungroup(mass, member):
+                    left.append(member)
         # синхрогруппа через synced_to: участники и лидер
         for pl in mass.players.all_players():
             pid2 = str(pl.player_id)
@@ -638,10 +716,61 @@ async def switch_here(mass, ctx, target_room: str) -> str:
             if hit:
                 if await ungroup(mass, pid2):
                     left.append(pid2)
-        # сама цель — член группы/synced: вывести её тоже (вернётся к своей очереди)
-        if target_pid_s and (target_pid_s in parent_members or t_synced):
-            await ungroup(mass, target_pid)
-            left.append(target_pid_s)
+        # ВАЖНО (кейсы 21.12 10:45 и 11:33): вышедшие из universal-группы
+        # члены возобновляют СВОИ очереди и продолжают играть; стоп во время
+        # async-teardown члена игнорируется — останавливаем ДВАЖДЫ: через 2 с
+        # и ещё через 1,5 с
+        if left:
+            await asyncio.sleep(2)
+            for m in left:
+                if player_state(mass, m).get("playback") == "playing":
+                    await stop(mass, m)
+            await asyncio.sleep(1.5)
+            for m in left:
+                if player_state(mass, m).get("playback") == "playing":
+                    await stop(mass, m)
+        # финальная чистка (владелец 21.12): если после выхода остальных
+        # в группе осталась только ЦЕЛЬ — вернуть ей очередь группы
+        # (transfer) и удалить группу: итог — цель играет СВОИМ плеером,
+        # группа исчезает из MA
+        if removed_via_set and parent_pid:
+            parent_pl = mass.players.get_player(parent_pid)
+            remaining = [
+                m for m in (_group_members_of(parent_pl) if parent_pl else [])
+                if m != target_pid_s
+            ]
+            if parent_pl is not None and not remaining:
+                grp_playing = _is_effectively_playing(mass, parent_pid)
+                if grp_playing:
+                    try:
+                        await mass.player_queues.transfer_queue(
+                            parent_pid, target_pid, None
+                        )
+                        grp_playing = False
+                    except Exception as exc:  # noqa: BLE001
+                        LOGGER.warning(
+                            "switch_here: перенос очереди группы «%s» на %s "
+                            "не удался: %s — группу оставляю",
+                            parent_pid, target_pid, exc,
+                        )
+                if not grp_playing:
+                    try:
+                        await mass.players.remove_group_player(parent_pid)
+                        LOGGER.info(
+                            "switch_here: universal-группа «%s» разобрана "
+                            "(очередь играет на %s)",
+                            str(getattr(parent_pl, "name", "") or parent_pid),
+                            target_pid,
+                        )
+                    except Exception as exc:  # noqa: BLE001
+                        LOGGER.warning(
+                            "switch_here: удаление группы %s не удалось: %s",
+                            parent_pid, exc,
+                        )
+        # ЦЕЛЬ не выгоняем: ungroup статического члена ЗАВЕРШАЕТ сессию группы
+        # (docs cmd_ungroup) — музыка на цели оборвалась бы, а группа осталась
+        # (кейс 21.12 утро: «переключи сюда» в Гостиную выгонял саму Гостиную).
+        # Группа сужается до цели и продолжает играть очередь на ней.
         # цель продолжает играть свою очередь
         if player_state(mass, target_pid).get("playback") != "playing":
             try:
@@ -688,6 +817,17 @@ async def switch_here(mass, ctx, target_room: str) -> str:
             src_room, src_pid = pname, pid
         elif has_cur and src_stopped is None:
             src_stopped = (pname, pid)
+    # очередь universal-группы живёт на ГРУППОВОМ плеере: если выбранный
+    # источник — член играющей universal-группы, источником становится сам
+    # групповой плеер (кейс 21.12: transfer от члена — «Queue … has no items
+    # to transfer», очередь группы не переезжала, музыка не переключалась)
+    if src_pid is not None:
+        src_grp = find_universal_group_with(mass, src_pid)
+        if src_grp is not None:
+            src_grp_pid = str(src_grp.player_id)
+            if src_grp_pid != src_pid and _is_effectively_playing(mass, src_grp_pid):
+                src_room = str(getattr(src_grp, "name", "") or src_room)
+                src_pid = src_grp_pid
     LOGGER.info(
         "switch_here scan: target=%r -> %s; players: %s",
         target_room,
@@ -701,6 +841,13 @@ async def switch_here(mass, ctx, target_room: str) -> str:
     if src_pid is None:
         return "MA: сейчас ничего не играет — переключать нечего"
     was_playing = src_stopped is None
+    # члены universal-группы источника (кроме цели): после переноса очереди
+    # исключить их из группы и остановить (спецификация владельца 21.12 —
+    # «все остальные исключены из группы и остановлены»)
+    uni_members: list[str] = []
+    src_grp = find_universal_group_with(mass, src_pid)
+    if src_grp is not None:
+        uni_members = [m for m in _group_members_of(src_grp) if m != target_pid]
     await timevol_mod.apply_for_player(ctx, target_pid)
     src_pl = mass.players.get_player(src_pid)
     head = str(getattr(src_pl, "synced_to", "") or "") or src_pid
@@ -717,19 +864,52 @@ async def switch_here(mass, ctx, target_room: str) -> str:
             "switch_here: transfer %s->%s не удался (%s) — разбираю группу",
             src_pid, target_pid, exc,
         )
+        native_left: list[str] = []
         for pl in mass.players.all_players():
             pid2 = str(pl.player_id)
             if pid2 == target_pid or not getattr(pl, "available", True):
                 continue
             synced = str(getattr(pl, "synced_to", "") or "")
             if pid2 == head or synced == head or synced == src_pid or pid2 == src_pid:
-                await ungroup(mass, pid2)
+                if await ungroup(mass, pid2):
+                    native_left.append(pid2)
+        # вышедшие члены universal-группы возобновляют свои очереди —
+        # останавливаем их (см. коммент выше, кейс 21.12 10:45)
+        if native_left:
+            await asyncio.sleep(1)
+            for m in native_left:
+                if player_state(mass, m).get("playback") == "playing":
+                    await stop(mass, m)
     else:
         if not was_playing:
             try:
                 await play(mass, target_pid)
             except Exception:  # noqa: BLE001 — цель может уже играть
                 pass
+        # бывшие члены группы: исключить и остановить играющих
+        for m in uni_members:
+            await ungroup(mass, m)
+            if player_state(mass, m).get("playback") == "playing":
+                await stop(mass, m)
+        # опустевшая universal-группа: все члены вышли (очередь уже перенесена
+        # на цель) → удалить, чтобы в MA не копились неактивные группы
+        # (просьба владельца 21.12)
+        if src_grp is not None:
+            src_grp_pid = str(src_grp.player_id)
+            if not _group_members_of(src_grp) and not _is_effectively_playing(
+                mass, src_grp_pid
+            ):
+                try:
+                    await mass.players.remove_group_player(src_grp_pid)
+                    LOGGER.info(
+                        "switch_here: опустевшая universal-группа «%s» разобрана",
+                        getattr(src_grp, "name", src_grp_pid),
+                    )
+                except Exception as exc:  # noqa: BLE001
+                    LOGGER.warning(
+                        "switch_here: разбор пустой группы %s не удался: %s",
+                        src_grp_pid, exc,
+                    )
     if not transferred:
         # цель — участник той же группы? вывести её тоже (вернётся к своей
         # очереди) и продолжить играть

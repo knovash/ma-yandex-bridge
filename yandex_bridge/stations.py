@@ -85,12 +85,16 @@ EMPTY_STATION = {
 def parse_stations_root(raw) -> dict:
     """Строка JSON конфига → нормализованный root (деградация → пустой список)."""
     root: dict = {}
-    try:
-        loaded = json.loads(raw if isinstance(raw, str) else (raw or ""))
-        if isinstance(loaded, dict):
-            root = loaded
-    except Exception as exc:  # noqa: BLE001
-        LOGGER.warning("stations json parse: %s", exc)
+    raw_str = raw if isinstance(raw, str) else (raw or "")
+    if raw_str.strip():
+        try:
+            loaded = json.loads(raw_str)
+            if isinstance(loaded, dict):
+                root = loaded
+        except Exception as exc:  # noqa: BLE001
+            # битый JSON — предупредить раз; пустая строка (станций нет) —
+            # норма, без предупреждения (кейс 20.12: спам на каждый /cmd)
+            LOGGER.warning("stations json parse: %s", exc)
     stations = []
     for st in root.get("stations") or []:
         if not isinstance(st, dict):
