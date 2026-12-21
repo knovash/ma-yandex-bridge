@@ -34,7 +34,10 @@ rm -rf "$WORKTREE"/img "$WORKTREE"/yandex_bridge "$WORKTREE"/tests
 # по домену <domain>/ в корне репо (station_features и icon.png внутри;
 # без data/ и __pycache__)
 mkdir -p "$WORKTREE"/yandex_bridge
-tar cf - --exclude='__pycache__' --exclude='data' yandex_bridge |
+# рут-бинарники/фичи в релиз каталога НЕ тянем (решение владельца 21.12:
+# чтение Claude их не читает → hold; рут — локальное хозяйство, .112
+# получает их локальным деплоем_112)
+tar cf - --exclude='__pycache__' --exclude='data' --exclude='station_features' yandex_bridge |
   tar xf - -C "$WORKTREE"/yandex_bridge --strip-components=1
 cp publish/README.md "$WORKTREE"/README.md
 cp publish/install.sh "$WORKTREE"/install.sh
