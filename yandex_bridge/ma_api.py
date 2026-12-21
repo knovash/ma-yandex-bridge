@@ -729,6 +729,44 @@ async def switch_here(mass, ctx, target_room: str) -> str:
             for m in left:
                 if player_state(mass, m).get("playback") == "playing":
                     await stop(mass, m)
+        # финальная чистка (владелец 21.12): если после выхода остальных
+        # в группе осталась только ЦЕЛЬ — вернуть ей очередь группы
+        # (transfer) и удалить группу: итог — цель играет СВОИМ плеером,
+        # группа исчезает из MA
+        if removed_via_set and parent_pid:
+            parent_pl = mass.players.get_player(parent_pid)
+            remaining = [
+                m for m in (_group_members_of(parent_pl) if parent_pl else [])
+                if m != target_pid_s
+            ]
+            if parent_pl is not None and not remaining:
+                grp_playing = _is_effectively_playing(mass, parent_pid)
+                if grp_playing:
+                    try:
+                        await mass.player_queues.transfer_queue(
+                            parent_pid, target_pid, None
+                        )
+                        grp_playing = False
+                    except Exception as exc:  # noqa: BLE001
+                        LOGGER.warning(
+                            "switch_here: перенос очереди группы «%s» на %s "
+                            "не удался: %s — группу оставляю",
+                            parent_pid, target_pid, exc,
+                        )
+                if not grp_playing:
+                    try:
+                        await mass.players.remove_group_player(parent_pid)
+                        LOGGER.info(
+                            "switch_here: universal-группа «%s» разобрана "
+                            "(очередь играет на %s)",
+                            str(getattr(parent_pl, "name", "") or parent_pid),
+                            target_pid,
+                        )
+                    except Exception as exc:  # noqa: BLE001
+                        LOGGER.warning(
+                            "switch_here: удаление группы %s не удалось: %s",
+                            parent_pid, exc,
+                        )
         # ЦЕЛЬ не выгоняем: ungroup статического члена ЗАВЕРШАЕТ сессию группы
         # (docs cmd_ungroup) — музыка на цели оборвалась бы, а группа осталась
         # (кейс 21.12 утро: «переключи сюда» в Гостиную выгонял саму Гостиную).
