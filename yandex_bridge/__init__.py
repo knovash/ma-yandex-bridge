@@ -805,9 +805,37 @@ class YandexBridgeProvider(PluginProvider):
     async def loaded_in_mass(self) -> None:
         """Вызывается после полной загрузки провайдера."""
         LOGGER.info("YandexBridge loaded")
+        self._idle_dissolve_task = asyncio.create_task(
+            self._idle_dissolve_loop(), name="yandex_bridge_idle_dissolve"
+        )
+
+    async def _idle_dissolve_loop(self) -> None:
+        """Каждую минуту: разбор неиграющих universal-групп (владелец 21.12).
+
+        Лок: пока выполняется команда моста — тик пропускается, чтобы
+        шедуллер не разобрал группу посреди переключения/включения.
+        """
+        from . import ma_api
+
+        while True:
+            await asyncio.sleep(60)
+            try:
+                if ma_api.commands_running():
+                    continue
+                for name in await ma_api.dissolve_idle_groups(self.mass):
+                    LOGGER.info(
+                        "dissolve_idle: неиграющая universal-группа «%s» разобрана",
+                        name,
+                    )
+            except Exception as exc:  # noqa: BLE001 — фон переживает всё
+                LOGGER.warning("dissolve_idle failed: %s", exc)
 
     async def unload(self, is_removed: bool = False) -> None:
         """Остановка: закрыть WS к облаку и HTTP-приёмник фраз."""
+        task = getattr(self, "_idle_dissolve_task", None)
+        if task is not None:
+            task.cancel()
+            self._idle_dissolve_task = None
         if getattr(self, "_connector", None):
             await self._connector.stop()
             self._connector = None

@@ -678,11 +678,14 @@ class PhraseServer:
         """GET /cmd: параметр redirect → 302, иначе тело ответа = текст озвучки."""
         params = dict(request.query)
         redirect = (params.get("redirect") or "").strip()
+        ma_api.cmd_begin()
         try:
             text = await handle_phrase(self.ctx, params)
         except Exception as exc:  # noqa: BLE001
             LOGGER.exception("phrase /cmd failed")
             text = f"ERROR phrase handler: {exc}"
+        finally:
+            ma_api.cmd_end()
         LOGGER.info("/cmd %s → %s", request.query_string, text.splitlines()[0][:120])
         action = (params.get("action") or "").strip()
         if action:

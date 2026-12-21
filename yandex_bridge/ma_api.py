@@ -111,6 +111,57 @@ async def ungroup(mass: MusicAssistant, player_id: str) -> bool:
         return False
 
 
+# --- лок команд: шедуллер не разбирает группы, пока выполняется команда ------
+
+_cmd_active = 0
+
+
+def cmd_begin() -> None:
+    """Отметить начало команды моста (счётчик активных команд)."""
+    global _cmd_active
+    _cmd_active += 1
+
+
+def cmd_end() -> None:
+    """Команда моста завершена."""
+    global _cmd_active
+    _cmd_active = max(0, _cmd_active - 1)
+
+
+def commands_running() -> bool:
+    """Выполняется ли сейчас хотя бы одна команда моста (для шедуллера)."""
+    return _cmd_active > 0
+
+
+async def dissolve_idle_groups(mass: MusicAssistant) -> list[str]:
+    """Разобрать universal-группы, которые не играют (шедуллер, владелец 21.12).
+
+    Политика владельца: паузу НЕ трогаем (resume потеряется) — группа
+    разбирается только если групповой плеер и ВСЕ члены idle/stopped.
+    """
+    dissolved: list[str] = []
+    for pl in mass.players.all_players():
+        if not _is_universal_group(pl) or not getattr(pl, "available", True):
+            continue
+        grp_pid = str(pl.player_id)
+        if _is_effectively_playing(mass, grp_pid):
+            continue
+        if player_state(mass, grp_pid).get("playback") == "paused":
+            continue
+        members = _group_members_of(pl)
+        if any(_is_effectively_playing(mass, m) for m in members):
+            continue
+        if any(player_state(mass, m).get("playback") == "paused" for m in members):
+            continue
+        name = str(getattr(pl, "name", "") or grp_pid)
+        try:
+            await mass.players.remove_group_player(grp_pid)
+            dissolved.append(name)
+        except Exception as exc:  # noqa: BLE001
+            LOGGER.warning("dissolve_idle: группа %s не удалась: %s", name, exc)
+    return dissolved
+
+
 async def next_track(mass: MusicAssistant, player_id: str) -> bool:
     """Следующий трек (УДЯ: range instance=channel, relative=+1)."""
     try:

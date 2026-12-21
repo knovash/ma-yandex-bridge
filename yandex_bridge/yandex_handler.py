@@ -196,12 +196,16 @@ def drain_deferred() -> list:
 
 async def _run_deferred(ctx, cmds: list) -> None:
     """Фоновое ПОСЛЕДОВАТЕЛЬНОЕ выполнение команд /action (порядок сохранён)."""
-    for cmd in cmds:
-        try:
-            res = await cmd
-            LOGGER.info("УДЯ action (фон): %s", res)
-        except Exception as exc:  # noqa: BLE001 — фон переживает всё
-            LOGGER.warning("УДЯ action (фон): команда не выполнена: %s", exc)
+    ma_api.cmd_begin()
+    try:
+        for cmd in cmds:
+            try:
+                res = await cmd
+                LOGGER.info("УДЯ action (фон): %s", res)
+            except Exception as exc:  # noqa: BLE001 — фон переживает всё
+                LOGGER.warning("УДЯ action (фон): команда не выполнена: %s", exc)
+    finally:
+        ma_api.cmd_end()
 
 
 async def handle_envelope(envelope: dict[str, Any], ctx: BridgeContext) -> dict[str, Any] | None:
