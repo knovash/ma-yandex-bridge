@@ -1,0 +1,233 @@
+#!/bin/sh
+# bt-connect.sh (v7) — подключение BT-пульта к Лайту.
+# Использование:
+#   bt-connect.sh                — АВТООПРЕДЕЛЕНИЕ: подключит пульт, который сейчас
+#                                  в режиме паринга (мигает LED); BT_WAIT=120 $0 — дольше
+#   bt-connect.sh <MAC> [player] [room] — подключить конкретный пульт
+# v5: шаг 0a — САМ доводит конфиги BlueZ до эталона .115 (input.conf: UserspaceHID/
+#     LEAutoSecurity/ClassicBondedOnly/IdleTimeout; main.conf: ControllerMode=dual,
+#     TemporaryTimeout=0, Experimental, [GATT] Cache=off) + рестарт стека — БЕЗ них
+#     BLE HID-пары падают, а временное устройство выпадает из кэша («not available»);
+#     PAIR — до 3 попыток с видимым выводом (лог /tmp/bt-pair.log), между попытками
+#     чистка кэша/бонда (лечит AlreadyExists/старый LTK) и повторный скан.
+# v6: DISCOVERY видит ВСЕ типы рекламы: scan on (LE + классика BR/EDR — новая
+#     ревизия G20SPRO рекламируется ТОЛЬКО именем по классике, v5 со scan le её
+#     не видел вообще); авто-матчинг: 1) UUID HID 0x1812 в LE-рекламе (BLE HID),
+#     2) ИМЯ пульта («Device MAC Имя» — G20*/Remote*/BPR*; имя с пробелом тоже
+#     матчится), 3) KNOWN MAC. Дефолт окна 60с. ВАЖНО: G20SPRO меняет MAC после
+#     полного сброса (68:1F:B4:2F:BA:D4 → DD:47:C4:A4:60:78) — MAC в KNOWN
+#     протухает, имя — нет. Xiaomi RC в имя-матчинг НЕ включён: не парится на
+#     ядре 4.9 Лайта (SMP/SC, см. lite-bt.md 24.11).
+# v7: ПРАВИЛО «один пульт на Лайт» (04.12): после успеха (бип) гасим ДРУГИЕ
+#     пульты ЭТОЙ станции — бонды (3 хранилища), их слушатели, btmgmt, uniq-строки
+#     bt.conf. Маркер /tmp/btc-page.done («ok»/«fail»): по нему страница /stations
+#     (GET ?btpoll=ip) ловит момент бипа и обновляется сама; стирается в начале
+#     каждого запуска.
+# v4: НЕ убивает чужие tail; whitelist ядра после trust; дедуп супервизоров.
+# Пульты владельца (MAC):
+#   G20S PRO   69:98:98:23:A7:1D   паринг: OK+Return 3-5с
+#   ATV3       54:03:84:E2:39:1F   паринг: OK+Vol- 3-5с (сброс: OK+Vol- 15с)
+#   Xiaomi RC  44:28:A3:9B:EA:B2   паринг: Home+Menu 3-5с (сброс: 10-15с)
+#                                  ⚠ исторически НЕ BLE-парился на этом стеке
+#                                  (см. lite-bt.md): рабочие пульты — G20S/ATV3
+#   BPR2S      C4:2E:C3:E1:F9:C4   паринг: OK+Vol- (или OK+Return)
+#   G20SPRO    DD:47:C4:A4:60:78   НОВАЯ ревизия (до полного сброса была
+#                                  68:1F:B4:2F:BA:D4 — MAC МЕНЯЕТСЯ при сбросе!);
+#                                  рекламируется классикой только именем;
+#                                  паринг: OK+Return 3-5с
+BCTL=/opt/bin/bluetoothctl
+CONF=/data/opt/bt.conf
+CFGDIR=/opt/etc/bluetooth
+MAC="${1:-}"
+ROOM="${2:-}"   # v4: плеер не указываем — только комната (sa_client резолвит)
+# дефолты плеера/комнаты — из bt.conf (строка "default <player> <room>")
+if [ -f "$CONF" ]; then
+  # ROOM-ONLY: default-строка = «default <room>»; понимаем и старый формат
+  # «default <player> <room>» — последнее слово = комната
+  DEF=$(grep -E '^default ' "$CONF" | head -1 | sed 's/^default //')
+  [ -z "$ROOM" ] && ROOM=$(printf '%s\n' "$DEF" | awk '{print $NF}')
+fi
+WAIT="${BT_WAIT:-60}"
+SCAN=/tmp/bt-scan.out
+DONE=/tmp/btc-page.done
+rm -f "$DONE"
+KNOWN="69:98:98:23:A7:1D 54:03:84:E2:39:1F 44:28:A3:9B:EA:B2 C4:2E:C3:E1:F9:C4"
+log(){ echo "[$(date +%H:%M:%S)] $*"; }
+clean(){ sed 's/\x1b\[[0-9;]*m//g' "$SCAN" 2>/dev/null; }
+findnode(){
+  awk -v u="Uniq=$UNIQ" 'BEGIN{RS=""} $0 ~ u {n=split($0,L,"\n"); for(i=1;i<=n;i++) if(L[i] ~ /Handlers=/){m=split(L[i],H," "); for(j=1;j<=m;j++) if(H[j] ~ /^event/){print H[j]; exit}}}' /proc/bus/input/devices
+}
+killpat(){ for p in $(ps | grep -E "$1" | awk '{print $1}'); do kill -9 $p 2>/dev/null; done; }
+
+# --- 0a: конфиги BlueZ до эталона (БЕЗ них BLE HID-пары падают) ---
+CFGFIX=0
+grep -q '^UserspaceHID = true' $CFGDIR/input.conf 2>/dev/null || CFGFIX=1
+grep -q '^LEAutoSecurity = true' $CFGDIR/input.conf 2>/dev/null || CFGFIX=1
+grep -q '^ControllerMode = dual' $CFGDIR/main.conf 2>/dev/null || CFGFIX=1
+grep -q '^TemporaryTimeout = 0' $CFGDIR/main.conf 2>/dev/null || CFGFIX=1
+if [ "$CFGFIX" = 1 ]; then
+  log "0a. довожу конфиги BlueZ до эталона .115 (BLE HID-пары) + рестарт стека"
+  mkdir -p $CFGDIR
+  printf '[General]\nUserspaceHID = true\nLEAutoSecurity = true\nClassicBondedOnly = false\nIdleTimeout = 0\n' > $CFGDIR/input.conf
+  printf '[General]\nControllerMode = dual\nTemporaryTimeout = 0\nExperimental = true\nKernelExperimental = true\nPrivacy = device\n\n[GATT]\nCache = off\n' > $CFGDIR/main.conf
+  sh /data/opt/bin/bt-listeners-start.sh
+  sleep 3
+else
+  log "0a. конфиги BlueZ уже эталонные ✓"
+fi
+
+log "0. проверяю стек (Entware bluetoothd)"
+if ! ps | grep -v grep | grep -q "opt/bin/bluetooth[d].*input,hog"; then
+  log "   поднимаю: гашу старый демон+его супервизор, power-cycle, новый под супервизором"
+  killpat "bluetooth[d] "
+  killall -9 bluetoothd bluetoothctl 2>/dev/null
+  sleep 1; hciconfig hci0 down 2>/dev/null; sleep 1; hciconfig hci0 up 2>/dev/null; sleep 1
+  setsid sh -c "while :; do /opt/bin/bluetoothd -n -E -p input,hog </dev/null >>/tmp/bt-connect.log 2>&1; sleep 5; done" </dev/null >/dev/null 2>&1 &
+  sleep 4
+fi
+
+log "1. ищу пульт (${WAIT}с, серия пятисекундных сканов LE+классика) — ЖМИТЕ КОМБО ПАРИНГА!"
+rm -f $SCAN
+FOUND=""
+n=0
+while [ $n -lt "$WAIT" ]; do
+  $BCTL --timeout 5 scan on > $SCAN 2>&1
+  if [ -n "$MAC" ]; then
+    clean | grep -q "$MAC" && { FOUND="$MAC"; break; }
+  else
+    # 1) UUID HID в LE-рекламе (BLE HID: G20S PRO, ATV3, BPR2S…)
+    F1=$(clean | grep "00001812-0000-1000-8000-00805f9b34fb" | grep -oE "[0-9A-F:]{17}" | head -1)
+    [ -n "$F1" ] && { FOUND="$F1"; break; }
+    # 2) ИМЯ пульта в рекламе (G20*/Remote*/BPR*; «Device MAC Имя», имя может
+    #    быть с пробелом — новая ревизия G20SPRO рекламируется так по классике)
+    F2=$(clean | grep -E 'Device [0-9A-F:]{17} (G20|Remote|BPR)' | head -1 | grep -oE '[0-9A-F:]{17}')
+    [ -n "$F2" ] && { FOUND="$F2"; break; }
+    # 3) MAC известных пультов (может протухнуть: G20SPRO меняет MAC при сбросе)
+    for k in $KNOWN; do
+      clean | grep -q "$k" && { FOUND="$k"; break; }
+    done
+    [ -n "$FOUND" ] && break
+  fi
+  n=$((n+5))
+  [ $n -lt "$WAIT" ] && log "   ищу... ещё $((WAIT - n))с"
+done
+if [ -z "$FOUND" ]; then
+  if [ -n "$MAC" ]; then log "ПУЛЬТ $MAC за ${WAIT}с не найден (комбо/батарейка/расстояние 1-2м)"
+  else log "за ${WAIT}с пульт не замечен. Комбо: G20S=OK+Return, ATV3=Back+Home, Xiaomi=Home+Menu, BPR2S=OK+Vol-. Удлинить: BT_WAIT=120 $0"; fi
+  echo fail > "$DONE"
+  exit 1
+fi
+[ -n "$MAC" ] || MAC="$FOUND"
+UNIQ=$(echo "$MAC" | tr 'A-Z' 'a-z')
+ADAPTER=$(hciconfig hci0 2>/dev/null | grep -oE '[0-9A-F:]{17}' | head -1)
+[ -n "$ADAPTER" ] || ADAPTER=$(ls /data/opt/bluetooth | grep -E '^[0-9A-F:]{17}$' | head -1)
+# имя: из бонда (надёжно), иначе из скана
+NAME=$(grep '^Name=' "/data/opt/bluetooth/$ADAPTER/$MAC/info" 2>/dev/null | cut -d= -f2)
+[ -n "$NAME" ] || NAME=$(clean | grep "Device $MAC" | grep -vE "UUIDs|RSSI|Connected|Paired|AdvertisingFlags|TxPower|Pairable|Trusted|Blocked|Alias|Modalias|ManufacturerData|ServiceData|ServicesResolved|Battery" | tail -1 | sed "s/.*Device $MAC //" | grep -E '[А-Яа-яA-Za-z0-9]' | head -1)
+log "   НАЙДЕН: ${NAME:-новый пульт} ($MAC)"
+
+BONDED=0
+[ -d "/data/opt/bluetooth/$ADAPTER/$MAC" ] && BONDED=1
+if [ "$BONDED" = "1" ]; then
+  log "2. уже спарен — pair пропускаю"
+  PAIRED=1
+else
+  log "2. PAIR (до 3 попыток) — окно паринга держать открытым..."
+  log "   ВАЖНО: ЩЁЛКАЙТЕ кнопками пульта во время попытки (окна рекламы 1-2с);"
+  log "   если пульт был спарен с другой станцией — сначала ПОЛНЫЙ СБРОС ПАМЯТИ"
+  log "   (ATV3: OK+Vol- 15с до ДЛИННОЙ вспышки; Xiaomi: Home+Menu 10-15с)"
+  PAIRED=0
+  try=0
+  while [ $try -lt 3 ]; do
+    try=$((try+1))
+    OUT=$($BCTL --agent NoInputNoOutput pair "$MAC" 2>&1 | sed 's/\x1b\[[0-9;]*m//g' | grep -vE '^[[:space:]]*$')
+    [ -n "$OUT" ] && echo "[$(date +%H:%M:%S)] try$try $(echo "$OUT" | tail -2 | tr '\n' ' ')" >> /tmp/bt-pair.log
+    k=0
+    while [ $k -lt 12 ]; do
+      $BCTL info "$MAC" 2>/dev/null | sed 's/\x1b\[[0-9;]*m//g' | grep -q "Paired: yes" && { PAIRED=1; break; }
+      sleep 1; k=$((k+1))
+    done
+    [ "$PAIRED" = 1 ] && break
+    log "   попытка $try не прошла: $(echo "$OUT" | tail -1 | cut -c1-80)"
+    log "   чищу кэш/бонд и ретрай — ПУЛЬТ ДЕРЖИТЕ В РЕЖИМЕ ПАРИНГА (LED мигает)!"
+    $BCTL remove "$MAC" >/dev/null 2>&1
+    rm -rf "/data/opt/bluetooth/$ADAPTER/$MAC" 2>/dev/null
+    sleep 1
+    $BCTL --timeout 5 scan on > $SCAN 2>&1
+    clean | grep -q "$MAC" || log "   (пульт пропал из скана — зажмите комбо заново)"
+    sleep 1
+  done
+  [ "$PAIRED" = 1 ] || {
+    log "ПАРА НЕ ПРОШЛА за 3 попытки (детали: /tmp/bt-pair.log)"
+    log "Если пульт раньше был спарен с ДРУГОЙ станцией — сбросьте его память:"
+    log "  ATV3: OK+Vol- 15с (LED длинная вспышка); G20S: OK+Return 15с;"
+    log "  затем обычное комбо паринга (3-5с) и перезапустите $0"
+    echo fail > "$DONE"
+    exit 2
+  }
+  log "   Paired: yes"
+fi
+$BCTL trust "$MAC" >/dev/null 2>&1
+
+# whitelist ядра: directed advertising пульта ловится мгновенно (без слепых connect-серий)
+if [ -x /opt/bin/btmgmt ]; then
+  log "3. whitelist ядра (мгновенный автоконнект по нажатию)"
+  printf 'add-device -a 2 -t 1 %s\n' "$MAC" | /opt/bin/btmgmt >/dev/null 2>&1 &
+  BP=$!
+  i=0; while [ $i -lt 8 ] && kill -0 $BP 2>/dev/null; do sleep 1; i=$((i+1)); done
+  kill -9 $BP 2>/dev/null
+fi
+
+log "4. CONNECT-цикл до event-узла (жать кнопки!)"
+i=0; NODE=""
+while [ $i -lt 12 ]; do
+  $BCTL --agent NoInputNoOutput connect "$MAC" >/dev/null 2>&1
+  sleep 3
+  NODE=$(findnode)
+  [ -n "$NODE" ] && break
+  i=$((i+1))
+done
+[ -n "$NODE" ] || { log "узел не появился (лог демона: /tmp/bt-connect.log, /tmp/bt-boot.log)"; echo fail > "$DONE"; exit 3; }
+log "   УЗЕЛ: /dev/input/$NODE"
+
+# один ДЛИННЫЙ бип — пульт подключён (и новый, и уже спаренный)
+# (было: 3×короткий beep.wav; v7: beep_long.wav из sa_client /sounds/beep_long.mp3)
+BEEP=/data/opt/sounds/beep_long.wav
+[ -s "$BEEP" ] || BEEP=/data/opt/sounds/beep.wav
+[ -s "$BEEP" ] && aplay -q "$BEEP" >/dev/null 2>&1
+
+log "5. бонд -> вендор-хранилище"
+[ "$BONDED" = "1" ] || cp -r "/data/opt/bluetooth/$ADAPTER/$MAC" "/data/bluez_data/lib/bluetooth/$ADAPTER/" 2>/dev/null
+
+# 5a. ПРАВИЛО «один пульт на Лайт» (04.12): гасим ДРУГИЕ пульты этой станции
+#     (бонды во всех хранилищах + их слушатели + btmgmt-whitelist; uniq-строки
+#     bt.conf уйдут в шаге 6 — там остаётся только текущий пульт)
+OTHERS=$(for D in /opt/var/lib/bluetooth/*/ /data/opt/bluetooth/*/ /data/bluez_data/lib/bluetooth/*/; do ls "$D" 2>/dev/null; done | grep -E '^[0-9A-F:]{17}$' | grep -v "^$MAC$" | sort -u)
+for O in $OTHERS; do
+  log "   убираю старый пульт $O (правило: один пульт на Лайт)"
+  $BCTL disconnect "$O" >/dev/null 2>&1
+  $BCTL remove "$O" >/dev/null 2>&1
+  for D in /opt/var/lib/bluetooth/*/ /data/opt/bluetooth/*/ /data/bluez_data/lib/bluetooth/*/; do rm -rf "${D}${O}" 2>/dev/null; done
+  OU=$(echo "$O" | tr 'A-Z' 'a-z')
+  killpat "btke[y]s-(grab|listener)[.]sh $OU|btrc[v] $OU"
+  if [ -x /opt/bin/btmgmt ]; then
+    printf 'del-device %s\n' "$O" | /opt/bin/btmgmt >/dev/null 2>&1 &
+    BP=$!; i=0; while [ $i -lt 5 ] && kill -0 $BP 2>/dev/null; do sleep 1; i=$((i+1)); done; kill -9 $BP 2>/dev/null
+  fi
+done
+
+log "6. слушатель btkeys-grab v4 (бип + /cmd, room=$ROOM — плеер резолвит sa_client)"
+# погасить СТАРУЮ копию слушателя этого uniq (обе эпохи имён) — нет драки за EVIOCGRAB
+killpat "btke[y]s-(grab|listener)[.]sh $UNIQ|btrc[v] $UNIQ"
+# записать пульт в bt.conf (ROOM-ONLY: «uniq room»; server/default не трогаем);
+# v7: выкидываем ВСЕ uniq-строки (другие пульты погашены в 5a) — один пульт на Лайт
+grep -vE '^[0-9A-Fa-f:]{17} ' "$CONF" 2>/dev/null > /tmp/bt.conf.new
+echo "$UNIQ $ROOM" >> /tmp/bt.conf.new
+cp /tmp/bt.conf.new "$CONF"
+setsid sh -c "while :; do /data/opt/bin/btkeys-grab.sh $UNIQ '$ROOM' >> /tmp/btkeys.err 2>&1; sleep 3; done" </dev/null >/dev/null 2>&1 &
+sleep 2
+
+log "ГОТОВО! Пульт $MAC подключён, узел $NODE, слушатель работает."
+log "Кнопки: ◀▶=треки, OK=пауза, VOL±, Home=switch_here, Search=что играет, цифры=избранное."
+log "Ребут станции поднимет всё сам (S99btkeys); вручную: bt-listeners-start.sh"
+echo ok > "$DONE"
