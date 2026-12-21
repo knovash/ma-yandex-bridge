@@ -764,6 +764,25 @@ async def switch_here(mass, ctx, target_room: str) -> str:
             await ungroup(mass, m)
             if player_state(mass, m).get("playback") == "playing":
                 await stop(mass, m)
+        # опустевшая universal-группа: все члены вышли (очередь уже перенесена
+        # на цель) → удалить, чтобы в MA не копились неактивные группы
+        # (просьба владельца 21.12)
+        if src_grp is not None:
+            src_grp_pid = str(src_grp.player_id)
+            if not _group_members_of(src_grp) and not _is_effectively_playing(
+                mass, src_grp_pid
+            ):
+                try:
+                    await mass.players.remove_group_player(src_grp_pid)
+                    LOGGER.info(
+                        "switch_here: опустевшая universal-группа «%s» разобрана",
+                        getattr(src_grp, "name", src_grp_pid),
+                    )
+                except Exception as exc:  # noqa: BLE001
+                    LOGGER.warning(
+                        "switch_here: разбор пустой группы %s не удался: %s",
+                        src_grp_pid, exc,
+                    )
     if not transferred:
         # цель — участник той же группы? вывести её тоже (вернётся к своей
         # очереди) и продолжить играть
