@@ -649,6 +649,14 @@ async def switch_here(mass, ctx, target_room: str) -> str:
             if hit:
                 if await ungroup(mass, pid2):
                     left.append(pid2)
+        # ВАЖНО (кейс 21.12 10:45): вышедшие из universal-группы члены
+        # возобновляют СВОИ очереди и продолжают играть — останавливаем их
+        # (teardown члена асинхронный, даём секунду на выход)
+        if left:
+            await asyncio.sleep(1)
+            for m in left:
+                if player_state(mass, m).get("playback") == "playing":
+                    await stop(mass, m)
         # ЦЕЛЬ не выгоняем: ungroup статического члена ЗАВЕРШАЕТ сессию группы
         # (docs cmd_ungroup) — музыка на цели оборвалась бы, а группа осталась
         # (кейс 21.12 утро: «переключи сюда» в Гостиную выгонял саму Гостиную).
@@ -746,13 +754,22 @@ async def switch_here(mass, ctx, target_room: str) -> str:
             "switch_here: transfer %s->%s не удался (%s) — разбираю группу",
             src_pid, target_pid, exc,
         )
+        native_left: list[str] = []
         for pl in mass.players.all_players():
             pid2 = str(pl.player_id)
             if pid2 == target_pid or not getattr(pl, "available", True):
                 continue
             synced = str(getattr(pl, "synced_to", "") or "")
             if pid2 == head or synced == head or synced == src_pid or pid2 == src_pid:
-                await ungroup(mass, pid2)
+                if await ungroup(mass, pid2):
+                    native_left.append(pid2)
+        # вышедшие члены universal-группы возобновляют свои очереди —
+        # останавливаем их (см. коммент выше, кейс 21.12 10:45)
+        if native_left:
+            await asyncio.sleep(1)
+            for m in native_left:
+                if player_state(mass, m).get("playback") == "playing":
+                    await stop(mass, m)
     else:
         if not was_playing:
             try:
