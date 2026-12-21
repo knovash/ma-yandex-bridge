@@ -682,12 +682,28 @@ async def switch_here(mass, ctx, target_room: str) -> str:
         mass, target_pid
     ):
         left: list[str] = []
-        # MA-группа (group player): вывести каждого члена
-        for member in parent_members:
-            if member == target_pid_s:
-                continue
-            if await ungroup(mass, member):
-                left.append(member)
+        # MA 2.11 universal-группа: исключение остальных через cmd_set_members
+        # ГРУППОВОГО плеера — гранулярно и БЕЗ завершения сессии группы
+        # (cmd_ungroup по члену возобновлял его старую очередь и группу
+        # не разбирал — кейс 21.12 11:33: все трое продолжали играть)
+        others = [m for m in parent_members if m != target_pid_s]
+        removed_via_set = False
+        if parent_pid and others:
+            try:
+                await mass.players.cmd_set_members(
+                    parent_pid, player_ids_to_remove=others
+                )
+                left.extend(others)
+                removed_via_set = True
+            except Exception as exc:  # noqa: BLE001
+                LOGGER.warning(
+                    "switch_here: cmd_set_members(%s, remove=%s) failed: %s",
+                    parent_pid, others, exc,
+                )
+        if not removed_via_set:
+            for member in others:
+                if await ungroup(mass, member):
+                    left.append(member)
         # синхрогруппа через synced_to: участники и лидер
         for pl in mass.players.all_players():
             pid2 = str(pl.player_id)
@@ -700,11 +716,16 @@ async def switch_here(mass, ctx, target_room: str) -> str:
             if hit:
                 if await ungroup(mass, pid2):
                     left.append(pid2)
-        # ВАЖНО (кейс 21.12 10:45): вышедшие из universal-группы члены
-        # возобновляют СВОИ очереди и продолжают играть — останавливаем их
-        # (teardown члена асинхронный, даём секунду на выход)
+        # ВАЖНО (кейсы 21.12 10:45 и 11:33): вышедшие из universal-группы
+        # члены возобновляют СВОИ очереди и продолжают играть; стоп во время
+        # async-teardown члена игнорируется — останавливаем ДВАЖДЫ: через 2 с
+        # и ещё через 1,5 с
         if left:
-            await asyncio.sleep(1)
+            await asyncio.sleep(2)
+            for m in left:
+                if player_state(mass, m).get("playback") == "playing":
+                    await stop(mass, m)
+            await asyncio.sleep(1.5)
             for m in left:
                 if player_state(mass, m).get("playback") == "playing":
                     await stop(mass, m)
