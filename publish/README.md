@@ -107,6 +107,10 @@ CONTAINER=music-assistant-server ./install.sh
   репозитория (лок.команды, BT-пульт, squeezelite, AirPlay); донор-станция
   не нужна; бонды пультов при переустановках сохраняются
   ![root](https://img.shields.io/badge/root-orange)
+  ⚠️ Начиная с v1.0.2 в поставке из Marketplace **нет station_features**
+  (рут-бинарники не входят в каталог-релиз) — установка фич доступна из
+  полной локальной сборки моста или репозитория
+  [lyrion-yandex-bridge](https://github.com/knovash/lyrion-yandex-bridge)
 - Автоматическая синхронизация колонок при включении — группы MA
   (universal group: колонка подключается к играющей группе; «Переключи
   сюда» переносит очередь с позицией)
