@@ -409,7 +409,14 @@ async def music_on(
                         player_id not in _group_members_of(grp)
                         and player_id != grp_pid
                     ):
-                        await grp.set_members(player_ids_to_add=[player_id])
+                        # Контроллерный API (cmd_set_members на групповой плеер):
+                        # объект из all_players — generic Player без методов
+                        # провайдера, прямой grp.set_members падает
+                        # (кейс 21.12: 'Player' object has no attribute
+                        # 'set_members' → фолбэк вместо подключения к группе)
+                        await mass.players.cmd_set_members(
+                            grp_pid, player_ids_to_add=[player_id]
+                        )
                         # статичный состав тоже дополняем: плагин на idle
                         # откатывает членов к статике — иначе подключённый
                         # плеер выпадет из группы через ~10 c
@@ -486,7 +493,11 @@ async def music_off(mass: MusicAssistant, player_id: str) -> bool:
             rest = [m for m in _group_members_of(grp) if m != player_id]
             try:
                 if len(rest) >= 2:
-                    await grp.set_members(player_ids_to_remove=[player_id])
+                    # Контроллерный API — см. коммент в music_on (кейс 21.12):
+                    # прямой grp.set_members недоступен на generic-объекте.
+                    await mass.players.cmd_set_members(
+                        grp_pid, player_ids_to_remove=[player_id]
+                    )
                     # статичный состав тоже уменьшаем: плагин на idle откатывает
                     # членов к статике — иначе выключенный плеер «вернётся» в
                     # группу (кейс владельца 16.12)
@@ -638,10 +649,10 @@ async def switch_here(mass, ctx, target_room: str) -> str:
             if hit:
                 if await ungroup(mass, pid2):
                     left.append(pid2)
-        # сама цель — член группы/synced: вывести её тоже (вернётся к своей очереди)
-        if target_pid_s and (target_pid_s in parent_members or t_synced):
-            await ungroup(mass, target_pid)
-            left.append(target_pid_s)
+        # ЦЕЛЬ не выгоняем: ungroup статического члена ЗАВЕРШАЕТ сессию группы
+        # (docs cmd_ungroup) — музыка на цели оборвалась бы, а группа осталась
+        # (кейс 21.12 утро: «переключи сюда» в Гостиную выгонял саму Гостиную).
+        # Группа сужается до цели и продолжает играть очередь на ней.
         # цель продолжает играть свою очередь
         if player_state(mass, target_pid).get("playback") != "playing":
             try:

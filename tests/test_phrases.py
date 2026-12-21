@@ -783,9 +783,12 @@ def test_switch_here_dissolves_ma_group_player() -> None:
     assert "группу разобрал" in text, text
     print("DEBUG text:", text)
     print("DEBUG ungroup_calls:", mass.players.ungroup_calls)
-    assert sorted(mass.players.ungroup_calls) == ["ph2", "ph3"], (
+    # 21.12: цель НЕ выгоняем — ungroup статического члена завершает сессию
+    # группы (музыка обрывалась). Группа сужается до цели и играет дальше.
+    assert sorted(mass.players.ungroup_calls) == ["ph2"], (
         mass.players.ungroup_calls
     )
+    assert "вышли: ph2" in text, text
 
 
 def test_switch_here_dissolves_group_when_target_playing() -> None:
