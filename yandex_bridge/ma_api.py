@@ -699,6 +699,17 @@ async def switch_here(mass, ctx, target_room: str) -> str:
             src_room, src_pid = pname, pid
         elif has_cur and src_stopped is None:
             src_stopped = (pname, pid)
+    # очередь universal-группы живёт на ГРУППОВОМ плеере: если выбранный
+    # источник — член играющей universal-группы, источником становится сам
+    # групповой плеер (кейс 21.12: transfer от члена — «Queue … has no items
+    # to transfer», очередь группы не переезжала, музыка не переключалась)
+    if src_pid is not None:
+        src_grp = find_universal_group_with(mass, src_pid)
+        if src_grp is not None:
+            src_grp_pid = str(src_grp.player_id)
+            if src_grp_pid != src_pid and _is_effectively_playing(mass, src_grp_pid):
+                src_room = str(getattr(src_grp, "name", "") or src_room)
+                src_pid = src_grp_pid
     LOGGER.info(
         "switch_here scan: target=%r -> %s; players: %s",
         target_room,
@@ -712,6 +723,13 @@ async def switch_here(mass, ctx, target_room: str) -> str:
     if src_pid is None:
         return "MA: сейчас ничего не играет — переключать нечего"
     was_playing = src_stopped is None
+    # члены universal-группы источника (кроме цели): после переноса очереди
+    # исключить их из группы и остановить (спецификация владельца 21.12 —
+    # «все остальные исключены из группы и остановлены»)
+    uni_members: list[str] = []
+    src_grp = find_universal_group_with(mass, src_pid)
+    if src_grp is not None:
+        uni_members = [m for m in _group_members_of(src_grp) if m != target_pid]
     await timevol_mod.apply_for_player(ctx, target_pid)
     src_pl = mass.players.get_player(src_pid)
     head = str(getattr(src_pl, "synced_to", "") or "") or src_pid
@@ -741,6 +759,11 @@ async def switch_here(mass, ctx, target_room: str) -> str:
                 await play(mass, target_pid)
             except Exception:  # noqa: BLE001 — цель может уже играть
                 pass
+        # бывшие члены группы: исключить и остановить играющих
+        for m in uni_members:
+            await ungroup(mass, m)
+            if player_state(mass, m).get("playback") == "playing":
+                await stop(mass, m)
     if not transferred:
         # цель — участник той же группы? вывести её тоже (вернётся к своей
         # очереди) и продолжить играть
