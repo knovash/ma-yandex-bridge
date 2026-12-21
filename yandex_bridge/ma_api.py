@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import asyncio
 import difflib
+import json
 import logging
 import re
 from typing import TYPE_CHECKING
@@ -133,17 +134,69 @@ def commands_running() -> bool:
     return _cmd_active > 0
 
 
-async def dissolve_idle_groups(mass: MusicAssistant) -> list[str]:
-    """Разобрать universal-группы, которые не играют (шедуллер, владелец 21.12).
+BRIDGE_GROUPS_RAW = "bridge_groups"
 
-    Политика владельца: паузу НЕ трогаем (resume потеряется) — группа
-    разбирается только если групповой плеер и ВСЕ члены idle/stopped.
-    """
+
+def _bridge_groups_load(mass: MusicAssistant, provider) -> set:
+    """Реестр pids universal-групп, созданных мостом (RAW bridge_groups)."""
+    try:
+        raw = mass.config.get_raw_provider_config_value(
+            provider.instance_id, BRIDGE_GROUPS_RAW
+        )
+        data = json.loads(raw) if isinstance(raw, str) and raw.strip() else (raw or [])
+        if isinstance(data, list):
+            return {str(x) for x in data}
+    except Exception:  # noqa: BLE001
+        pass
+    return set()
+
+
+def bridge_groups_save(mass: MusicAssistant, provider, pids: set) -> None:
+    """Сохранить реестр групп моста (RAW bridge_groups)."""
+    try:
+        setter = getattr(mass.config, "set_raw_provider_config_value", None)
+        if setter is None:
+            return
+        res = setter(provider.instance_id, BRIDGE_GROUPS_RAW, json.dumps(sorted(pids)))
+        if asyncio.iscoroutine(res):
+            # setter корутинный — сохраняем в фоне (мы внутри живого цикла)
+            asyncio.create_task(res)
+    except Exception as exc:  # noqa: BLE001
+        LOGGER.warning("bridge_groups save failed: %s", exc)
+
+
+def bridge_group_register(mass: MusicAssistant, provider, grp_pid: str) -> None:
+    """Запомнить групповой плеер, созданный мостом (для шедуллера)."""
+    pids = _bridge_groups_load(mass, provider)
+    pids.add(str(grp_pid))
+    bridge_groups_save(mass, provider, pids)
+
+
+def bridge_group_unregister(mass: MusicAssistant, provider, grp_pid: str) -> None:
+    """Группа моста удалена/распалась — убрать из реестра."""
+    pids = _bridge_groups_load(mass, provider)
+    if str(grp_pid) in pids:
+        pids.discard(str(grp_pid))
+        bridge_groups_save(mass, provider, pids)
+
+
+async def dissolve_idle_groups(mass: MusicAssistant, provider=None) -> list[str]:
+    """Разобрать universal-группы, СОЗДАННЫЕ МОСТОМ, которые не играют
+    (шедуллер, владелец 21.12). Группы, собранные пользователем вручную,
+    не трогаем (замечание чтения Claude, hold v1.0.2). Паузы не трогаем
+    (решение владельца: resume не теряется)."""
+    if provider is None:
+        return []
+    watched = _bridge_groups_load(mass, provider)
+    if not watched:
+        return []
     dissolved: list[str] = []
     for pl in mass.players.all_players():
-        if not _is_universal_group(pl) or not getattr(pl, "available", True):
-            continue
         grp_pid = str(pl.player_id)
+        if grp_pid not in watched:
+            continue
+        if not getattr(pl, "available", True):
+            continue
         if _is_effectively_playing(mass, grp_pid):
             continue
         if player_state(mass, grp_pid).get("playback") == "paused":
@@ -159,6 +212,8 @@ async def dissolve_idle_groups(mass: MusicAssistant) -> list[str]:
             dissolved.append(name)
         except Exception as exc:  # noqa: BLE001
             LOGGER.warning("dissolve_idle: группа %s не удалась: %s", name, exc)
+            continue
+        bridge_group_unregister(mass, provider, grp_pid)
     return dissolved
 
 
@@ -429,6 +484,7 @@ async def _persist_group_members(mass: MusicAssistant, grp_pid: str) -> None:
 async def music_on(
     mass: MusicAssistant, player_id: str,
     source: str = "favorite_radios", order_by: str = "sort_name",
+    provider=None,
 ) -> bool:
     """«включи музыку» v3 — Universal Group Player (спецификация 16.12.2026).
 
@@ -490,6 +546,8 @@ async def music_on(
                         "universal_group", name, [g_pid, player_id], dynamic=True
                     )
                     grp_pid = str(getattr(grp, "player_id", "") or "")
+                    if provider is not None and grp_pid:
+                        bridge_group_register(mass, provider, grp_pid)
                     if not grp_pid:
                         grp = find_universal_group_with(mass, g_pid)
                         grp_pid = str(getattr(grp, "player_id", "") or "")
@@ -529,7 +587,7 @@ async def music_on(
         return False
 
 
-async def music_off(mass: MusicAssistant, player_id: str) -> bool:
+async def music_off(mass: MusicAssistant, player_id: str, provider=None) -> bool:
     """«выключи музыку» v2 — Universal Group Player (спецификация 16.12.2026).
 
     H сначала выходит из группы (остальные продолжают играть): universal-группа
@@ -704,6 +762,8 @@ async def switch_here(mass, ctx, target_room: str) -> str:
             for member in others:
                 if await ungroup(mass, member):
                     left.append(member)
+        else:
+            bridge_group_unregister(mass, getattr(ctx, "provider", None), parent_pid)
         # синхрогруппа через synced_to: участники и лидер
         for pl in mass.players.all_players():
             pid2 = str(pl.player_id)
