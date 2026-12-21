@@ -1,12 +1,6 @@
-"""Тесты шедуллера неактивных групп: ma_api.dissolve_idle_groups (21.12).
-
-Политика владельца: паузу НЕ трогаем; группа разбирается только если
-групповой плеер и ВСЕ члены idle/stopped. Лок команд: commands_running
-пока выполняется команда моста (см. backlog «Шедуллер разбора
-неактивных групп»). Запуск: python3 tests/test_idle_dissolve.py
-"""
 import asyncio
 import importlib.util
+import json
 import sys
 from pathlib import Path
 
@@ -34,9 +28,7 @@ class _State:
 
 
 class _FakePlayer:
-    def __init__(
-        self, pid: str, name: str, provider: str = "", members=None, state: str = "idle"
-    ) -> None:
+    def __init__(self, pid, name, provider="", members=None, state="idle"):
         self.player_id = pid
         self.name = name
         self.provider_id = provider
@@ -46,90 +38,131 @@ class _FakePlayer:
         self.synced_to = None
 
 
-class _FakePlayers:
-    def __init__(self, players: list) -> None:
-        self._players = players
-        self.removed: list[str] = []
+class _FakeConfig:
+    """RAW-хранилище конфига MA (get/set_raw_provider_config_value)."""
 
-    def all_players(self) -> list:
+    def __init__(self) -> None:
+        self.raw = {}
+
+    def get_raw_provider_config_value(self, instance_id, key, default=None):
+        return self.raw.get(key, default)
+
+    def set_raw_provider_config_value(self, instance_id, key, value):
+        self.raw[key] = value
+
+
+class _FakeProvider:
+    instance_id = "inst-test"
+
+
+class _FakePlayers:
+    def __init__(self, players):
+        self._players = players
+        self.removed = []
+
+    def all_players(self):
         return self._players
 
-    def get_player(self, pid: str):
+    def get_player(self, pid):
         for p in self._players:
             if p.player_id == pid:
                 return p
         return None
 
-    async def remove_group_player(self, pid: str) -> None:
+    async def remove_group_player(self, pid):
         self.removed.append(pid)
 
 
 class _FakeMass:
-    def __init__(self, players: list) -> None:
+    def __init__(self, players):
         self.players = _FakePlayers(players)
-        self.player_queues = type("Q", (), {"get_active_queue": staticmethod(lambda pid: None)})
+        self.config = _FakeConfig()
 
 
-def test_idle_group_dissolved() -> None:
-    """Группа idle, все члены stopped/idle → разобрана."""
+def _register(mass, pid):
+    """Зарегистрировать группу как созданную мостом (RAW bridge_groups)."""
+    mass.config.set_raw_provider_config_value(
+        "inst-test", "bridge_groups", json.dumps([pid])
+    )
+
+
+def test_idle_bridge_group_dissolved():
+    """Группа моста idle, все члены idle → разобрана и убрана из реестра."""
     grp = _FakePlayer("grp1", "Спальня + Гостиная", provider="universal_group",
                       members=["sp", "gos"])
     sp = _FakePlayer("sp", "HomePod3", state="idle")
     gos = _FakePlayer("gos", "HomePod1", state="idle")
     mass = _FakeMass([grp, sp, gos])
-    dissolved = asyncio.run(ma_api.dissolve_idle_groups(mass))
+    _register(mass, "grp1")
+    dissolved = asyncio.run(ma_api.dissolve_idle_groups(mass, _FakeProvider()))
     assert dissolved == ["Спальня + Гостиная"], dissolved
     assert mass.players.removed == ["grp1"]
+    raw = mass.config.get_raw_provider_config_value("inst-test", "bridge_groups")
+    assert json.loads(raw) == []  # реестр очищен
 
 
-def test_playing_group_not_dissolved() -> None:
-    """Группа играет → не трогаем."""
+def test_user_group_untouched():
+    """КЛЮЧЕВОЙ КЕЙС (hold v1.0.2): группа, созданная пользователем вручную,
+    шедуллером не разбирается — даже если она idle."""
+    grp = _FakePlayer("usr1", "Гостиная + Душ + Спальня", provider="universal_group",
+                      members=["hp1", "hp2", "hp3"])
+    members = [_FakePlayer(f"hp{i}", f"HomePod{i}", state="idle") for i in (1, 2, 3)]
+    mass = _FakeMass([grp] + members)
+    dissolved = asyncio.run(ma_api.dissolve_idle_groups(mass, _FakeProvider()))
+    assert dissolved == []
+    assert mass.players.removed == []
+
+
+def test_playing_bridge_group_untouched():
+    """Группа моста играет → не трогаем."""
     grp = _FakePlayer("grp1", "Спальня + Гостиная", provider="universal_group",
                       members=["sp", "gos"], state="playing")
     sp = _FakePlayer("sp", "HomePod3", state="playing")
     gos = _FakePlayer("gos", "HomePod1", state="playing")
     mass = _FakeMass([grp, sp, gos])
-    dissolved = asyncio.run(ma_api.dissolve_idle_groups(mass))
+    _register(mass, "grp1")
+    dissolved = asyncio.run(ma_api.dissolve_idle_groups(mass, _FakeProvider()))
     assert dissolved == []
     assert mass.players.removed == []
 
 
-def test_paused_member_skips() -> None:
+def test_paused_member_skips():
     """Паузированный член группы → группу не разбираем (решение владельца)."""
     grp = _FakePlayer("grp1", "Спальня + Гостиная", provider="universal_group",
-                      members=["sp", "gos"], state="idle")
+                      members=["sp", "gos"])
     sp = _FakePlayer("sp", "HomePod3", state="paused")
     gos = _FakePlayer("gos", "HomePod1", state="idle")
     mass = _FakeMass([grp, sp, gos])
-    dissolved = asyncio.run(ma_api.dissolve_idle_groups(mass))
+    _register(mass, "grp1")
+    dissolved = asyncio.run(ma_api.dissolve_idle_groups(mass, _FakeProvider()))
     assert dissolved == []
     assert mass.players.removed == []
 
 
-def test_paused_group_skips() -> None:
+def test_paused_group_skips():
     """Групповой плеер на паузе → не трогаем (resume сохраняется)."""
     grp = _FakePlayer("grp1", "Спальня + Гостиная", provider="universal_group",
                       members=["sp", "gos"], state="paused")
     sp = _FakePlayer("sp", "HomePod3", state="idle")
     gos = _FakePlayer("gos", "HomePod1", state="idle")
     mass = _FakeMass([grp, sp, gos])
-    dissolved = asyncio.run(ma_api.dissolve_idle_groups(mass))
-    assert dissolved == []
-
-
-def test_non_universal_groups_untouched() -> None:
-    """Синхрогруппа (не universal_group) шедуллером не разбирается."""
-    sync_grp = _FakePlayer("sync1", "Sync group", provider="sync_group",
-                           members=["a", "b"], state="idle")
-    a = _FakePlayer("a", "A", state="idle")
-    b = _FakePlayer("b", "B", state="idle")
-    mass = _FakeMass([sync_grp, a, b])
-    dissolved = asyncio.run(ma_api.dissolve_idle_groups(mass))
+    _register(mass, "grp1")
+    dissolved = asyncio.run(ma_api.dissolve_idle_groups(mass, _FakeProvider()))
     assert dissolved == []
     assert mass.players.removed == []
 
 
-def test_commands_running_flag() -> None:
+def test_no_provider_no_registry_noop():
+    """Без провайдера/реестра — пустой результат, ничего не удаляется."""
+    grp = _FakePlayer("grp1", "Группа", provider="universal_group",
+                      members=["a"], state="idle")
+    mass = _FakeMass([grp])
+    dissolved = asyncio.run(ma_api.dissolve_idle_groups(mass, None))
+    assert dissolved == []
+    assert mass.players.removed == []
+
+
+def test_commands_running_flag():
     """Лок: begin/end ведут счётчик активных команд."""
     assert not ma_api.commands_running()
     ma_api.cmd_begin()

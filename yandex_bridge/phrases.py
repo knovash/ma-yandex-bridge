@@ -2751,6 +2751,7 @@ async def _room_command(ctx, action: str, room: str | None, value: str | None) -
             mass, pid,
             source=channel_source(getattr(ctx.provider, "channel_source", None)),
             order_by=radio_order_key(getattr(ctx.provider, "radio_order", None)),
+            provider=getattr(ctx, "provider", None),
         ) else "ERROR ma play"
     if action == "play":
         # включение плеера: пресет «Время-Громкость» + правила «включи музыку» v3
@@ -2759,6 +2760,7 @@ async def _room_command(ctx, action: str, room: str | None, value: str | None) -
             mass, pid,
             source=channel_source(getattr(ctx.provider, "channel_source", None)),
             order_by=radio_order_key(getattr(ctx.provider, "radio_order", None)),
+            provider=getattr(ctx, "provider", None),
         ) else "ERROR ma play"
     if action == "pause":
         return "MA: пауза" if await ma_api.pause(mass, pid) else "ERROR ma pause"
