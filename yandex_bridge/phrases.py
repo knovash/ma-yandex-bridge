@@ -854,6 +854,25 @@ class PhraseServer:
                 "<a class='btn' href='/auth' target='_blank' rel='noopener'>"
                 "Логин в яндекс</a></td></tr>"
             )
+        # тумблеры переехали из строки «Плееры MA» в свои строки таблицы:
+        # Время-Громкость — в строку окна, Piper — отдельной строкой;
+        # UGP — под Cookies (владелец 22.12)
+        tv_on = self._timevol_enabled_state()
+        tv_label = "ВКЛ" if tv_on else "ВЫКЛ"
+        tv_next = "false" if tv_on else "true"
+        tv_btn = "Выключить" if tv_on else "Включить"
+        tv_title = (
+            "выключить пресеты громкости для всех плееров" if tv_on
+            else "включить применение пресетов громкости"
+        )
+        pp_on = self._piper_enabled_state()
+        pp_label = "ВКЛ" if pp_on else "ВЫКЛ"
+        pp_next = "false" if pp_on else "true"
+        pp_btn = "Выключить" if pp_on else "Включить"
+        pp_title = (
+            "выключить локальный синтез Piper (озвучка только облачная)" if pp_on
+            else "включить локальный синтез Piper, когда Алиса (облако) недоступна"
+        )
         page = _page_shell(
             "/",
             "Настройки — статус моста",
@@ -861,12 +880,13 @@ class PhraseServer:
 {iot_warn_row}<tr><td><b>Yandex</b></td><td>{yandex_cell}</td></tr>
 <tr><td><b>Облако</b></td><td>{cloud_cell}</td></tr>
 <tr><td><b>Cookies</b></td><td>{cookies_cell}</td></tr>
+<tr><td><b>Universal Group Player</b></td><td>{ugp_cell}</td></tr>
 <tr><td><b>Раз Два</b></td><td>{razdva_cell}</td></tr>
 <tr><td><b>Комнаты УДЯ</b></td><td>{rooms_cell}</td></tr>
 <tr><td><b>Плееры MA</b></td><td>{self._players_html(yandex_rooms, iot_devices)}</td></tr>
-<tr><td><b>Время-громкость: окно, мин</b></td><td><form method='POST' action='/timevol_window' style='display:inline'><input name='window' type='number' min='1' max='120' value='{window_min}' style='width:4em'> <button class='btn'>Сохранить</button></form><small> если плеер молчал дольше этого окна — при «включи музыку» ставится громкость по времени</small></td></tr>
+<tr><td><b>Время-громкость: окно, мин</b></td><td><form method='POST' action='/timevol_window' style='display:inline'><input name='window' type='number' min='1' max='120' value='{window_min}' style='width:4em'> <button class='btn'>Сохранить</button></form> <form method='POST' action='/timevol_on' style='display:inline' title='{tv_title}'><input type='hidden' name='enabled' value='{tv_next}'><input type='hidden' name='back' value='/'><button type='submit' class='btn-s'>{tv_btn}</button></form> <b>Время-Громкость: {tv_label}</b><small> если плеер молчал дольше этого окна — при «включи музыку» ставится громкость по времени</small></td></tr>
 <tr><td><b>Чистить очередь перед включением</b></td><td><form method='POST' action='/clear_queue' style='display:inline'><input type='hidden' name='present' value='1'><label><input type='checkbox' name='enabled' value='1'{' checked' if clear_q else ''}> чистить очередь плеера перед включением новой музыки</label> <button class='btn'>Сохранить</button></form><small> артист/альбом/избранное/радио/диск — очередь заменяется; просто «включи музыку» очередь сохраняет</small></td></tr>
-<tr><td><b>Universal Group Player</b></td><td>{ugp_cell}</td></tr>
+<tr><td><b>Озвучка Piper</b></td><td><form method='POST' action='/piper_on' style='display:inline' title='{pp_title}'><input type='hidden' name='enabled' value='{pp_next}'><input type='hidden' name='back' value='/'><button type='submit' class='btn-s'>{pp_btn}</button></form> <b>Озвучка Piper: {pp_label}</b><small> локальный синтез голосом Piper, когда облачная Алиса недоступна</small></td></tr>
 </table>{reset_note}
 <form method='POST' action='/factory_reset' style='margin-top:10px'>
  <button class='btn'>Полный сброс данных</button>
@@ -2069,7 +2089,6 @@ class PhraseServer:
         bindings = self._bindings_by_pid()
         buttons_by_pid = self._buttons_by_pid_state()
         timevol_by_pid = self._timevol_by_pid()
-        tv_on = self._timevol_enabled_state()
         devices_map = iot_devices if isinstance(iot_devices, dict) else {}
         tasker_hidden = _load_tasker_hidden(self.ctx)
         ma_hidden = _load_ma_hidden(self.ctx)
@@ -2181,13 +2200,6 @@ class PhraseServer:
                 f"<button type='submit' class='btn-s'>{ma_btn}</button></form></td>"
                 f"</tr>"
             )
-        tv_label = "ВКЛ" if tv_on else "ВЫКЛ"
-        tv_next = "false" if tv_on else "true"
-        tv_btn = "Выключить" if tv_on else "Включить"
-        tv_title = (
-            "выключить пресеты громкости для всех плееров" if tv_on
-            else "включить применение пресетов громкости"
-        )
         pp_on = self._piper_enabled_state()
         pp_label = "ВКЛ" if pp_on else "ВЫКЛ"
         pp_next = "false" if pp_on else "true"
@@ -2201,19 +2213,6 @@ class PhraseServer:
             "<th>Время-Громкость</th>"
             f"<th>Комната УДЯ</th><th>УДЯ: id / ext / room</th><th>Действия</th>"
             f"<th>Tasker</th><th>MA</th></tr>{''.join(rows)}</table>"
-            "<div style='margin-top:8px'>"
-            f"<form method='POST' action='/timevol_on' style='display:inline' "
-            f"title='{tv_title}'>"
-            f"<input type='hidden' name='enabled' value='{tv_next}'>"
-            f"<input type='hidden' name='back' value='/'>"
-            f"<button type='submit' class='btn-s'>{tv_btn}</button></form> "
-            f"<b>Время-Громкость: {tv_label}</b> &nbsp;·&nbsp; "
-            f"<form method='POST' action='/piper_on' style='display:inline' "
-            f"title='{pp_title}'>"
-            f"<input type='hidden' name='enabled' value='{pp_next}'>"
-            f"<input type='hidden' name='back' value='/'>"
-            f"<button type='submit' class='btn-s'>{pp_btn}</button></form> "
-            f"<b>Озвучка Piper: {pp_label}</b></div>"
             "<p><small>Выбор комнаты = «музыка» в этой комнате отвечает на команды "
             "УДЯ. <b>Время-Громкость</b> = пресеты громкости по часам "
             "(«22:3,08:5» = в 22:00 → 3, в 08:00 → 5), как Player.schedule "
