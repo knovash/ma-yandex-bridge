@@ -65,6 +65,7 @@ SOURCES: dict[str, tuple[str, str]] = {
     "udya": ("🟢", "УДЯ"),
     "tasker": ("🟠", "Tasker"),
     "bt": ("🟡", "BT-пульт"),
+    "ma": ("➡️", "MA"),
 }
 UNKNOWN_SOURCE = ("⚪", "источник?")
 
