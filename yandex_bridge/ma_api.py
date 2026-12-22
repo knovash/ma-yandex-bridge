@@ -542,6 +542,33 @@ def _player_name(mass: MusicAssistant, player_id: str) -> str:
         return player_id
 
 
+def channel_target_player(mass: MusicAssistant, player_id: str) -> str:
+    """Плеер, к которому применять переключение канала (владелец 22.12).
+
+    Плеер играет (в т.ч. как член universal-группы) → он сам или его
+    групповой плеер. Плеер не играет, но играет кто-то другой → первый
+    найденный играющий: его universal-группа, если он в группе, иначе он
+    сам (иначе MA не даёт запустить ту же радиостанцию вторым потоком —
+    «already playing», кейс владельца 22.12 20:55: «Дальше» на Гостиной
+    при канале на группе «Street + HomePod2»). Никто не играет → сам
+    плеер (обычное включение канала).
+    """
+    if _is_effectively_playing(mass, player_id):
+        grp = find_universal_group_with(mass, player_id)
+        return str(grp.player_id) if grp is not None else player_id
+    for pl in mass.players.all_players():
+        pid = str(pl.player_id)
+        if pid == player_id or not getattr(pl, "available", True):
+            continue
+        if not _is_effectively_playing(mass, pid):
+            continue
+        grp = find_universal_group_with(mass, pid)
+        if grp is not None:
+            return str(grp.player_id)
+        return pid
+    return player_id
+
+
 def find_universal_group_with(mass: MusicAssistant, member_pid: str):
     """Universal-группа, в которой состоит member_pid (или он сам — группа).
 
