@@ -2138,8 +2138,13 @@ async def whats_playing_report(
     for pid, pname, lbl, q_play, pb_play, vol in states:
         if pid == target or pid in seen:
             continue
-        if str(getattr(next((pl for pl in players if str(pl.player_id) == pid), None),
-                       "synced_to", "") or "") == target:
+        pl_obj = next((pl for pl in players if str(pl.player_id) == pid), None)
+        if _is_universal_group(pl_obj):
+            # universal-группа: в списке её ЧЛЕНЫ по отдельности (они играют
+            # тот же поток) — само имя группы («group9468») в озвучке лишнее
+            # (владелец 22.12)
+            continue
+        if str(getattr(pl_obj, "synced_to", "") or "") == target:
             continue
         if q_play or pb_play:
             if playing and lbl and lbl.casefold() == target_lbl.casefold():
