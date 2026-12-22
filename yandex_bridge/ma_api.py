@@ -2071,6 +2071,18 @@ async def _queue_label(mass: MusicAssistant, pid: str) -> tuple[str, bool, bool]
         litem = _cur(str(synced_to))
         if litem is not None:
             item = litem
+    # член universal-группы играет поток ГРУППЫ: своей очереди у него нет —
+    # берём очередь группы (владелец 22.12 21:50: HomePod2 выпадал из
+    # «еще играет», хотя играл в группе с HomePod1)
+    grp = find_universal_group_with(mass, pid)
+    grp_pid = str(grp.player_id) if grp is not None else ""
+    grp_state = _queue_state(mass, grp_pid) if grp_pid else ""
+    if item is None and grp_pid and _is_effectively_playing(mass, grp_pid):
+        gitem = _cur(grp_pid)
+        if gitem is not None:
+            item = gitem
+    if not q_state and grp_state:
+        q_state = grp_state
     name = _item_text(item) if item is not None else ""
     if not name or (st not in ("playing", "paused") and q_state not in ("playing", "paused")):
         return "", False, False
@@ -2106,6 +2118,8 @@ async def whats_playing_report(
             target_leader = str(getattr(pl, "synced_to", "") or "")
             break
     seen = {s for s in (target, target_leader) if s}
+    t_grp = find_universal_group_with(mass, target)
+    t_grp_pid = str(t_grp.player_id) if t_grp is not None else ""
     others: list[str] = []
     playing = False
     label = ""
@@ -2144,10 +2158,20 @@ async def whats_playing_report(
             # тот же поток) — само имя группы («group9468») в озвучке лишнее
             # (владелец 22.12)
             continue
+        c_grp = find_universal_group_with(mass, pid)
+        in_target_grp = (
+            bool(t_grp_pid) and c_grp is not None
+            and str(c_grp.player_id) == t_grp_pid
+        )
         if str(getattr(pl_obj, "synced_to", "") or "") == target:
             continue
         if q_play or pb_play:
-            if playing and lbl and lbl.casefold() == target_lbl.casefold():
+            # соигрок той же universal-группы — всегда в «еще играет» (он
+            # реально играет общий поток); дедуп «залипшей очереди» касается
+            # только сторонних плееров (владелец 22.12 21:50: HomePod2 в
+            # группе с HomePod1 не должен пропадать из ответа)
+            if (playing and not in_target_grp and lbl
+                    and lbl.casefold() == target_lbl.casefold()):
                 continue  # тот же трек на другом плеере — уже отражён целевым
             others.append(pname)
     if playing:
