@@ -822,7 +822,7 @@ class YandexBridgeProvider(PluginProvider):
             try:
                 if ma_api.commands_running():
                     continue
-                for name in await ma_api.dissolve_idle_groups(self.mass):
+                for name in await ma_api.dissolve_idle_groups(self.mass, self):
                     LOGGER.info(
                         "dissolve_idle: неиграющая universal-группа «%s» разобрана",
                         name,
