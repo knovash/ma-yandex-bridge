@@ -54,17 +54,13 @@ except ImportError:
         _rj = None  # type: ignore[no-redef]
 
 
-MA_API_BASE = "http://192.168.1.131:8095"  # REST API MA (webserver), порт 8095
-
-
 def _ma_j(desc: str, result: str = "ok", endpoint: str | None = None,
           payload: dict | None = None, method: str = "POST") -> None:
     """Журнал /requests: команда, отправленная плагином в MA (владелец 22.12).
 
     Пишется каждая изменяющая команда, ошибки исполнения — в result. Для
-    команд с endpoint дополнительно второй строкой пишется полный curl к
-    REST API MA (можно повторить вручную; вместо <MA_API_TOKEN> подставить
-    токен MA). Журнал не ломает команды.
+    команд с endpoint дополнительно второй строкой пишется запрос к REST
+    API MA: METHOD /api/<endpoint> и payload. Журнал не ломает команды.
     """
     if _rj is None:
         return
@@ -75,15 +71,14 @@ def _ma_j(desc: str, result: str = "ok", endpoint: str | None = None,
     if not endpoint:
         return
     try:
-        body = ""
         if payload is not None:
-            body = " -d '" + json.dumps(payload, ensure_ascii=False) + "'"
-        curl = (
-            f"curl -X {method} '{MA_API_BASE}/api/{endpoint}' "
-            f"-H 'Content-Type: application/json' "
-            f"-H 'Authorization: Bearer <MA_API_TOKEN>'{body}"
-        )
-        _rj.log_event("ma", curl)
+            _rj.log_event(
+                "ma",
+                f"{method} /api/{endpoint} -d "
+                + json.dumps(payload, ensure_ascii=False),
+            )
+        else:
+            _rj.log_event("ma", f"{method} /api/{endpoint}")
     except Exception:  # noqa: BLE001 — журнал не ломает команду
         pass
 
