@@ -181,30 +181,21 @@ def bridge_group_unregister(mass: MusicAssistant, provider, grp_pid: str) -> Non
 
 
 async def dissolve_idle_groups(mass: MusicAssistant, provider=None) -> list[str]:
-    """Разобрать universal-группы, СОЗДАННЫЕ МОСТОМ, которые не играют
-    (шедуллер, владелец 21.12). Группы, собранные пользователем вручную,
-    не трогаем (замечание чтения Claude, hold v1.0.2). Паузы не трогаем
-    (решение владельца: resume не теряется)."""
-    if provider is None:
-        return []
-    watched = _bridge_groups_load(mass, provider)
-    if not watched:
-        return []
+    """Разобрать ЛЮБЫЕ universal-группы, которые не играют (шедуллер 60 сек,
+    решение владельца 22.12): и созданные мостом, и собранные вручную в MA UI.
+    Не трогаем группы, где играет сама группа или любой из её членов.
+    Пауза считается «не играет» — группа уйдёт в разбор (осознанно)."""
     dissolved: list[str] = []
     for pl in mass.players.all_players():
-        grp_pid = str(pl.player_id)
-        if grp_pid not in watched:
+        if not _is_universal_group(pl):
             continue
         if not getattr(pl, "available", True):
             continue
+        grp_pid = str(pl.player_id)
         if _is_effectively_playing(mass, grp_pid):
-            continue
-        if player_state(mass, grp_pid).get("playback") == "paused":
             continue
         members = _group_members_of(pl)
         if any(_is_effectively_playing(mass, m) for m in members):
-            continue
-        if any(player_state(mass, m).get("playback") == "paused" for m in members):
             continue
         name = str(getattr(pl, "name", "") or grp_pid)
         try:
@@ -213,7 +204,8 @@ async def dissolve_idle_groups(mass: MusicAssistant, provider=None) -> list[str]
         except Exception as exc:  # noqa: BLE001
             LOGGER.warning("dissolve_idle: группа %s не удалась: %s", name, exc)
             continue
-        bridge_group_unregister(mass, provider, grp_pid)
+        if provider is not None:
+            bridge_group_unregister(mass, provider, grp_pid)
     return dissolved
 
 
