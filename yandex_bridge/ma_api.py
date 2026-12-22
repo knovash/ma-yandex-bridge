@@ -180,25 +180,62 @@ def bridge_group_unregister(mass: MusicAssistant, provider, grp_pid: str) -> Non
         bridge_groups_save(mass, provider, pids)
 
 
+IDLE_TICKS_BEFORE_DISSOLVE = 2  # неиграющих тиков подряд (~2 мин) до разбора
+_idle_streak: dict[str, int] = {}
+
+
 async def dissolve_idle_groups(mass: MusicAssistant, provider=None) -> list[str]:
     """Разобрать ЛЮБЫЕ universal-группы, которые не играют (шедуллер 60 сек,
     решение владельца 22.12): и созданные мостом, и собранные вручную в MA UI.
-    Не трогаем группы, где играет сама группа или любой из её членов.
-    Пауза считается «не играет» — группа уйдёт в разбор (осознанно)."""
+    Пауза считается «не играет». Группа разбирается только простояв
+    IDLE_TICKS_BEFORE_DISSOLVE тиков подряд: защита медленного старта
+    AirPlay-сессии и коротких пауз (кейс 22.12 18:03 — «Street + HomePod3»
+    убита через 57 с после создания, пока AirPlay пересобирал сессию после
+    PTP-сбоя Street). Перед удалением очередь группы возвращается первому
+    члену — иначе источник музыки теряется вместе с группой (кейс 22.12:
+    очередь Street ушла на группу → «queue Street is empty» → «включи
+    музыку» больше нечего было resume-ить)."""
     dissolved: list[str] = []
+    seen: set[str] = set()
     for pl in mass.players.all_players():
         if not _is_universal_group(pl):
             continue
         if not getattr(pl, "available", True):
             continue
         grp_pid = str(pl.player_id)
-        if _is_effectively_playing(mass, grp_pid):
-            continue
+        seen.add(grp_pid)
         members = _group_members_of(pl)
-        if any(_is_effectively_playing(mass, m) for m in members):
+        if _is_effectively_playing(mass, grp_pid) or any(
+            _is_effectively_playing(mass, m) for m in members
+        ):
+            _idle_streak.pop(grp_pid, None)
             continue
+        streak = _idle_streak.get(grp_pid, 0) + 1
+        _idle_streak[grp_pid] = streak
+        if streak < IDLE_TICKS_BEFORE_DISSOLVE:
+            continue
+        _idle_streak.pop(grp_pid, None)
         name = str(getattr(pl, "name", "") or grp_pid)
         try:
+            if members:
+                try:
+                    q = mass.player_queues.get_active_queue(grp_pid)
+                except Exception:  # noqa: BLE001 — нет очереди у группы
+                    q = None
+                if queue_has_items(q):
+                    try:
+                        await mass.player_queues.transfer_queue(
+                            grp_pid, members[0], None
+                        )
+                        LOGGER.info(
+                            "dissolve_idle: очередь «%s» возвращена плееру %s",
+                            name, members[0],
+                        )
+                    except Exception as exc:  # noqa: BLE001
+                        LOGGER.warning(
+                            "dissolve_idle: возврат очереди «%s» не удался: %s",
+                            name, exc,
+                        )
             await mass.players.remove_group_player(grp_pid)
             dissolved.append(name)
         except Exception as exc:  # noqa: BLE001
@@ -206,6 +243,8 @@ async def dissolve_idle_groups(mass: MusicAssistant, provider=None) -> list[str]
             continue
         if provider is not None:
             bridge_group_unregister(mass, provider, grp_pid)
+    for stale in [p for p in _idle_streak if p not in seen]:
+        _idle_streak.pop(stale, None)
     return dissolved
 
 
