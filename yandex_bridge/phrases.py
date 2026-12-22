@@ -1844,10 +1844,10 @@ class PhraseServer:
         )
         legend = (
             "🔴 root (станция) · 🔵 Раз Два (навык) · 🟢 УДЯ · 🟠 Tasker · "
-            "🟡 BT-пульт · ⚪ не опознано"
+            "🟡 BT-пульт · ➡️ MA (команды плагина) · ⚪ не опознано"
         )
         inner = (
-            "<fieldset><legend><b>Журнал действий (все входящие)</b></legend>"
+            "<fieldset><legend><b>Журнал действий (входящие + команды в MA)</b></legend>"
             f"<p style=\"margin:0\"><small>{legend}</small></p>"
             "<div style=\"font-family:monospace\">"
             + (ev_rows or "— пока пусто —")
