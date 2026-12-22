@@ -465,9 +465,19 @@ class MassBridgeContext(BridgeContext):
                         )
                 return await ma_api.volume_set(self.mass, player_id, int(value))
             if instance == "channel":
-                # включение воспроизведения каналом: пресет «Время-Громкость»
-                # (wake sa_client — громкость по времени при включении)
-                if timevol_mod is not None:
+                # цель канала: сам плеер; если плеер не играет, а в сети есть
+                # играющий плеер/группа — канал переключается у играющих
+                # (владелец 22.12: та же станция на двух плеерах в MA
+                # невозможна — play_media даёт «already playing»)
+                target_pid = ma_api.channel_target_player(self.mass, player_id)
+                if target_pid != player_id:
+                    LOGGER.info(
+                        "channel: %s не играет — канал двигает играющий %s",
+                        player_id, target_pid,
+                    )
+                # пресет «Время-Громкость» — только когда играть будет сам
+                # плеер (у играющей группы громкость уже своя)
+                if target_pid == player_id and timevol_mod is not None:
                     await timevol_mod.apply_for_player(self, player_id)
                 source = channel_source(getattr(self.provider, "channel_source", None))
                 order_by = radio_order_key(getattr(self.provider, "radio_order", None))
@@ -487,7 +497,7 @@ class MassBridgeContext(BridgeContext):
                         LOGGER.warning("channel ±1: источник %s пуст — игнор", source)
                         return False
                     base = self._last_channel.get(room, 0)
-                    played = await self._channel_anchor_by_playback(player_id, items)
+                    played = await self._channel_anchor_by_playback(target_pid, items)
                     if played is not None and played != base:
                         LOGGER.info(
                             "channel anchor [%s]: %s → %s (по факту играет)",
@@ -496,21 +506,21 @@ class MassBridgeContext(BridgeContext):
                         base = played
                     target = max(1, min(count, base + (1 if (value or 0) > 0 else -1)))
                     done = await ma_api.play_radio_channel(
-                        self.mass, player_id, target, order_by=order_by, source=source
+                        self.mass, target_pid, target, order_by=order_by, source=source
                     )
                     if done:
                         self._last_channel[room] = target
                     LOGGER.info(
-                        "channel %s [%s]: %s → %s (комната %s)",
+                        "channel %s [%s]: %s → %s (комната %s, на плеере %s)",
                         "вперёд" if (value or 0) > 0 else "назад",
-                        source, base, target, room,
+                        source, base, target, room, target_pid,
                     )
                     return done
                 # абсолютный канал 1..9 → N-я запись выбранного источника:
                 # Favorite Radio stations (порядок radio_order) или Shortcuts MA
                 done = await ma_api.play_radio_channel(
                     self.mass,
-                    player_id,
+                    target_pid,
                     int(value or 0),
                     order_by=order_by,
                     source=source,
