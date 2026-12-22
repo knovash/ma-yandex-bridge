@@ -54,16 +54,36 @@ except ImportError:
         _rj = None  # type: ignore[no-redef]
 
 
-def _ma_j(desc: str, result: str = "ok") -> None:
+MA_API_BASE = "http://192.168.1.131:8095"  # REST API MA (webserver), порт 8095
+
+
+def _ma_j(desc: str, result: str = "ok", endpoint: str | None = None,
+          payload: dict | None = None, method: str = "POST") -> None:
     """Журнал /requests: команда, отправленная плагином в MA (владелец 22.12).
 
-    Пишется каждая изменяющая команда (play/stop/громкость/каналы/очереди/
-    группы), ошибки исполнения — в result. Журнал не ломает команды.
+    Пишется каждая изменяющая команда, ошибки исполнения — в result. Для
+    команд с endpoint дополнительно второй строкой пишется полный curl к
+    REST API MA (можно повторить вручную; вместо <MA_API_TOKEN> подставить
+    токен MA). Журнал не ломает команды.
     """
     if _rj is None:
         return
     try:
         _rj.log_event("ma", desc, result)
+    except Exception:  # noqa: BLE001 — журнал не ломает команду
+        pass
+    if not endpoint:
+        return
+    try:
+        body = ""
+        if payload is not None:
+            body = " -d '" + json.dumps(payload, ensure_ascii=False) + "'"
+        curl = (
+            f"curl -X {method} '{MA_API_BASE}/api/{endpoint}' "
+            f"-H 'Content-Type: application/json' "
+            f"-H 'Authorization: Bearer <MA_API_TOKEN>'{body}"
+        )
+        _rj.log_event("ma", curl)
     except Exception:  # noqa: BLE001 — журнал не ломает команду
         pass
 
@@ -78,7 +98,11 @@ async def volume_set(mass: MusicAssistant, player_id: str, level: int) -> bool:
     """Громкость плеера (УДЯ: range instance=volume, absolute)."""
     try:
         await mass.players.cmd_volume_set(player_id, int(level))
-        _ma_j(f"volume {player_id} = {int(level)}")
+        _ma_j(
+            f"volume {player_id} = {int(level)}",
+            endpoint="players/cmd/volume_set",
+            payload={"player_id": player_id, "volume_level": int(level)},
+        )
         return True
     except Exception as exc:  # noqa: BLE001
         LOGGER.warning("MA volume_set(%s, %s) failed: %s", player_id, level, exc)
@@ -105,7 +129,8 @@ async def play_pause(mass: MusicAssistant, player_id: str) -> bool:
     try:
         await mass.players.cmd_play_pause(player_id)
         _note_playing(player_id)  # и пауза, и продолжение = недавняя активность
-        _ma_j(f"play_pause {player_id}")
+        _ma_j(f"play_pause {player_id}", endpoint="players/cmd/play_pause",
+              payload={"player_id": player_id})
         return True
     except Exception as exc:  # noqa: BLE001
         LOGGER.warning("MA play_pause(%s) failed: %s", player_id, exc)
@@ -122,7 +147,11 @@ async def group(mass: MusicAssistant, player_id: str, target_player_id: str) -> 
     try:
         await mass.players.cmd_group(player_id, target_player_id)
         _note_playing(player_id)
-        _ma_j(f"group {player_id} → {target_player_id}")
+        _ma_j(
+            f"group {player_id} → {target_player_id}",
+            endpoint="players/cmd/group",
+            payload={"source_player_id": player_id, "target_player_id": target_player_id},
+        )
         return True
     except Exception as exc:  # noqa: BLE001
         LOGGER.warning("MA group(%s → %s) failed: %s", player_id, target_player_id, exc)
@@ -134,7 +163,8 @@ async def ungroup(mass: MusicAssistant, player_id: str) -> bool:
     """Вывести плеер из синхрогруппы (players/cmd/ungroup)."""
     try:
         await mass.players.cmd_ungroup(player_id)
-        _ma_j(f"ungroup {player_id}")
+        _ma_j(f"ungroup {player_id}", endpoint="players/cmd/ungroup",
+              payload={"player_id": player_id})
         return True
     except Exception as exc:  # noqa: BLE001
         LOGGER.warning("MA ungroup(%s) failed: %s", player_id, exc)
@@ -261,14 +291,22 @@ async def dissolve_idle_groups(mass: MusicAssistant, provider=None) -> list[str]
                             "dissolve_idle: очередь «%s» возвращена плееру %s",
                             name, members[0],
                         )
-                        _ma_j(f"dissolve: очередь «{name}» возвращена {members[0]}")
+                        _ma_j(
+                            f"dissolve: очередь «{name}» возвращена {members[0]}",
+                            endpoint="player_queues/transfer_queue",
+                            payload={"source_queue_id": grp_pid, "target_queue_id": members[0]},
+                        )
                     except Exception as exc:  # noqa: BLE001
                         LOGGER.warning(
                             "dissolve_idle: возврат очереди «%s» не удался: %s",
                             name, exc,
                         )
             await mass.players.remove_group_player(grp_pid)
-            _ma_j(f"dissolve: разбор группы «{name}»")
+            _ma_j(
+                f"dissolve: разбор группы «{name}»",
+                endpoint="players/remove_group_player",
+                payload={"player_id": grp_pid},
+            )
             dissolved.append(name)
         except Exception as exc:  # noqa: BLE001
             LOGGER.warning("dissolve_idle: группа %s не удалась: %s", name, exc)
@@ -285,7 +323,8 @@ async def next_track(mass: MusicAssistant, player_id: str) -> bool:
     try:
         await mass.players.cmd_next_track(player_id)
         _note_playing(player_id)
-        _ma_j(f"next {player_id}")
+        _ma_j(f"next {player_id}", endpoint="players/cmd/next",
+              payload={"player_id": player_id})
         return True
     except Exception as exc:  # noqa: BLE001
         LOGGER.warning("MA next(%s) failed: %s", player_id, exc)
@@ -312,7 +351,11 @@ async def previous_track(mass: MusicAssistant, player_id: str) -> bool:
         try:
             await mass.player_queues.play_index(player_id, target)
             _note_playing(player_id)
-            _ma_j(f"previous {player_id} → index {target}")
+            _ma_j(
+                f"previous {player_id} → index {target}",
+                endpoint="player_queues/play_index",
+                payload={"queue_id": player_id, "queue_item_index": target},
+            )
             return True
         except Exception as exc:  # noqa: BLE001
             LOGGER.warning("MA play_index(%s, %s) failed: %s — fallback prev",
@@ -320,7 +363,8 @@ async def previous_track(mass: MusicAssistant, player_id: str) -> bool:
     try:
         await mass.players.cmd_previous_track(player_id)
         _note_playing(player_id)
-        _ma_j(f"previous {player_id}")
+        _ma_j(f"previous {player_id}", endpoint="players/cmd/previous",
+              payload={"player_id": player_id})
         return True
     except Exception as exc:  # noqa: BLE001
         LOGGER.warning("MA previous(%s) failed: %s", player_id, exc)
@@ -347,7 +391,11 @@ async def shuffle_set(mass: MusicAssistant, player_id: str, enabled: bool) -> bo
     """Перемешивание очереди (кнопка-устройство «Рандом», stateForRun)."""
     try:
         await mass.player_queues.set_shuffle(player_id, bool(enabled))
-        _ma_j(f"shuffle {player_id} = {bool(enabled)}")
+        _ma_j(
+            f"shuffle {player_id} = {bool(enabled)}",
+            endpoint="player_queues/shuffle",
+            payload={"queue_id": player_id, "shuffle_enabled": bool(enabled)},
+        )
         return True
     except Exception as exc:  # noqa: BLE001
         LOGGER.warning("MA shuffle_set(%s, %s) failed: %s", player_id, enabled, exc)
@@ -359,7 +407,11 @@ async def repeat_set(mass: MusicAssistant, player_id: str, on: bool) -> bool:
     """Повтор очереди (кнопка-устройство «Повтор», stateForRun): all/off."""
     try:
         await mass.player_queues.set_repeat(player_id, _repeat_mode_value(on))
-        _ma_j(f"repeat {player_id} = {on}")
+        _ma_j(
+            f"repeat {player_id} = {on}",
+            endpoint="player_queues/repeat",
+            payload={"queue_id": player_id, "repeat_mode": str(_repeat_mode_value(on))},
+        )
         return True
     except Exception as exc:  # noqa: BLE001
         LOGGER.warning("MA repeat_set(%s, %s) failed: %s", player_id, on, exc)
@@ -391,7 +443,8 @@ async def play(mass: MusicAssistant, player_id: str) -> bool:
     try:
         await mass.players.cmd_play(player_id)
         _note_playing(player_id)
-        _ma_j(f"play {player_id}")
+        _ma_j(f"play {player_id}", endpoint="players/cmd/play",
+              payload={"player_id": player_id})
         return True
     except Exception as exc:  # noqa: BLE001
         LOGGER.warning("MA play(%s) failed: %s", player_id, exc)
@@ -598,7 +651,11 @@ async def music_on(
                         await mass.players.cmd_set_members(
                             grp_pid, player_ids_to_add=[player_id]
                         )
-                        _ma_j(f"set_members +{player_id} → группа {grp_pid}")
+                        _ma_j(
+                            f"set_members +{player_id} → группа {grp_pid}",
+                            endpoint="players/cmd/set_members",
+                            payload={"player_id": grp_pid, "player_ids_to_add": [player_id]},
+                        )
                         # статичный состав тоже дополняем: плагин на idle
                         # откатывает членов к статике — иначе подключённый
                         # плеер выпадет из группы через ~10 c
@@ -609,7 +666,11 @@ async def music_on(
                         # у всех членов (set_members подключает только к идущей
                         # сессии, кейс владельца 16.12 — Душ молчал)
                         await mass.player_queues.transfer_queue(g_pid, grp_pid, None)
-                        _ma_j(f"transfer_queue {g_pid} → {grp_pid} (очередь на группу)")
+                        _ma_j(
+                            f"transfer_queue {g_pid} → {grp_pid} (очередь на группу)",
+                            endpoint="player_queues/transfer_queue",
+                            payload={"source_queue_id": g_pid, "target_queue_id": grp_pid},
+                        )
                     LOGGER.info(
                         "music_on: %s подключён к universal-группе «%s» (играет %s)",
                         player_id, getattr(grp, "name", ""), g_pid,
@@ -627,11 +688,24 @@ async def music_on(
                     if not grp_pid:
                         grp = find_universal_group_with(mass, g_pid)
                         grp_pid = str(getattr(grp, "player_id", "") or "")
-                    _ma_j(f"create_group «{name}» [{g_pid}, {player_id}]")
+                    _ma_j(
+                        f"create_group «{name}» [{g_pid}, {player_id}]",
+                        endpoint="players/create_group_player",
+                        payload={
+                            "name": name,
+                            "player_ids": [g_pid, player_id],
+                            "provider": "universal_group",
+                            "dynamic": True,
+                        },
+                    )
                     # новая группа без сессии → перенос очереди G на группу
                     if grp_pid:
                         await mass.player_queues.transfer_queue(g_pid, grp_pid, None)
-                        _ma_j(f"transfer_queue {g_pid} → {grp_pid} (очередь на группу)")
+                        _ma_j(
+                            f"transfer_queue {g_pid} → {grp_pid} (очередь на группу)",
+                            endpoint="player_queues/transfer_queue",
+                            payload={"source_queue_id": g_pid, "target_queue_id": grp_pid},
+                        )
                     LOGGER.info(
                         "music_on: universal-группа «%s» создана ([%s, %s]) — "
                         "очередь %s перенесена на группу",
@@ -685,7 +759,11 @@ async def music_off(mass: MusicAssistant, player_id: str, provider=None) -> bool
                     await mass.players.cmd_set_members(
                         grp_pid, player_ids_to_remove=[player_id]
                     )
-                    _ma_j(f"set_members -{player_id} из группы {grp_pid}")
+                    _ma_j(
+                        f"set_members -{player_id} из группы {grp_pid}",
+                        endpoint="players/cmd/set_members",
+                        payload={"player_id": grp_pid, "player_ids_to_remove": [player_id]},
+                    )
                     # статичный состав тоже уменьшаем: плагин на idle откатывает
                     # членов к статике — иначе выключенный плеер «вернётся» в
                     # группу (кейс владельца 16.12)
@@ -719,7 +797,11 @@ async def music_off(mass: MusicAssistant, player_id: str, provider=None) -> bool
                             await mass.player_queues.play_media(
                                 grp_pid, cur_uri, option
                             )
-                            _ma_j(f"play_media {grp_pid} ← {cur_uri} (resume группы)")
+                            _ma_j(
+                                f"play_media {grp_pid} ← {cur_uri} (resume группы)",
+                                endpoint="player_queues/play_media",
+                                payload={"queue_id": grp_pid, "uri": cur_uri, "enqueue_mode": "play"},
+                            )
                             LOGGER.info(
                                 "music_off: сессия группы «%s» пересобрана "
                                 "(перезапуск %s) для %s",
@@ -742,14 +824,22 @@ async def music_off(mass: MusicAssistant, player_id: str, provider=None) -> bool
                             await mass.player_queues.transfer_queue(
                                 grp_pid, rest[0], None
                             )
-                            _ma_j(f"transfer_queue {grp_pid} → {rest[0]} (очередь группы последнему)")
+                            _ma_j(
+                                f"transfer_queue {grp_pid} → {rest[0]} (очередь группы последнему)",
+                                endpoint="player_queues/transfer_queue",
+                                payload={"source_queue_id": grp_pid, "target_queue_id": rest[0]},
+                            )
                         except Exception as exc:  # noqa: BLE001 — не блокируем выход
                             LOGGER.warning(
                                 "music_off: перенос очереди группы на %s не удался: %s",
                                 rest[0], exc,
                             )
                     await mass.players.remove_group_player(grp_pid)
-                    _ma_j(f"remove_group {grp_pid} (после выхода {player_id})")
+                    _ma_j(
+                        f"remove_group {grp_pid} (после выхода {player_id})",
+                        endpoint="players/remove_group_player",
+                        payload={"player_id": grp_pid},
+                    )
                     LOGGER.info(
                         "music_off: universal-группа «%s» удалена (после выхода %s)",
                         getattr(grp, "name", ""), player_id,
@@ -833,7 +923,11 @@ async def switch_here(mass, ctx, target_room: str) -> str:
                 await mass.players.cmd_set_members(
                     parent_pid, player_ids_to_remove=others
                 )
-                _ma_j(f"set_members -{others} из группы {parent_pid}")
+                _ma_j(
+                    f"set_members -{others} из группы {parent_pid}",
+                    endpoint="players/cmd/set_members",
+                    payload={"player_id": parent_pid, "player_ids_to_remove": others},
+                )
                 left.extend(others)
                 removed_via_set = True
             except Exception as exc:  # noqa: BLE001
@@ -997,7 +1091,11 @@ async def switch_here(mass, ctx, target_room: str) -> str:
     transferred = False
     try:
         await mass.player_queues.transfer_queue(src_pid, target_pid, None)
-        _ma_j(f"transfer_queue {src_pid} → {target_pid} (переключи сюда)")
+        _ma_j(
+            f"transfer_queue {src_pid} → {target_pid} (переключи сюда)",
+            endpoint="player_queues/transfer_queue",
+            payload={"source_queue_id": src_pid, "target_queue_id": target_pid},
+        )
         transferred = True
     except Exception as exc:
         # НАТИВНЫЙ источник (вне очередей MA: УДЯ-канал Улицы и т.п.) —
@@ -1088,7 +1186,8 @@ async def pause(mass: MusicAssistant, player_id: str) -> bool:
     try:
         await mass.players.cmd_pause(player_id)
         _note_playing(player_id)  # играл до паузы — недавняя активность
-        _ma_j(f"pause {player_id}")
+        _ma_j(f"pause {player_id}", endpoint="players/cmd/pause",
+              payload={"player_id": player_id})
         return True
     except Exception as exc:  # noqa: BLE001
         LOGGER.warning("MA pause(%s) failed: %s", player_id, exc)
@@ -1162,7 +1261,8 @@ def clear_queue_before(mass: MusicAssistant, player_id: str) -> None:
         return
     try:
         mass.player_queues.clear(player_id)
-        _ma_j(f"clear_queue {player_id}")
+        _ma_j(f"clear_queue {player_id}", endpoint="player_queues/clear",
+              payload={"queue_id": player_id})
     except Exception as exc:  # noqa: BLE001 — чистка не должна ронять включение
         LOGGER.warning("MA clear queue(%s) failed: %s", player_id, exc)
 
@@ -1178,7 +1278,11 @@ async def _group_power_on(mass: MusicAssistant, grp_pid: str) -> None:
     """
     try:
         await mass.players.cmd_power(grp_pid, True)
-        _ma_j(f"power {grp_pid} = True")
+        _ma_j(
+            f"power {grp_pid} = True",
+            endpoint="players/cmd/power",
+            payload={"player_id": grp_pid, "powered": True},
+        )
     except Exception as exc:  # noqa: BLE001 — power не критичен для сессии
         LOGGER.debug("group power(%s, True) failed: %s", grp_pid, exc)
 
@@ -1220,7 +1324,11 @@ async def play_media(mass: MusicAssistant, player_id: str, uri: str | list[str])
             clear_queue_before(mass, target)
         await mass.player_queues.play_media(target, uri, option)
         _note_playing(target)
-        _ma_j(f"play_media {target} ← {uri}")
+        _ma_j(
+            f"play_media {target} ← {uri}",
+            endpoint="player_queues/play_media",
+            payload={"queue_id": target, "uri": uri, "enqueue_mode": "play"},
+        )
         return True
     except Exception as exc:  # noqa: BLE001
         LOGGER.warning("MA play_media(%s, %s) failed: %s", player_id, uri, exc)
@@ -1696,7 +1804,8 @@ async def stop(mass: MusicAssistant, player_id: str) -> bool:
     """Стоп воспроизведения («выключи музыку», спецификация 2026-12-14)."""
     try:
         await mass.players.cmd_stop(player_id)
-        _ma_j(f"stop {player_id}")
+        _ma_j(f"stop {player_id}", endpoint="players/cmd/stop",
+              payload={"player_id": player_id})
         return True
     except Exception as exc:  # noqa: BLE001
         LOGGER.warning("MA stop(%s) failed: %s", player_id, exc)
