@@ -20,6 +20,7 @@ import asyncio
 import difflib
 import json
 import logging
+import random
 import re
 from typing import TYPE_CHECKING
 
@@ -698,9 +699,9 @@ async def music_on(
                         player_id, getattr(grp, "name", ""), g_pid,
                     )
                 else:
-                    name = (
-                        f"{_player_name(mass, g_pid)} + {_player_name(mass, player_id)}"
-                    )
+                    # имя группы: group + 4 случайные цифры (владелец 22.12 —
+                    # вместо перечисления комнат «A + B», громоздкого в UI)
+                    name = f"group{random.randint(1000, 9999)}"
                     grp = await mass.players.create_group_player(
                         "universal_group", name, [g_pid, player_id], dynamic=True
                     )
