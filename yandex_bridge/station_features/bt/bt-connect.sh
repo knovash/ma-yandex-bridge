@@ -28,6 +28,8 @@
 #     mp3 станция не играет (только aplay/wav) → ding.wav кладётся в
 #     /data/btremote/ding.wav ПУШЕМ станции (stations.py, установка BT-фичи);
 #     файла нет — старые бипы (beep_long/beep.wav) как раньше.
+#     v9.3.3: все aplay — со сторожем (timeout на станции нет; зависший aplay
+#     держал ALSA: пропадал success-звук, DONE не писался, поиск «вечный»).
 # v4: НЕ убивает чужие tail; whitelist ядра после trust; дедуп супервизоров.
 # Пульты владельца (MAC):
 #   G20S PRO   69:98:98:23:A7:1D   паринг: OK+Return 3-5с
@@ -61,6 +63,11 @@ WAIT="${BT_WAIT:-60}"
 SCAN=/tmp/bt-scan.out
 DONE=/tmp/btc-page.done
 rm -f "$DONE"
+# v9.3.3: застрявший aplay от прошлого прогона (ALSA-устройство занято —
+# timeout(1) на станции нет, висит вечно, State S/D) держал pcm: success
+# отыгрывался МОЛЧА, а следующий прогон снова натыкался на него. Снимаем
+# всех aplay (kill -9; killall-TERM ненадёжен), музыка станции не через aplay.
+for P in $(pidof aplay 2>/dev/null); do kill -9 $P 2>/dev/null; done
 # v9: звук ding — ТОЛЬКО локальный /data/btremote/ding.wav, доставленный
 # пуш-механизмом станции (stations.py пушит его вместе с файлами BT-фичи из
 # репо). Никакого скачивания с моста здесь нет и не нужно.
@@ -75,9 +82,16 @@ killpat(){ for p in $(ps | grep -E "$1" | awk '{print $1}'); do kill -9 $p 2>/de
 # v9: ding — локальный /data/btremote/ding.wav (доставлен пушем BT-фичи),
 # aplay в фоне; играющий aplay не плодим (как beep() в btkeys-grab).
 # 0 = звук есть/сыграет, 1 = фоллбек на бип.
+# v9.3.3: aplay в фоне со СТОРОЖЕМ 3с. На станции нет timeout(1), и aplay,
+# наткнувшись на занятое ALSA-устройство, висит ВЕЧНО: застрявший фоновый
+# ding становился зомби (держал pcm — все дальнейшие звуки молчали; PCB
+# ding.wav переживал kill прогона — кейс 23.12, Спальня .113).
 ding(){
   [ -s "$SND" ] || return 1
-  pidof aplay >/dev/null 2>&1 || aplay -q "$SND" >/dev/null 2>&1 &
+  for P in $(pidof aplay 2>/dev/null); do kill -9 $P 2>/dev/null; done
+  aplay -q "$SND" >/dev/null 2>&1 &
+  AP=$!
+  ( sleep 3; kill -9 $AP 2>/dev/null ) >/dev/null 2>&1 &
   return 0
 }
 
@@ -135,6 +149,15 @@ log "1. ищу пульт (${WAIT}с, серия пятисекундных ск
 rm -f $SCAN
 FOUND=""
 n=0
+# v9.3.3: пре-чек ДО первого пика: bonded пульт уже подключён (линк жив) →
+# success сразу, поиск/пики не стартуют вовсе (запрос владельца: «определять,
+# что пульт уже подключился, и останавливать поиск»)
+if [ -z "$MAC" ] && [ -n "$BONDS" ]; then
+  for B in $BONDS; do
+    $BCTL info "$B" 2>/dev/null | sed 's/\x1b\[[0-9;]*m//g' | grep -q 'Connected: yes' && { FOUND="$B"; break; }
+  done
+fi
+if [ -z "$FOUND" ]; then
 while [ $n -lt "$WAIT" ]; do
   ding   # v9: звук начала КАЖДОЙ попытки поиска (слышно, что окно активно)
   $BCTL --timeout 5 scan on > $SCAN 2>&1
@@ -165,6 +188,7 @@ while [ $n -lt "$WAIT" ]; do
   n=$((n+5))
   [ $n -lt "$WAIT" ] && log "   ищу... ещё $((WAIT - n))с"
 done
+fi   # конец «поиск не пропущен» (пре-чек bonded-линка v9.3.3)
 if [ -z "$FOUND" ]; then
   if [ -n "$MAC" ]; then log "ПУЛЬТ $MAC за ${WAIT}с не найден (комбо/батарейка/расстояние 1-2м)"
   else log "за ${WAIT}с пульт не замечен. Комбо: G20S=OK+Return, ATV3=Back+Home, Xiaomi=Home+Menu, BPR2S=OK+Vol-. Удлинить: BT_WAIT=120 $0"; fi
@@ -248,23 +272,29 @@ log "   УЗЕЛ: /dev/input/$NODE"
 
 # один ding — пульт подключён (и новый, и уже спаренный); v9.2: отдельный
 # success-звук /data/btremote/success.wav (из ding.mp3 владельца, пушится
-# вместе с ding.wav), играется СИНХРОННО с ретраем и логом: фоновый aplay
-# мог гибнуть молча (устройство занято в момент успеха) — «пульт подключился
-# без звука» (кейс 23.12, Спальня .113). Фоллбек: ding.wav → бип станции.
-killall aplay 2>/dev/null; sleep 0.2
+# вместе с ding.wav). v9.3.3: играем через play_s — чистка застрявших aplay
+# (kill -9: TERM против D-стейта ненадёжен) + СТОРОЖ 4с + wait. Синхронный
+# aplay на занятом pcm (зомби-аплей от ding(), BT-audio) висел НАВЕЧНО:
+# ни звука, ни «ГОТОВО»/DONE — юзер перезапускал поиск (кейс 23.12 .113
+# 19:35: лог обрывался на «УЗЕЛ»). Теперь в любом случае идём к «ГОТОВО».
+play_s() {
+  [ -s "$1" ] || return 9
+  for P in $(pidof aplay 2>/dev/null); do kill -9 $P 2>/dev/null; done
+  sleep 0.2
+  aplay -q "$1" >/dev/null 2>&1 &
+  AP=$!
+  ( sleep 4; kill -9 $AP 2>/dev/null ) >/dev/null 2>&1 &
+  wait $AP 2>/dev/null
+  return $?
+}
 SUC=/data/btremote/success.wav
 ding_ok=no
-if [ -s "$SUC" ]; then
-  aplay -q "$SUC" >/dev/null 2>&1 && ding_ok=ok
-  [ "$ding_ok" = no ] && { sleep 0.3; aplay -q "$SUC" >/dev/null 2>&1 && ding_ok=ok; }
-fi
+play_s "$SUC" && ding_ok=ok
+[ "$ding_ok" = ok ] || { sleep 0.3; play_s "$SUC" && ding_ok=ok; }
 if [ "$ding_ok" = no ]; then
-  ding && ding_ok=ok
-  [ "$ding_ok" = ok ] || {
-    BEEP=/data/opt/sounds/beep_long.wav
-    [ -s "$BEEP" ] || BEEP=/data/opt/sounds/beep.wav
-    [ -s "$BEEP" ] && { aplay -q "$BEEP" >/dev/null 2>&1 && ding_ok=ok; }
-  }
+  if play_s "$SND"; then ding_ok=ok
+  elif play_s /data/opt/sounds/beep_long.wav || play_s /data/opt/sounds/beep.wav; then ding_ok=ok
+  fi
 fi
 log "   success-ding: $ding_ok (success.wav → ding.wav → бип)"
 
