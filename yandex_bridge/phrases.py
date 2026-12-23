@@ -1773,18 +1773,7 @@ class PhraseServer:
                 f"<b>Cookies заданы</b> ({html_mod.escape(_cookie_names(raw))}) — "
                 "озвучка будет голосом настоящей Алисы"
             )
-        prefill = html_mod.escape(_login_from_cookies(raw))
         current = html_mod.escape(raw) if set_now else ""
-        vm_getter = getattr(provider, "voice_map_raw", None)
-        voice_map_raw = str(vm_getter() or "").strip() if callable(vm_getter) else ""
-        voice_map_show = (
-            html_mod.escape(voice_map_raw)
-            if voice_map_raw
-            else html_mod.escape(json.dumps(
-                {k: v for k, v in sorted(alice_say.VOICE_ROOM_MAP.items())},
-                ensure_ascii=False, indent=1,
-            ))
-        )
         inner = (
             "<fieldset><legend><b>Ключ из cookie Яндекса</b></legend>"
             f"<p>{status}</p>"
@@ -1798,42 +1787,6 @@ class PhraseServer:
             "очистите поле)</small>"
             "</form>"
             "</fieldset>"
-            "<fieldset><legend><b>Карта озвучки: комната → УДЯ-id станции</b></legend>"
-            "<p>Работает <b>автоматически</b> — встроенный дефолт по комнатам "
-            "владельца, руками вводить не нужно. Для кнопки «Что играет»: на "
-            "станции комнаты произносится список всех играющих плееров.</p>"
-            "<details><summary>Ручная правка карты (JSON) — обычно не нужна</summary>"
-            "<form method=post action=/voice_map_save>"
-            "<textarea name=voice_map rows=7 cols=90 "
-            "placeholder='JSON: {\"комната\": \"УДЯ-id станции\", …} — пусто = дефолт'>"
-            f"{voice_map_show}</textarea><br>"
-            "<button type=submit>Сохранить карту</button> "
-            "<small>(применяется сразу, рестарт не нужен; JSON, ключи — имена комнат)</small>"
-            "</form></details>"
-            "</fieldset>"
-            "<fieldset><legend><b>Вход по коду с телефона (временно не работает)</b></legend>"
-            "<details><summary>Показать форму входа по коду</summary>"
-            f"<p>{html_mod.escape(self.ya_flow.status_for_page())}</p>"
-            "<form method=post action=/ya_qr_start>"
-            f"Логин Яндекса: <input name=ya_qr_login value='{prefill}' size=18> "
-            "<button type=submit>Отправить запрос на телефон</button>"
-            "</form>"
-            "<form method=post action=/ya_qr_code>"
-            "Код с телефона: <input name=ya_qr_code size=14 "
-            "placeholder='например 477515' autocomplete=off> "
-            "<button type=submit>Войти</button>"
-            "</form>"
-            "<p><small><b>Метод отложен</b>: код с телефона проходит проверку, но "
-            "Яндекс отвечает «internal error» на финальном шаге (антифрод не "
-            "принимает запросы без браузера) — вход по коду в исследовании. "
-            "Пользуйтесь вставкой кук выше.</small></p>"
-            "</details>"
-            "</fieldset>"
-            "<fieldset><legend><b>Для чего это нужно</b></legend>"
-            "<p>Cookies аккаунта Яндекса позволяют клиенту говорить <b>голосом настоящей "
-            "Алисы</b>: текст отправляется в облачный сценарий УДЯ (yandex.ru/iot), и колонка "
-            "синтезирует его своим движком. Без cookies — автоматический фолбэк "
-            "на локальный синтезатор Piper.</p></fieldset>"
             "<fieldset><legend><b>Как получить ключ</b></legend>"
             "<p>На компьютере откройте <b>yandex.ru</b> в браузере, где залогинены в "
             "аккаунт Яндекса. Нажмите F12 → Application → Cookies → yandex.ru, "
@@ -1844,6 +1797,11 @@ class PhraseServer:
             "«имя=значение».</p>"
             "<p><small>Только Session_id+yandexuid недостаточно — Яндекс вернёт 403 "
             "на изменение сценариев, нужны все куки из списка.</small></p></fieldset>"
+            "<fieldset><legend><b>Для чего это нужно</b></legend>"
+            "<p>Cookies аккаунта Яндекса позволяют клиенту говорить <b>голосом настоящей "
+            "Алисы</b>: текст отправляется в облачный сценарий УДЯ (yandex.ru/iot), и колонка "
+            "синтезирует его своим движком. Без cookies — автоматический фолбэк "
+            "на локальный синтезатор Piper.</p></fieldset>"
             "<fieldset><legend><b>Безопасность</b></legend>"
             "<p>Строка cookies — это <b>полная сессия аккаунта</b> Яндекс. Храните её "
             "только на своём сервере. Отзыв доступа: сменить пароль или «Выйти на всех "
