@@ -3,3 +3,10 @@ __pycache__/
 *.bak*
 tmp/
 data/
+.venv/
+.pytest_cache/
+.idea/
+.env.token
+.~lock.*#
+ma_client.egg-info/
+uv.lock

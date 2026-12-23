@@ -595,6 +595,7 @@ class PhraseServer:
         app.router.add_get("/command_table", self._handle_command_table)
         app.router.add_get("/music", self._handle_music)
         app.router.add_get("/rooms.json", self._handle_rooms)
+        app.router.add_get("/status.json", self._handle_status_json)
         app.router.add_post("/music_ha_unpack", self._handle_music_ha_unpack)
         app.router.add_post("/music_ha_dashboard", self._handle_music_ha_dashboard)
         app.router.add_post("/music_mdns_wakeup", self._handle_music_mdns_wakeup)
@@ -1113,6 +1114,21 @@ class PhraseServer:
             for p in _all_players(self.ctx)
         } - {""})
         return web.json_response({"rooms": rooms, "players": players})
+
+    async def _handle_status_json(self, request: web.Request) -> web.Response:
+        """GET /status.json — легаси-лента для room_player() в скриптах станций
+        (commandslistener.sh резолвит плеер комнаты для локальных фраз
+        «Алиса, …»): [{"name": <плеер>, "room": <комната>}, …].
+        Роут отсутствовал, а скрипты его парсят — room_player всегда пуст."""
+        rooms_by_pid = self._bindings_by_pid()
+        data = []
+        for p in _all_players(self.ctx):
+            name = str(getattr(p, "name", "") or "").strip()
+            if not name or not getattr(p, "available", True):
+                continue
+            data.append({"name": name,
+                         "room": str(rooms_by_pid.get(str(p.player_id), ""))})
+        return web.json_response(data)
 
     async def _handle_music_ha_unpack(self, request: web.Request) -> web.Response:
         """POST /music_ha_unpack — шаг 1: код интеграции ma_music (tar.gz)
