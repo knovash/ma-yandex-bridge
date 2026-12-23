@@ -45,6 +45,11 @@ CONF=/data/opt/bt.conf
 CFGDIR=/opt/etc/bluetooth
 MAC="${1:-}"
 ROOM="${2:-}"   # v4: плеер не указываем — только комната (sa_client резолвит)
+# v9.1: защита от «комнаты в слоте MAC» (страница раньше звала
+# bt-connect.sh 'Гараж'): первый аргумент без вида MAC — это комната
+case "$MAC" in
+  *[!0-9A-Fa-f:]*) ROOM="${ROOM:-$MAC}"; MAC="" ;;
+esac
 # дефолты плеера/комнаты — из bt.conf (строка "default <player> <room>")
 if [ -f "$CONF" ]; then
   # ROOM-ONLY: default-строка = «default <room>»; понимаем и старый формат
