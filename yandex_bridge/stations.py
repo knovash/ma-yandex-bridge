@@ -1398,7 +1398,9 @@ def _station_row(n: int, st: dict) -> str:
             for mac_addr, nm in remotes.items()
         )
         remotes_html += f"<ul style='margin:4px 0 0 16px;padding:0'>{items}</ul>"
-        remotes_html += " " + _sbtn("", ip, "btconn", "подключить пульт")
+    # «подключить пульт» — ВСЕГДА при установленном BT (иначе с 0 пультами
+    # кнопку не видно и сопряжение недоступно со страницы; владелец 22.12)
+    remotes_html += " " + _sbtn("", ip, "btconn", "подключить пульт")
     bt_cell = remotes_html
     bt_conf = str(st.get("btConf") or "")
     if bt_conf:
