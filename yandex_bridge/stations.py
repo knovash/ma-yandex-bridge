@@ -1669,14 +1669,14 @@ def render_page(mgr: StationsManager, root: dict, out_text: str = "",
         ip_js = "".join(c for c in poll_ip if c.isdigit() or c == ".") or "0.0.0.0"
         poll_html = (
             f"<p class='muted' id='btpoll-hint'>идёт сопряжение пульта на "
-            f"{_esc(poll_ip)} — страница обновится сама по готовности (бип), "
-            "до 5 минут…</p><script>(function(){"
+            f"{_esc(poll_ip)} — поиск до 1 минуты, вся попытка до 3 минут; "
+            "страница обновится сама по готовности (бип)…</p><script>(function(){"
             f"var ip='{ip_js}',n=0,h=document.getElementById('btpoll-hint');"
             "var t=setInterval(function(){"
             "fetch(location.pathname+'?btpoll='+ip,{cache:'no-store'})"
             ".then(function(r){return r.text()})"
             ".then(function(s){s=s.trim();"
-            "if(s==='ok'||s==='fail'||++n>100){clearInterval(t);location.reload();}"
+            "if(s==='ok'||s==='fail'||++n>70){clearInterval(t);location.reload();}"
             "else if(h){h.textContent='идёт сопряжение пульта '+ip+'… ('+(n*3)+'с)';}})"
             ".catch(function(){});},3000);})();</script>"
         )

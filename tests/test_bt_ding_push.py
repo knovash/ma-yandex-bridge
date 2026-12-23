@@ -69,9 +69,29 @@ def test_btconn_room_is_second_arg() -> None:
     assert 'ROOM="${ROOM:-$MAC}"; MAC=""' in sh
 
 
+def test_btconnect_search_time_limits() -> None:
+    """v9.4 (владелец 24.12: «ограничить время поиска 1 минутой»): стена поиска
+    WAIT — по часам (кванты-итерации тянyt и 8-10с, счётчик n+=5 растягивал
+    «60с» до ~2 мин), весь прогон — глобальным сторожем RUN_MAX=180с: маркер
+    /tmp/btc-page.done появляется ВСЕГДА. Сторож не отравляет маркер нового
+    прогона (kill -0 $$) и обезврежен при найденном узле. Страница: текст про
+    1 минуту поиска, JS-поллинг ограничен тем же бюджетом (70×3с ≈ 210с)."""
+    sh = (BT / "bt-connect.sh").read_text(encoding="utf-8")
+    assert 'RUN_MAX="${BT_RUN_MAX:-180}"' in sh, "глобальный сторож прогона"
+    assert "kill -0 $$" in sh, "сторож не пишет fail в маркер нового прогона"
+    assert sh.index('kill -9 "$WDOG"') < sh.index('echo ok > "$DONE"'), (
+        "перед ok-маркером сторож обезврежен")
+    assert "T0=$(date +%s)" in sh and '[ "$EL" -ge "$WAIT" ] && break' in sh, (
+        "поиск ограничен по часам (wall clock), не по квантам n+=5")
+    src = (BRIDGE / "stations.py").read_text(encoding="utf-8")
+    assert "поиск до 1 минуты" in src, "честный текст на странице"
+    assert "++n>70" in src, "JS-поллинг ограничен бюджетом прогона (~210с)"
+
+
 if __name__ == "__main__":
     test_no_sounds_route_on_bridge()
     test_ding_pushed_by_service_files()
     test_btconnect_local_file_only()
     test_btconn_room_is_second_arg()
+    test_btconnect_search_time_limits()
     print("OK")
