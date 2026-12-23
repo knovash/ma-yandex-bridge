@@ -262,7 +262,12 @@ def script_status() -> str:
     """«Паспорт» станции: MAC/SERIAL/ROOM/адреса сервисов + установленность/живость.
 
     Ключи парсит apply_status(). ROOM — комната из whatplays.sh/commandslistener.sh
-    (её рулят лок.команды и BT-пульт станции).
+    (её рулят лок.команды и BT-пульт станции). BT_RUN v1.0.5: «работает» — если
+    жив либо btrcv, либо Entware-стек фичи (bluetoothd -n -E под супервизором
+    bt-listeners-start): «старт» обязан включать BT даже с нулём спаренных
+    пультов (владелец 23.12, btrcv нет, пока пульт не подключён). Вендорский
+    /usr/libexec/bluetooth/bluetoothd -E -d сигнатуру «-n -E» не матчит — после
+    «стоп» честный «остановлен».
     """
     return (
         "MAC=$(cat /sys/class/net/wlan0/address 2>/dev/null)\n"
@@ -283,7 +288,10 @@ def script_status() -> str:
         "echo \"AP_INST=$([ -f /etc/init.d/S99zairplay-lite1 ] || [ -d /data/opt/airplay ] && echo 1 || echo 0)\"\n"
         "echo \"AP_RUN=$(ps | grep -qE 'shairpo[r]t|avah[i]|nqpt[p]' && echo 1 || echo 0)\"\n"
         "echo \"BT_INST=$([ -x /data/opt/bin/btrcv ] && echo 1 || echo 0)\"\n"
-        "echo \"BT_RUN=$(ps | grep -q 'btrc[v]' && echo 1 || echo 0)\"\n"
+        "BT_RUN=0\n"
+        "ps | grep -q 'btrc[v]' && BT_RUN=1\n"
+        "ps | grep -q 'bluetoot[h]d -n -E' && BT_RUN=1\n"
+        "echo \"BT_RUN=$BT_RUN\"\n"
         "echo \"BT_REMOTES=$(grep -vcE '^#|^$|server|default' /data/opt/bt.conf 2>/dev/null || echo 0)\"\n"
         "echo \"BT_CONF=$(grep -vE '^#|^$' /data/opt/bt.conf 2>/dev/null | tr '\\n' '|')\"\n"
         "BONDS=$(for D in /opt/var/lib/bluetooth/*/; do for M in $(ls \"$D\" 2>/dev/null | grep -E ^[0-9A-F:]{17}$);"
@@ -985,11 +993,26 @@ class StationsManager:
         return res
 
     async def service(self, ip: str, service: str, on: bool) -> str:
-        """Вкл/выкл сервиса + свежий статус (как java serviceOn/Off)."""
+        """Вкл/выкл сервиса + свежий статус (как java serviceOn/Off).
+
+        bt + on: если файлов фичи на станции нет (после «удалить»), обычный
+        script_service зовёт отсутствующий bt-listeners-start.sh и ничего не
+        происходит. «Старт» обязан включать BT даже с нуля (владелец 23.12) —
+        сначала полная установка из репо (features_install_repo, в конце сама
+        запускает слушателей и применяет статус), иначе — обычный старт.
+        """
         root = self._root()
         st = find_by_ip(root["stations"], ip)
         if not st:
             return f"станция не найдена: {ip}"
+        if service == "bt" and on:
+            probe = await self.op_ssh(
+                ip,
+                "if [ -x /data/opt/bin/bt-listeners-start.sh ]; "
+                "then echo HAVE_BT_FILES; else echo MISS_BT_FILES; fi",
+            )
+            if "HAVE_BT_FILES" not in probe:
+                return await self.features_install_repo(ip, service)
         res = await self.op_ssh(ip, script_service(service, on) + "\n" + script_status())
         apply_status_sync(root, st, res, None)
         await self._save(root)
@@ -1415,6 +1438,11 @@ def _service_html(st: dict, key: str, title: str, installable: bool = False) -> 
     if not info.get("inst"):
         if installable:
             btn = _sbtn("", ip, f"inst:{key}", "установить")
+            if key == "bt":
+                # «старт» в не-установленном состоянии: фича обязана включаться
+                # кнопкой старт даже после «удалить» (владелец 23.12) —
+                # mgr.service() поднимет её переустановкой из репо (self-heal).
+                btn += " " + _sbtn("", ip, f"srv:{key}:on", "старт")
             return f"<span class='off'>{title}: не установлен</span> {btn}"
         return (
             f"<span class='off'>{title}: не установлен "
