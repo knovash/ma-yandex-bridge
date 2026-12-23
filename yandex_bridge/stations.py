@@ -377,6 +377,20 @@ def script_room_sync(room: str) -> str:
     )
 
 
+# Гашение BT-стека моста с возвратом ВЕНДОРСКОГО bluetoothd (v1.0.5): слушатели
+# обеих эпох + супервизоры (обёртки bt-listeners-start и while-цикл демона —
+# иначе Entware bluetoothd воскресает через 5с и дерётся с вендорским), затем
+# поднимаем /usr/libexec/bluetooth/bluetoothd -E -d (Алиса/bluealsa продолжает).
+_BT_STACK_KILL = (
+    "for p in $(ps | grep -E 'btke[y]s-(grab|listener)[.]sh|btrc[v]|"
+    "bt-listeners-st[a]rt|bluetooth[d] ' | awk '{print $1}');"
+    " do kill -9 $p 2>/dev/null; done; "
+    "killall -9 bluetoothd bluetoothctl tail 2>/dev/null; "
+    "setsid sh -c 'setsid /usr/libexec/bluetooth/bluetoothd -E -d </dev/null >/dev/null 2>&1 &'"
+    " >/dev/null 2>&1; echo 'вендор bluetoothd возвращён'"
+)
+
+
 def script_service(service: str, on: bool) -> str:
     """Вкл/выкл сервиса (только старт/стоп установленного): off = stop + kill +
     перенос init-скрипта в /data/opt/disabled (автостарт снят, rootfs RO);
@@ -393,12 +407,7 @@ def script_service(service: str, on: bool) -> str:
         )
     elif service == "bt":
         init = "S99btkeys"  # может не существовать — просто скрипт
-        extra_kill = (
-            "for p in $(ps | grep -E 'btke[y]s-grab|btrc[v]' | awk '{print $1}'); do kill -9 $p 2>/dev/null; done; "
-            "killall -9 bluetoothd bluetoothctl tail 2>/dev/null; "
-            "setsid sh -c 'setsid /usr/libexec/bluetooth/bluetoothd -E -d </dev/null >/dev/null 2>&1 &'"
-            " >/dev/null 2>&1; echo 'вендор bluetoothd возвращён'"
-        )
+        extra_kill = _BT_STACK_KILL
     else:
         init = "S97cmdlistener"
         extra_kill = (
@@ -408,7 +417,19 @@ def script_service(service: str, on: bool) -> str:
         )
     if on:
         if service == "bt":
-            return "sh /data/opt/bin/bt-listeners-start.sh 2>&1; sleep 2\n"
+            # v1.0.5: «стоп» уносил S99btkeys в disabled, а «старт» не
+            # возвращал — после стоп→старт стек не поднимался при ребуте.
+            return (
+                "D=/data/opt/disabled\n"
+                "if [ -f $D/S99btkeys ]; then\n"
+                "  mount -o remount,rw /\n"
+                "  cp $D/S99btkeys /etc/init.d/S99btkeys\n"
+                "  chmod 755 /etc/init.d/S99btkeys\n"
+                "  mount -o remount,ro /\n"
+                "  echo 'автостарт возвращён'\n"
+                "fi\n"
+                "sh /data/opt/bin/bt-listeners-start.sh 2>&1; sleep 2\n"
+            )
         return (
             "D=/data/opt/disabled\n"
             f"if [ -f $D/{init} ]; then\n"
@@ -443,7 +464,10 @@ def script_service(service: str, on: bool) -> str:
 def script_service_remove(service: str) -> str:
     """ПОЛНОЕ удаление фичи со станции: stop init + процессы + init-скрипты
     (/etc/init.d и /data/opt/disabled, rootfs RO) + файлы фичи. Бинари-хелперы
-    alice_ipc_mon/tcpcat у wp оставляем — без скриптов ничего не делают."""
+    alice_ipc_mon/tcpcat у wp оставляем — без скриптов ничего не делают.
+    v1.0.5: ветка bt (раньше «удалить» у BT-пульта попадала в else и сносила
+    лок.команды). bt.conf тоже удаляется: uniq-строки восстановит синк v5
+    bt-listeners-start из бондов при переустановке."""
     service = service or "wp"
     if service == "sq":
         init = "S98squeeze"
@@ -456,6 +480,14 @@ def script_service_remove(service: str) -> str:
             "killall avahi-daemon 2>/dev/null; killall avahi 2>/dev/null"
         )
         rm_files = "rm -rf /data/opt/airplay"
+    elif service == "bt":
+        init = "S99btkeys"
+        extra_kill = _BT_STACK_KILL
+        rm_files = (
+            "rm -f /data/opt/bin/btrcv /data/opt/bin/bt-listeners-start.sh "
+            "/data/opt/bin/bt-connect.sh /data/opt/bin/btkeys-grab.sh "
+            "/data/opt/bt.conf"
+        )
     else:
         init = "S97cmdlistener"
         extra_kill = (
@@ -528,6 +560,9 @@ SERVICE_FILES: dict[str, tuple[tuple[str, str, bool], ...]] = {
         ("bt-listeners-start.sh", "/data/opt/bin/bt-listeners-start.sh", True),
         ("bt-connect.sh", "/data/opt/bin/bt-connect.sh", True),
         ("btkeys-grab.sh", "/data/opt/bin/btkeys-grab.sh", True),
+        # v9: ding bt-connect — пушится станциям (локальный /data/btremote/),
+        # никакого скачивания с моста; mp3 станция не играет → wav в репо
+        ("sounds/ding.wav", "/data/btremote/ding.wav", False),
         ("S99btkeys", "/etc/init.d/S99btkeys", True),
     ),
     "sq": (
@@ -909,8 +944,23 @@ class StationsManager:
         return await ssh_run_bytes(ip, port, root["sshPassword"], script)
 
     async def bt_connect(self, ip: str) -> str:
-        """bt-connect.sh на станции (автопоиск + подключение пульта, фон)."""
-        return await self.op_ssh(ip, BT_CONNECT_CMD)
+        """bt-connect.sh на станции (автопоиск + подключение пульта, фон).
+
+        v1.0.5: комнату СТАНЦИИ передаём вторым аргументом ($2=room) — раньше
+        скрипт брал комнату из default-строки bt.conf, и протухший default
+        (кейс .132: default «Гостиная» при станции в «Гараж») отправлял
+        новый пульт рулить чужой комнатой (Гостиная → HomePod1 вместо
+        Гараж → JBL white). Одинарные кавычки из комнаты вычищаем — room
+        вклеивается внутрь одинарных кавычек setsid sh -c '...'."""
+        root = self._root()
+        st = find_by_ip(root["stations"], ip)
+        room = str((st or {}).get("room") or "").strip().replace("'", "")
+        cmd = BT_CONNECT_CMD
+        if room:
+            cmd = cmd.replace(
+                "/data/opt/bin/bt-connect.sh ",
+                f"/data/opt/bin/bt-connect.sh '{room}' ", 1)
+        return await self.op_ssh(ip, cmd)
 
     async def bt_remove(self, ip: str, mac: str) -> str:
         """Отвязать пульт + свежий статус (как java btRemove)."""
@@ -1524,9 +1574,11 @@ def commands_html() -> str:
 
 
 def render_page(mgr: StationsManager, root: dict, out_text: str = "",
-                banner: str = "") -> str:
+                banner: str = "", poll_ip: str = "") -> str:
     """Контент вкладки «root Ястанции» (каркас с закладками строит
-    phrases._page_shell). Обновление — только по кнопке, автораундов нет."""
+    phrases._page_shell). Обновление — только по кнопке, автораундов нет;
+    после «подключить пульт» (poll_ip задан) страница сама допрашивает
+    GET ?btpoll=<ip> и перезагружается по готовности (порт java btpoll)."""
     ssh_state = (
         "<span class='ok'>asyncssh на месте</span>"
         if SSH_OK
@@ -1572,6 +1624,23 @@ def render_page(mgr: StationsManager, root: dict, out_text: str = "",
         if mgr.last_round_at
         else "ещё не обновлялось — жми «обновить всё»"
     )
+    poll_html = ""
+    if poll_ip:
+        # в JS попадают только цифры и точки из ip (форма могла прислать мусор)
+        ip_js = "".join(c for c in poll_ip if c.isdigit() or c == ".") or "0.0.0.0"
+        poll_html = (
+            f"<p class='muted' id='btpoll-hint'>идёт сопряжение пульта на "
+            f"{_esc(poll_ip)} — страница обновится сама по готовности (бип), "
+            "до 5 минут…</p><script>(function(){"
+            f"var ip='{ip_js}',n=0,h=document.getElementById('btpoll-hint');"
+            "var t=setInterval(function(){"
+            "fetch(location.pathname+'?btpoll='+ip,{cache:'no-store'})"
+            ".then(function(r){return r.text()})"
+            ".then(function(s){s=s.trim();"
+            "if(s==='ok'||s==='fail'||++n>100){clearInterval(t);location.reload();}"
+            "else if(h){h.textContent='идёт сопряжение пульта '+ip+'… ('+(n*3)+'с)';}})"
+            ".catch(function(){});},3000);})();</script>"
+        )
     return (
         f"<style>{PAGE_INNER_STYLE}</style>"
         f"<p><b>root Ястанции</b> · {upd_line}. {ssh_state}.<br>"
@@ -1579,6 +1648,7 @@ def render_page(mgr: StationsManager, root: dict, out_text: str = "",
         "(автораундов нет): опрос станции (mac/sn/room/фичи/пульты) + полный репойнт "
         "на адрес этого сервера с рестартом сервисов; имена/комнаты — из УДЯ по "
         "серийнику; при переезде колонки в другую комнату — синк комнаты.</small></p>"
+        + poll_html
         + commands_html()
         + "<table class='st'>"
         "<tr><th>#</th><th>Станция</th><th>squeezelite</th>"
