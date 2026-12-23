@@ -1430,7 +1430,8 @@ class PhraseServer:
     async def _handle_stations(self, request: web.Request) -> web.Response:
         """GET/POST /stations — «root Ястанции» (порт PageStations sa_client).
 
-        GET — страница (таблица станций, скан, пароль ssh). POST — операции
+        GET — страница (таблица станций, скан, пароль ssh) + ?btpoll=<ip>
+        (маркер сопряжения пульта). POST — операции
         кнопок (обновить/перенастроить/сервисы/пульты/скан/добавить/пароль):
         форма несёт op=…, ip=…, при ошибке ssh текст попадает в <pre> страницы.
         """
@@ -1439,6 +1440,21 @@ class PhraseServer:
             return web.Response(status=503, text="phrase server остановлен")
         root = stations_mod.parse_stations_root(self.ctx.provider.stations_raw())
         password = str(root.get("sshPassword") or "")
+        # GET ?btpoll=<ip> — bt-connect.sh пишет /tmp/btc-page.done
+        # («ok»/«fail»), пусто = ещё идёт: страница после «подключить пульт»
+        # допрашивает её и обновляется сама (порт java btpoll)
+        btpoll_ip = str(request.query.get("btpoll") or "").strip()
+        if btpoll_ip:
+            try:
+                marker = (
+                    await mgr.op_ssh(
+                        btpoll_ip, "cat /tmp/btc-page.done 2>/dev/null")
+                ).strip()
+            except Exception as exc:  # noqa: BLE001 — поллинг не ломает страницу
+                LOGGER.debug("btpoll %s failed: %s", btpoll_ip, exc)
+                marker = ""
+            return web.Response(text=marker, content_type="text/plain")
+        page_poll = ""
         out_text = ""
         if request.method == "POST":
             form = await request.post()
@@ -1447,6 +1463,8 @@ class PhraseServer:
             # адрес моста из запроса пользователя (репойнт станций должен
             # идти на тот же адрес, по которому он сам открывает мост)
             mgr.last_request_host = str(request.host or "").split(":")[0]
+            if op == "btconn":
+                page_poll = ip
             try:
                 out_text = await self._stations_op(
                     mgr, op, ip, form,
@@ -1460,7 +1478,8 @@ class PhraseServer:
             text=_page_shell(
                 "/stations",
                 "root Ястанции",
-                stations_mod.render_page(mgr, root, out_text, banner=banner),
+                stations_mod.render_page(
+                    mgr, root, out_text, banner=banner, poll_ip=page_poll),
             ),
             content_type="text/html",
         )

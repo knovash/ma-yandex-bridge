@@ -1,0 +1,57 @@
+"""Тесты ding bt-connect v9: HTTP-роута /sounds на мосте НЕТ (случайный из
+v8 убран — мост файлы станциям не раздаёт), ding.wav доставляется пуш-
+механизмом станции (SERVICE_FILES bt → /data/btremote/ding.wav), а
+bt-connect.sh играет ТОЛЬКО локальный файл — никакого wget/SAC.
+Запуск: python3 tests/test_bt_ding_push.py  (или pytest)
+"""
+
+from __future__ import annotations
+
+import sys
+from pathlib import Path
+
+BASE = Path(__file__).resolve().parent.parent
+BRIDGE = BASE / "yandex_bridge"
+sys.path.insert(0, str(BRIDGE))  # standalone-загрузка stations (как в test_piper)
+
+import stations  # noqa: E402
+
+BT = stations.STATION_FEATURE_DIR / "bt"
+
+
+def test_no_sounds_route_on_bridge() -> None:
+    """Случайный роут /sounds из v8 убран: phrases.py не раздаёт звуки."""
+    src = (BRIDGE / "phrases.py").read_text(encoding="utf-8")
+    assert "_handle_sound" not in src
+    assert "/sounds/" not in src
+
+
+def test_ding_pushed_by_service_files() -> None:
+    """ding.wav в репо (RIFF) и в манифесте bt: пуш на /data/btremote/ding.wav,
+    не-exec; комплект файлов фичи полный (кнопка «установить» доступна)."""
+    wav = BT / "sounds" / "ding.wav"
+    assert wav.is_file() and wav.read_bytes()[:4] == b"RIFF"
+    assert ("sounds/ding.wav", "/data/btremote/ding.wav", False) \
+        in stations.SERVICE_FILES["bt"]
+    assert stations.service_files_available("bt")
+
+
+def test_btconnect_local_file_only() -> None:
+    """bt-connect v9: ding() играет только локальный /data/btremote/ding.wav —
+    скачивания с моста нет (ни wget, ни SAC-строк, ни /sounds-ссылок)."""
+    src = (BT / "bt-connect.sh").read_text(encoding="utf-8")
+    assert "SND=/data/btremote/ding.wav" in src
+    assert "wget" not in src, "HTTP-скачивание убрано"
+    assert "SAC=" not in src, "адрес моста в bt-connect не нужен"
+    assert "/sounds/ding.wav" not in src, "ссылки на мост в ding() нет"
+    # фоллбек-бипы станции остаются легитимными (/data/opt/sounds/beep*.wav)
+    body = src.split("ding(){", 1)[1].split("\n}", 1)[0]
+    assert '[ -s "$SND" ] || return 1' in body, "нет файла → фоллбек на бип"
+    assert "aplay" in body, "играет локальный aplay"
+
+
+if __name__ == "__main__":
+    test_no_sounds_route_on_bridge()
+    test_ding_pushed_by_service_files()
+    test_btconnect_local_file_only()
+    print("OK")

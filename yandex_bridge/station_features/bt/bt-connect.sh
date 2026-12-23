@@ -1,5 +1,5 @@
 #!/bin/sh
-# bt-connect.sh (v7) — подключение BT-пульта к Лайту.
+# bt-connect.sh (v9) — подключение BT-пульта к Лайту.
 # Использование:
 #   bt-connect.sh                — АВТООПРЕДЕЛЕНИЕ: подключит пульт, который сейчас
 #                                  в режиме паринга (мигает LED); BT_WAIT=120 $0 — дольше
@@ -23,6 +23,11 @@
 #     bt.conf. Маркер /tmp/btc-page.done («ok»/«fail»): по нему страница /stations
 #     (GET ?btpoll=ip) ловит момент бипа и обновляется сама; стирается в начале
 #     каждого запуска.
+# v9: ЗВУК ding (23.12): при старте КАЖДОЙ попытки поиска (каждый 5-сек скан —
+#     слышно, что окно паринга активно) и при успехе (вместо длинного бипа).
+#     mp3 станция не играет (только aplay/wav) → ding.wav кладётся в
+#     /data/btremote/ding.wav ПУШЕМ станции (stations.py, установка BT-фичи);
+#     файла нет — старые бипы (beep_long/beep.wav) как раньше.
 # v4: НЕ убивает чужие tail; whitelist ядра после trust; дедуп супервизоров.
 # Пульты владельца (MAC):
 #   G20S PRO   69:98:98:23:A7:1D   паринг: OK+Return 3-5с
@@ -51,13 +56,25 @@ WAIT="${BT_WAIT:-60}"
 SCAN=/tmp/bt-scan.out
 DONE=/tmp/btc-page.done
 rm -f "$DONE"
-KNOWN="69:98:98:23:A7:1D 54:03:84:E2:39:1F 44:28:A3:9B:EA:B2 C4:2E:C3:E1:F9:C4"
+# v9: звук ding — ТОЛЬКО локальный /data/btremote/ding.wav, доставленный
+# пуш-механизмом станции (stations.py пушит его вместе с файлами BT-фичи из
+# репо). Никакого скачивания с моста здесь нет и не нужно.
+SND=/data/btremote/ding.wav
+KNOWN="69:98:98:23:A7:1D 54:03:84:E2:39:1F 44:28:A3:9B:EA:B2 C4:2E:C3:E1:F9:C4 DD:47:C4:A4:60:78"
 log(){ echo "[$(date +%H:%M:%S)] $*"; }
 clean(){ sed 's/\x1b\[[0-9;]*m//g' "$SCAN" 2>/dev/null; }
 findnode(){
   awk -v u="Uniq=$UNIQ" 'BEGIN{RS=""} $0 ~ u {n=split($0,L,"\n"); for(i=1;i<=n;i++) if(L[i] ~ /Handlers=/){m=split(L[i],H," "); for(j=1;j<=m;j++) if(H[j] ~ /^event/){print H[j]; exit}}}' /proc/bus/input/devices
 }
 killpat(){ for p in $(ps | grep -E "$1" | awk '{print $1}'); do kill -9 $p 2>/dev/null; done; }
+# v9: ding — локальный /data/btremote/ding.wav (доставлен пушем BT-фичи),
+# aplay в фоне; играющий aplay не плодим (как beep() в btkeys-grab).
+# 0 = звук есть/сыграет, 1 = фоллбек на бип.
+ding(){
+  [ -s "$SND" ] || return 1
+  pidof aplay >/dev/null 2>&1 || aplay -q "$SND" >/dev/null 2>&1 &
+  return 0
+}
 
 # --- 0a: конфиги BlueZ до эталона (БЕЗ них BLE HID-пары падают) ---
 CFGFIX=0
@@ -91,6 +108,7 @@ rm -f $SCAN
 FOUND=""
 n=0
 while [ $n -lt "$WAIT" ]; do
+  ding   # v9: звук начала КАЖДОЙ попытки поиска (слышно, что окно активно)
   $BCTL --timeout 5 scan on > $SCAN 2>&1
   if [ -n "$MAC" ]; then
     clean | grep -q "$MAC" && { FOUND="$MAC"; break; }
@@ -153,6 +171,7 @@ else
     $BCTL remove "$MAC" >/dev/null 2>&1
     rm -rf "/data/opt/bluetooth/$ADAPTER/$MAC" 2>/dev/null
     sleep 1
+    ding   # v9: ретрай-скан — тоже попытка поиска
     $BCTL --timeout 5 scan on > $SCAN 2>&1
     clean | grep -q "$MAC" || log "   (пульт пропал из скана — зажмите комбо заново)"
     sleep 1
@@ -190,11 +209,16 @@ done
 [ -n "$NODE" ] || { log "узел не появился (лог демона: /tmp/bt-connect.log, /tmp/bt-boot.log)"; echo fail > "$DONE"; exit 3; }
 log "   УЗЕЛ: /dev/input/$NODE"
 
-# один ДЛИННЫЙ бип — пульт подключён (и новый, и уже спаренный)
-# (было: 3×короткий beep.wav; v7: beep_long.wav из sa_client /sounds/beep_long.mp3)
-BEEP=/data/opt/sounds/beep_long.wav
-[ -s "$BEEP" ] || BEEP=/data/opt/sounds/beep.wav
-[ -s "$BEEP" ] && aplay -q "$BEEP" >/dev/null 2>&1
+# один ding — пульт подключён (и новый, и уже спаренный); v9: ding.wav
+# (локальный /data/btremote/ding.wav) вместо длинного бипа. Гасим возможный
+# ещё играющий ding поиска: aplay без dmix, второй поток устройство не возьмёт.
+# Файла нет (не запушен) — старый бип как раньше.
+killall aplay 2>/dev/null; sleep 0.2
+ding || {
+  BEEP=/data/opt/sounds/beep_long.wav
+  [ -s "$BEEP" ] || BEEP=/data/opt/sounds/beep.wav
+  [ -s "$BEEP" ] && aplay -q "$BEEP" >/dev/null 2>&1
+}
 
 log "5. бонд -> вендор-хранилище"
 [ "$BONDED" = "1" ] || cp -r "/data/opt/bluetooth/$ADAPTER/$MAC" "/data/bluez_data/lib/bluetooth/$ADAPTER/" 2>/dev/null

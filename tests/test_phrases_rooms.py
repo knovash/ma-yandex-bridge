@@ -253,14 +253,17 @@ class _FakeCtx:
 
 class _FakeRequest:
     """request.post() → dict (для POST /rooms); request.method для роутов
-    GET/POST (btremote/volstep в bridge-версии phrases.py)."""
+    GET/POST (btremote/volstep в bridge-версии phrases.py); request.query —
+    GET-параметры (?btpoll=…)."""
 
     host = "192.168.1.112:8123"  # для server_ip (репойнт станций)
 
     def __init__(self, form: dict[str, str] | None = None,
-                 method: str = "GET") -> None:
+                 method: str = "GET",
+                 query: dict[str, str] | None = None) -> None:
         self._form = form or {}
         self.method = method
+        self.query = dict(query or {})
 
     async def post(self) -> dict[str, str]:
         return dict(self._form)
@@ -1334,6 +1337,142 @@ def test_stations_op_inst_dispatch() -> None:
     assert calls == [("192.168.1.117", "wp")], (
         "op inst:<service> диспетчерится в features_install_repo(ip, service)"
     )
+
+
+def test_stations_service_remove_bt_branch() -> None:
+    """«удалить» у BT-пульта удаляет ИМЕННО BT: init S99btkeys, btrcv/bt-*.sh,
+    bt.conf + возврат вендорского bluetoothd. Раньше ветки bt в
+    script_service_remove не было — фоллбек на else сносил лок.команды (wp)."""
+    stations = _stations_module()
+    s = stations.script_service_remove("bt")
+    assert "S99btkeys" in s and "/data/opt/bin/btrcv" in s
+    for f in ("bt-listeners-start.sh", "bt-connect.sh", "btkeys-grab.sh",
+              "/data/opt/bt.conf"):
+        assert f in s, f"удаление bt должно трогать {f}"
+    assert "вендор bluetoothd возвращён" in s
+    assert "S97cmdlistener" not in s and "commandslistener" not in s, (
+        "bt-ветка не должна сносить лок.команды"
+    )
+    w = stations.script_service_remove("wp")
+    assert "S97cmdlistener" in w and "commandslistener.sh" in w, "wp не сломан"
+
+
+def test_stations_service_bt_on_restores_autostart() -> None:
+    """«старт» BT возвращает S99btkeys из /data/opt/disabled (после «стоп»
+    автозапуск снимался и не восстанавливался — стек не поднимался при
+    ребуте станции) и поднимает слушателей; «стоп» гасит и супервизоры
+    демона (иначе Entware bluetoothd воскресает через 5с)."""
+    stations = _stations_module()
+    on = stations.script_service("bt", True)
+    assert "/data/opt/disabled" in on and "/etc/init.d/S99btkeys" in on
+    assert "bt-listeners-start.sh" in on
+    off = stations.script_service("bt", False)
+    assert "S99btkeys" in off and "вендор bluetoothd возвращён" in off
+    assert "bt-listeners-st[a]rt" in off, "супервизоры bt-listeners гасятся"
+    assert "bluetooth[d] " in off, "while-цикл Entware bluetoothd гасится"
+
+
+def test_stations_btpoll_get_marker() -> None:
+    """GET /stations?btpoll=<ip> → текст маркера /tmp/btc-page.done станции
+    («ok»/«fail»; пусто, пока сопряжение идёт) — страница обновится сама."""
+    provider = _FakeProviderForPages()
+    asked: list[tuple[str, str]] = []
+
+    async def fake_op_ssh(ip: str, script: str) -> str:
+        asked.append((ip, script))
+        return "ok\n"
+
+    mgr = types.SimpleNamespace(
+        last_round_at="", last_scan_at="", last_scan_rows=[],
+        op_ssh=fake_op_ssh,
+    )
+    srv = _server(_FakeCtx(provider=provider, players=[]))
+    srv.stations_mgr = mgr
+
+    class _Prov(_FakeProviderForPages):
+        def stations_raw(self) -> str:
+            return json.dumps({"stations": [], "sshPassword": "1234"})
+
+    srv.ctx.provider = _Prov()
+    resp = asyncio.run(srv._handle_stations(_FakeRequest(
+        query={"btpoll": "192.168.1.113"}, method="GET")))
+    assert resp.text.strip() == "ok"
+    assert asked and asked[0][0] == "192.168.1.113"
+    assert "btc-page.done" in asked[0][1]
+
+
+def test_stations_page_poll_after_btconn() -> None:
+    """После op=btconn страница содержит JS-поллинг ?btpoll=<ip> (обновится
+    сама по готовности); без btconn поллинга на странице нет."""
+    provider = _FakeProviderForPages()
+
+    async def fake_bt_connect(ip: str) -> str:
+        return f"сопряжение на {ip} запущено"
+
+    mgr = types.SimpleNamespace(
+        last_round_at="", last_scan_at="", last_scan_rows=[],
+        bt_connect=fake_bt_connect,
+    )
+    srv = _server(_FakeCtx(provider=provider, players=[]))
+    srv.stations_mgr = mgr
+
+    class _Prov(_FakeProviderForPages):
+        def stations_raw(self) -> str:
+            return json.dumps({"stations": [], "sshPassword": "1234"})
+
+    srv.ctx.provider = _Prov()
+    page = asyncio.run(srv._handle_stations(_FakeRequest(
+        {"op": "btconn", "ip": "192.168.1.113"}, method="POST"))).text
+    assert "var ip='192.168.1.113'" in page, "JS-поллинг с адресом станции"
+    assert "?btpoll=" in page and "btpoll-hint" in page
+    page2 = asyncio.run(srv._handle_stations(_FakeRequest(method="GET"))).text
+    assert "btpoll-hint" not in page2
+
+
+def test_bt_connect_passes_station_room() -> None:
+    """bt_connect передаёт комнату СТАНЦИИ в bt-connect.sh ($2=room) — иначе
+    скрипт берёт комнату из протухшего default bt.conf (кейс .132: default
+    «Гостиная» при станции в «Гараж» → новый пульт рулил Гостиной/HomePod1,
+    а не Гаражом/JBL white). Станция без комнаты в таблице — аргумент не
+    добавляется (скрипт, как и раньше, берёт default из bt.conf)."""
+    stations = _stations_module()
+
+    class _Prov:
+        def __init__(self) -> None:
+            self.raw = json.dumps({"stations": [
+                dict(stations.EMPTY_STATION, ip="192.168.1.132", room="Гараж"),
+                dict(stations.EMPTY_STATION, ip="192.168.1.999", room=""),
+            ], "sshPassword": "1234"})
+
+        def stations_raw(self) -> str:
+            return self.raw
+
+        async def set_stations_root(self, raw: str) -> None:
+            self.raw = raw
+
+        def get_config_value(self, key: str) -> str:
+            return ""
+
+    provider = _Prov()
+    ctx = types.SimpleNamespace(provider=provider, rooms={}, mass=None)
+    stations.set_context(ctx)
+    mgr = stations.StationsManager(ctx)
+    seen: list[str] = []
+
+    async def fake_ssh_run(ip, port, password, script, timeout=35):
+        seen.append(script)
+        return "ЗАПУЩЕНО"
+
+    orig = stations.ssh_run
+    stations.ssh_run = fake_ssh_run
+    try:
+        asyncio.run(mgr.bt_connect("192.168.1.132"))
+        asyncio.run(mgr.bt_connect("192.168.1.999"))
+    finally:
+        stations.ssh_run = orig
+    assert "bt-connect.sh 'Гараж' " in seen[0], "комната станции — вторым аргументом ($2=room)"
+    assert "bt-connect.sh 'Гараж' " not in seen[1] \
+        and "bt-connect.sh </dev/null" in seen[1], "без комнаты — прежний вызов"
 
 
 # --- btPlayer (рулит плеером) / add_station ---------------------------------

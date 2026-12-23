@@ -26,7 +26,7 @@
 # v3: адрес из bt.conf; ошибки /cmd в логе + двойной бип после 3 подряд;
 #     бип не плодит aplay; трим лога; heartbeat /tmp/bt.status.<uniq>.
 CONF=/data/opt/bt.conf
-SAC=http://192.168.1.112:8888
+SAC=http://192.168.1.131:8888
 SRV=$(grep -E '^server ' "$CONF" 2>/dev/null | head -1 | awk '{print $2}')
 case "$SRV" in
   http://*) SAC="$SRV" ;;
