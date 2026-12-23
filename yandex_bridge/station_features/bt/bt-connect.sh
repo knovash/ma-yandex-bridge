@@ -143,7 +143,11 @@ if [ -z "$MAC" ] && [ -n "$BONDS" ]; then
   CB=$!
   ( sleep 6; kill -9 $CB 2>/dev/null ) >/dev/null 2>&1 &
 fi
-if [ -n "$MAC" ] && $BCTL info "$MAC" 2>/dev/null | sed 's/\x1b\[[0-9;]*m//g' | grep -q 'Connected: yes'; then
+# v9.3.6: быстрый путь только при РЕАЛЬНОМ runtime-состоянии (Connected+Paired):
+# после kill -9 висящих прогонов случался рассинхрон «файл бонда жив — runtime
+# Paired: no»: линк без ключей HOG не поднимает, узла нет → нужен PAIR заново
+INFO0=$($BCTL info "$MAC" 2>/dev/null | sed 's/\x1b\[[0-9;]*m//g')
+if [ -n "$MAC" ] && printf '%s\n' "$INFO0" | grep -q 'Connected: yes' && printf '%s\n' "$INFO0" | grep -q 'Paired: yes'; then
   ADAPTER="$ADAPTER0"
   NAME=$(grep '^Name=' "/data/opt/bluetooth/$ADAPTER/$MAC/info" 2>/dev/null | cut -d= -f2)
   log "0b. пульт уже подключён к станции: ${NAME:-пульт} ($MAC) — pair/поиск пропускаю, сразу success"
@@ -213,6 +217,15 @@ log "   НАЙДЕН: ${NAME:-новый пульт} ($MAC)"
 
 BONDED=0
 [ -d "/data/opt/bluetooth/$ADAPTER/$MAC" ] && BONDED=1
+# v9.3.6: верим RUNTIME bluez, а не только файлу /data/opt: kill -9 висящих
+# прогонов оставлял рассинхрон «файл жив — Paired: no»: pair-пропуск давал
+# линк без ключей — HOG не поднимался, узла нет (19:57-58 .113). Ведём через
+# PAIR: для bonded-пульта мгновенно, фоллбек remove+pair лечит рассинхрон.
+RT_INFO=$($BCTL info "$MAC" 2>/dev/null | sed 's/\x1b\[[0-9;]*m//g')
+if [ "$BONDED" = "1" ] && ! printf '%s\n' "$RT_INFO" | grep -q 'Paired: yes'; then
+  log "   runtime-бонд потерян (Paired: no при живом файле бонда) — веду через PAIR"
+  BONDED=0
+fi
 if [ "$BONDED" = "1" ]; then
   log "2. уже спарен — pair пропускаю"
   PAIRED=1
