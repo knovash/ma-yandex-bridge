@@ -60,6 +60,7 @@ KEYMAP = {
 DIGITS = {c: c - 1 for c in range(2, 12)}      # клавиши 1..9,0 → канал 1..10
 SEARCH_CODES = {408, 418, 217, 582}            # Search → «что играет»
 REMOTE_HINTS = ("remote", "keyboard", "g20", "bpr2", "atv", "пульт")
+EXCLUDE_HINTS = ("at translated set",)         # встроенная клавиатура ноутбука (atkbd)
 
 _enabled = False
 stop_evt = threading.Event()
@@ -180,28 +181,35 @@ def handle_key(code: int) -> None:
 
 
 def ev_devices() -> list[tuple[str, str]]:
-    """Только BT-HID event-устройства (sysfs содержит /bluetooth/) или имя с
-    ключевыми словами пульта. ВАЖНО: без fallback на все устройства — на хосте
-    живут чужие демоны (btremote.service читает event0 adc-keys бокса),
-    отбирать у них события (EVIOCGRAB) нельзя."""
-    hits = []
-    for ev in sorted(glob.glob("/dev/input/event*")):
+    """BT-HID event-устройства: идём через sysfs-симлинки /sys/class/input/eventX
+    (на обычных системах /dev/input/eventN — нода без симлинка, имя из sysfs не
+    прочитать — баг 22.12: ev_devices возвращал [] и watcher «не видел» пульт).
+    Фильтр: BT-HID (sysfs путь содержит /bluetooth/) или имя с ключевыми
+    словами пульта. Встроенную клавиатуру ноутбука (AT Translated Set 2) и
+    чужие демоны (btremote.service — event0 adc-keys) не трогаем."""
+    out: list[tuple[str, str]] = []
+    for ev_link in sorted(glob.glob("/sys/class/input/event*")):
         try:
-            inp = os.path.dirname(os.path.realpath(ev))
-            path = os.path.realpath(inp)
+            inp = os.path.dirname(os.path.realpath(ev_link))
             name = ""
             try:
                 name = open(os.path.join(inp, "name"), encoding="utf-8",
                             errors="replace").read().strip()
             except OSError:
                 pass
-            if "/bluetooth/" in path + "/":
-                hits.append((ev, name or ev))
-            elif any(k in name.lower() for k in REMOTE_HINTS):
-                hits.append((ev, name or ev))
+            path = os.path.realpath(inp)
+            name_low = name.lower()
+            excluded = any(k in name_low for k in EXCLUDE_HINTS)
+            hit = (not excluded) and (
+                "/bluetooth/" in path + "/"
+                or any(k in name_low for k in REMOTE_HINTS))
+            if not hit:
+                continue
+            dev_node = "/dev/input/" + os.path.basename(ev_link)
+            out.append((dev_node, name or dev_node))
         except OSError:
             continue
-    return hits
+    return out
 
 
 def grab_and_read() -> None:
@@ -251,8 +259,10 @@ def watcher_loop() -> None:
     while not stop_evt.is_set() and _enabled:
         grab_and_read()
         if _enabled and not stop_evt.is_set():
-            log("устройства пропали — повтор через 5с")
-            time.sleep(5)
+            # BPR2S «normally connectable»: при нажатии кнопки пульт сам
+            # переподключается — переподхват событий быстрый (2с)
+            log("устройства пропали — повтор через 2с")
+            time.sleep(2)
     log("watcher стоп")
 
 
