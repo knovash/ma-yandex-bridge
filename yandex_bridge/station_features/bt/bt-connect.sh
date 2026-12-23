@@ -68,6 +68,9 @@ rm -f "$DONE"
 # отыгрывался МОЛЧА, а следующий прогон снова натыкался на него. Снимаем
 # всех aplay (kill -9; killall-TERM ненадёжен), музыка станции не через aplay.
 for P in $(pidof aplay 2>/dev/null); do kill -9 $P 2>/dev/null; done
+# v9.3.4: висящий bluetoothctl от прошлого прогона (connect БЕЗ timeout может
+# висеть вечно — 19:22 и 19:46 .113) — новый прогон обязан его снять
+killall -9 bluetoothctl 2>/dev/null
 # v9: звук ding — ТОЛЬКО локальный /data/btremote/ding.wav, доставленный
 # пуш-механизмом станции (stations.py пушит его вместе с файлами BT-фичи из
 # репо). Никакого скачивания с моста здесь нет и не нужно.
@@ -218,7 +221,7 @@ else
   try=0
   while [ $try -lt 3 ]; do
     try=$((try+1))
-    OUT=$($BCTL --agent NoInputNoOutput pair "$MAC" 2>&1 | sed 's/\x1b\[[0-9;]*m//g' | grep -vE '^[[:space:]]*$')
+    OUT=$($BCTL --timeout 8 --agent NoInputNoOutput pair "$MAC" 2>&1 | sed 's/\x1b\[[0-9;]*m//g' | grep -vE '^[[:space:]]*$')
     [ -n "$OUT" ] && echo "[$(date +%H:%M:%S)] try$try $(echo "$OUT" | tail -2 | tr '\n' ' ')" >> /tmp/bt-pair.log
     k=0
     while [ $k -lt 12 ]; do
@@ -261,7 +264,9 @@ fi
 log "4. CONNECT-цикл до event-узла (жать кнопки!)"
 i=0; NODE=""
 while [ $i -lt 12 ]; do
-  $BCTL --agent NoInputNoOutput connect "$MAC" >/dev/null 2>&1
+  # v9.3.4: --timeout 3 ОБЯЗАТЕЛЕН: connect без него висит вечно, когда пульт
+  # уснул между «НАЙДЕН» и connect (19:46 .113: лог молчал после «CONNECT-цикл»)
+  $BCTL --timeout 3 --agent NoInputNoOutput connect "$MAC" >/dev/null 2>&1
   sleep 3
   NODE=$(findnode)
   [ -n "$NODE" ] && break
@@ -307,7 +312,7 @@ log "5. бонд -> вендор-хранилище"
 OTHERS=$(for D in /opt/var/lib/bluetooth/*/ /data/opt/bluetooth/*/ /data/bluez_data/lib/bluetooth/*/; do ls "$D" 2>/dev/null; done | grep -E '^[0-9A-F:]{17}$' | grep -v "^$MAC$" | sort -u)
 for O in $OTHERS; do
   log "   убираю старый пульт $O (правило: один пульт на Лайт)"
-  $BCTL disconnect "$O" >/dev/null 2>&1
+  $BCTL --timeout 3 disconnect "$O" >/dev/null 2>&1
   $BCTL remove "$O" >/dev/null 2>&1
   for D in /opt/var/lib/bluetooth/*/ /data/opt/bluetooth/*/ /data/bluez_data/lib/bluetooth/*/; do rm -rf "${D}${O}" 2>/dev/null; done
   OU=$(echo "$O" | tr 'A-Z' 'a-z')
