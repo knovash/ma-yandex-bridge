@@ -30,13 +30,18 @@ import urllib.parse
 import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-STATE_DIR = "/var/lib/btremote"
+STATE_DIR = '/var/lib/btremote' if os.geteuid() == 0 else os.path.expanduser(
+    '~/.local/share/btremote')
 ENABLED_FILE = os.path.join(STATE_DIR, "enabled")
 KNOWN_FILE = os.path.join(STATE_DIR, "known.json")
 SETTINGS = "/root/music-assistant/data/settings.json"
 MA_CMD = "http://127.0.0.1:8888/cmd"
 CTRL_HOST = "127.0.0.1"
 CTRL_PORT = 8890
+CONF_CANDIDATES = (
+    "/etc/btremote.conf",
+    os.path.expanduser("~/.config/btremote/btremote.conf"),
+)
 EVIOCGRAB = 0x40044590
 EV_KEY = 1
 EV_FMT = "llHHI"          # input_event на 64-битной системе (24 байта)
@@ -48,7 +53,9 @@ KEYMAP = {
     113: "stop_all",                      # Mute — «выключи музыку везде»
     172: "switch_here",                   # Home — «переключи сюда»
     103: "prev_channel", 280: "prev_channel",
+    104: "prev_channel",                  # PageUp — избранное назад (G20S дескриптор)
     108: "next_channel", 281: "next_channel",
+    109: "next_channel",                  # PageDown — избранное вперёд
 }
 DIGITS = {c: c - 1 for c in range(2, 12)}      # клавиши 1..9,0 → канал 1..10
 SEARCH_CODES = {408, 418, 217, 582}            # Search → «что играет»
@@ -120,16 +127,39 @@ def settings_read() -> dict:
     return _s_cache
 
 
+def conf_read() -> dict:
+    """Опциональный конфиг: KEY=VALUE строки (server=, room=). Файл не задан
+    или пуст — значения по умолчанию (MA_CMD; room из settings.json моста)."""
+    for cand in CONF_CANDIDATES:
+        try:
+            conf = {}
+            with open(cand, encoding="utf-8") as fh:
+                for ln in fh:
+                    ln = ln.strip()
+                    if not ln or ln.startswith("#") or "=" not in ln:
+                        continue
+                    k, _, v = ln.partition("=")
+                    conf[k.strip().lower()] = v.strip()
+            if conf:
+                return conf
+        except OSError:
+            continue
+    return {}
+
+
 def cmd(action: str, value: int | None = None) -> None:
     st = settings_read()
+    conf = conf_read()
+    base = conf.get("server") or MA_CMD
+    room = conf.get("room") or st["room"]
     qs = f"action={urllib.parse.quote(action)}"
-    if st["room"]:
-        qs += f"&room={urllib.parse.quote(st['room'])}"
+    if room:
+        qs += f"&room={urllib.parse.quote(room)}"
     if value is not None:
         qs += f"&value={int(value)}"
     try:
-        urllib.request.urlopen(f"{MA_CMD}?{qs}", timeout=4).read()
-        log(f"→ {action} (room={st['room'] or '-'}"
+        urllib.request.urlopen(f"{base}?{qs}", timeout=4).read()
+        log(f"→ {action} (room={room or '-'}"
             + (f", value={value}" if value is not None else "") + ")")
     except Exception as exc:  # noqa: BLE001 — кнопка не должна ронять демон
         log(f"✗ {action}: {exc}")
