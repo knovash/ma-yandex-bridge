@@ -1390,6 +1390,50 @@ def test_stations_service_bt_on_restores_autostart() -> None:
     assert "bluetooth[d] " in off, "while-цикл Entware bluetoothd гасится"
 
 
+def test_stations_bt_run_probe_sees_stack_without_remotes() -> None:
+    """«старт» BT обязан включать фичу даже с нулём пультов (владелец 23.12):
+    BT_RUN теперь «работает» по факту Entware-стека (bluetoothd -n -E под
+    супервизором bt-listeners-start), а не только по живым btrcv — их нет,
+    пока пульт не подключён. Вендорский bluetoothd -E -d сигнатуру не матчит,
+    поэтому после «стоп» остаётся честный «остановлен»."""
+    stations = _stations_module()
+    probe = stations.script_status()
+    assert "BT_RUN=" in probe and "btrc[v]" in probe
+    assert "bluetoot[h]d -n -E" in probe, (
+        "BT_RUN должен считать стек (bluetoothd -n -E), иначе «старт» без "
+        "пультов показывает «остановлен»"
+    )
+
+
+def test_service_html_bt_not_installed_shows_start() -> None:
+    """После «удалить» (inst=0) у BT-пульта остаётся кнопка «старт» — фича
+    включается с нуля (mgr.service() переустановит из репо); у остальных фич
+    «старт» в не-установленном состоянии не появляется (стартовать нечего)."""
+    stations = _stations_module()
+    html = stations._service_html(
+        {"ip": "1.2.3.4", "services": {"bt": {"inst": False, "run": False}}},
+        "bt", "BT-пульт", True,
+    )
+    assert "inst:bt" in html and "установить" in html
+    assert "srv:bt:on" in html and ">старт<" in html, (
+        "у не-установленного BT должна быть кнопка «старт»"
+    )
+    html_wp = stations._service_html(
+        {"ip": "1.2.3.4", "services": {"wp": {"inst": False, "run": False}}},
+        "wp", "лок.команды", True,
+    )
+    assert "srv:wp:on" not in html_wp, (
+        "у не-bt фич «старт» в не-установленном состоянии не добавляем"
+    )
+    html_on = stations._service_html(
+        {"ip": "1.2.3.4", "services": {"bt": {"inst": True, "run": False}}},
+        "bt", "BT-пульт", True,
+    )
+    assert html_on.count("srv:bt:on") == 1, (
+        "у установленного BT кнопка «старт» не задублилась"
+    )
+
+
 def test_stations_btpoll_get_marker() -> None:
     """GET /stations?btpoll=<ip> → текст маркера /tmp/btc-page.done станции
     («ok»/«fail»; пусто, пока сопряжение идёт) — страница обновится сама."""
@@ -1488,8 +1532,11 @@ def test_bt_connect_passes_station_room() -> None:
         asyncio.run(mgr.bt_connect("192.168.1.999"))
     finally:
         stations.ssh_run = orig
-    assert "bt-connect.sh 'Гараж' " in seen[0], "комната станции — вторым аргументом ($2=room)"
-    assert "bt-connect.sh 'Гараж' " not in seen[1] \
+    assert '/data/opt/bin/bt-connect.sh "" "Гараж"' in seen[0], (
+        "комната станции — вторым аргументом ($2=room), первый пуст (MAC=автопоиск); "
+        "внутрь одинарных кавычек setsid sh -c '…' комната вставляется в двойных"
+    )
+    assert '/data/opt/bin/bt-connect.sh ""' not in seen[1] \
         and "bt-connect.sh </dev/null" in seen[1], "без комнаты — прежний вызов"
 
 
