@@ -45,6 +45,9 @@ def test_btconnect_local_file_only() -> None:
     assert "SND=/data/btremote/ding.wav" in src
     assert "SUC=/data/btremote/success.wav" in src, "success-звук локальный"
     assert "success-ding:" in src, "успех логируется (диагностика без звука)"
+    assert "0b." in src and "Connected: yes" in src, (
+        "уже-подключённый пульт: success сразу, без холостого поиска"
+    )
     assert "wget" not in src, "HTTP-скачивание убрано"
     assert "SAC=" not in src, "адрес моста в bt-connect не нужен"
     assert "/sounds/ding.wav" not in src, "ссылки на мост в ding() нет"

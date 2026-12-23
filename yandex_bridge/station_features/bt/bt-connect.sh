@@ -108,6 +108,28 @@ if ! ps | grep -v grep | grep -q "opt/bin/bluetooth[d].*input,hog"; then
   sleep 4
 fi
 
+# 0b. v9.3: пульт УЖЕ подключён к этой станции (кнопку жмут повторно)?
+# connected-пульт не advertising — скан его никогда не увидит: без этой
+# проверки скрипт пикал весь WAIT и падал в fail БЕЗ success-звука
+# (кейс 23.12, Спальня .113: Paired+Connected=yes, а лог — «не замечен»)
+ADAPTER0=$(hciconfig hci0 2>/dev/null | grep -oE '[0-9A-F:]{17}' | head -1)
+[ -z "$ADAPTER0" ] && ADAPTER0=$(ls /data/opt/bluetooth 2>/dev/null | grep -E '^[0-9A-F:]{17}$' | head -1)
+if [ -z "$MAC" ]; then
+  for B in $(ls "/data/opt/bluetooth/$ADAPTER0" 2>/dev/null | grep -E '^[0-9A-F:]{17}$'); do
+    if $BCTL info "$B" 2>/dev/null | sed 's/\x1b\[[0-9;]*m//g' | grep -q 'Connected: yes'; then
+      MAC="$B"
+      break
+    fi
+  done
+fi
+if [ -n "$MAC" ] && $BCTL info "$MAC" 2>/dev/null | sed 's/\x1b\[[0-9;]*m//g' | grep -q 'Connected: yes'; then
+  ADAPTER="$ADAPTER0"
+  NAME=$(grep '^Name=' "/data/opt/bluetooth/$ADAPTER/$MAC/info" 2>/dev/null | cut -d= -f2)
+  log "0b. пульт уже подключён к станции: ${NAME:-пульт} ($MAC) — pair/поиск пропускаю, сразу success"
+  BONDED=1
+  PAIRED=1
+  UNIQ=$(echo "$MAC" | tr 'A-Z' 'a-z')
+else
 log "1. ищу пульт (${WAIT}с, серия пятисекундных сканов LE+классика) — ЖМИТЕ КОМБО ПАРИНГА!"
 rm -f $SCAN
 FOUND=""
@@ -191,6 +213,7 @@ else
   }
   log "   Paired: yes"
 fi
+fi   # конец ветки «поиск + pair» (путь 0b «уже подключён» идёт напрямую в trust)
 $BCTL trust "$MAC" >/dev/null 2>&1
 
 # whitelist ядра: directed advertising пульта ловится мгновенно (без слепых connect-серий)
