@@ -137,7 +137,11 @@ ADAPTER0=$(hciconfig hci0 2>/dev/null | grep -oE '[0-9A-F:]{17}' | head -1)
 BONDS=$(ls "/data/opt/bluetooth/$ADAPTER0" 2>/dev/null | grep -E '^[0-9A-F:]{17}$')
 if [ -z "$MAC" ] && [ -n "$BONDS" ]; then
   log "0b. на станции bonded пульт $BONDS: если он ваш — ПОЩЁЛКАЙТЕ КНОПКАМИ (success без комбо); если подключаете НОВЫЙ — комбо паринга"
-  $BCTL --timeout 3 --agent NoInputNoOutput connect "$BONDS" >/dev/null 2>&1 &
+  # v9.3.5: сторож 6с (--timeout у bluetoothctl только для scan — connect
+  # игнорирует и висит вечно; фоновый висящий снимет killall следующего прогона)
+  $BCTL --agent NoInputNoOutput connect "$BONDS" >/dev/null 2>&1 &
+  CB=$!
+  ( sleep 6; kill -9 $CB 2>/dev/null ) >/dev/null 2>&1 &
 fi
 if [ -n "$MAC" ] && $BCTL info "$MAC" 2>/dev/null | sed 's/\x1b\[[0-9;]*m//g' | grep -q 'Connected: yes'; then
   ADAPTER="$ADAPTER0"
@@ -221,7 +225,13 @@ else
   try=0
   while [ $try -lt 3 ]; do
     try=$((try+1))
-    OUT=$($BCTL --timeout 8 --agent NoInputNoOutput pair "$MAC" 2>&1 | sed 's/\x1b\[[0-9;]*m//g' | grep -vE '^[[:space:]]*$')
+    # v9.3.5: pair тоже через сторож: --timeout у bluetoothctl действует ТОЛЬКО
+    # на scan (main.c), connect/pair его игнорируют и могут висеть вечно
+    $BCTL --agent NoInputNoOutput pair "$MAC" > /tmp/btc-pair.out 2>&1 &
+    PP=$!
+    ( sleep 10; kill -9 $PP 2>/dev/null ) >/dev/null 2>&1 &
+    wait $PP 2>/dev/null
+    OUT=$(sed 's/\x1b\[[0-9;]*m//g' /tmp/btc-pair.out 2>/dev/null | grep -vE '^[[:space:]]*$')
     [ -n "$OUT" ] && echo "[$(date +%H:%M:%S)] try$try $(echo "$OUT" | tail -2 | tr '\n' ' ')" >> /tmp/bt-pair.log
     k=0
     while [ $k -lt 12 ]; do
@@ -264,9 +274,13 @@ fi
 log "4. CONNECT-цикл до event-узла (жать кнопки!)"
 i=0; NODE=""
 while [ $i -lt 12 ]; do
-  # v9.3.4: --timeout 3 ОБЯЗАТЕЛЕН: connect без него висит вечно, когда пульт
-  # уснул между «НАЙДЕН» и connect (19:46 .113: лог молчал после «CONNECT-цикл»)
-  $BCTL --timeout 3 --agent NoInputNoOutput connect "$MAC" >/dev/null 2>&1
+  # v9.3.5: СТОРОЖ на connect (не флаг bluetoothctl!): --timeout у него только
+  # для scan; connect к уснувшему пульту висит ВЕЧНО (19:22, 19:46 и 19:51
+  # .113 — висел даже с --timeout 3). Максимум 6с — потом findnode решает.
+  $BCTL --agent NoInputNoOutput connect "$MAC" >/dev/null 2>&1 &
+  CP=$!
+  ( sleep 6; kill -9 $CP 2>/dev/null ) >/dev/null 2>&1 &
+  wait $CP 2>/dev/null
   sleep 3
   NODE=$(findnode)
   [ -n "$NODE" ] && break
@@ -312,7 +326,10 @@ log "5. бонд -> вендор-хранилище"
 OTHERS=$(for D in /opt/var/lib/bluetooth/*/ /data/opt/bluetooth/*/ /data/bluez_data/lib/bluetooth/*/; do ls "$D" 2>/dev/null; done | grep -E '^[0-9A-F:]{17}$' | grep -v "^$MAC$" | sort -u)
 for O in $OTHERS; do
   log "   убираю старый пульт $O (правило: один пульт на Лайт)"
-  $BCTL --timeout 3 disconnect "$O" >/dev/null 2>&1
+  # v9.3.5: disconnect к спящему пульту тоже может висеть — сторож 4с
+  $BCTL disconnect "$O" >/dev/null 2>&1 &
+  DP=$!
+  ( sleep 4; kill -9 $DP 2>/dev/null ) >/dev/null 2>&1 &
   $BCTL remove "$O" >/dev/null 2>&1
   for D in /opt/var/lib/bluetooth/*/ /data/opt/bluetooth/*/ /data/bluez_data/lib/bluetooth/*/; do rm -rf "${D}${O}" 2>/dev/null; done
   OU=$(echo "$O" | tr 'A-Z' 'a-z')
