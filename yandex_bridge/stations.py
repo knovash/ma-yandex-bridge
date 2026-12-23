@@ -957,9 +957,12 @@ class StationsManager:
         room = str((st or {}).get("room") or "").strip().replace("'", "")
         cmd = BT_CONNECT_CMD
         if room:
+            # комната = ВТОРОЙ аргумент ($2=room), первый — MAC (пусто = автопоиск);
+            # раньше комната попадала в $1-слот MAC и скрипт искал в скане
+            # буквальное имя комнаты («Гараж») — пульт не находился никогда
             cmd = cmd.replace(
                 "/data/opt/bin/bt-connect.sh ",
-                f"/data/opt/bin/bt-connect.sh '{room}' ", 1)
+                f"/data/opt/bin/bt-connect.sh '' '{room}' ", 1)
         return await self.op_ssh(ip, cmd)
 
     async def bt_remove(self, ip: str, mac: str) -> str:

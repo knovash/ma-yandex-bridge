@@ -50,8 +50,20 @@ def test_btconnect_local_file_only() -> None:
     assert "aplay" in body, "играет локальный aplay"
 
 
+def test_btconn_room_is_second_arg() -> None:
+    """Кнопка «подключить пульт» зовёт bt-connect.sh '' '<room>' — комната в $2,
+    НЕ в слоте MAC (баг: комната в $1 → скрипт «искал» в скане имя комнаты,
+    пульт не находился никогда). Скрипт дополнительно нормализует аргументы."""
+    src = (BRIDGE / "stations.py").read_text(encoding="utf-8")
+    assert "bt-connect.sh '' '{room}'" in src, "комната должна быть $2"
+    sh = (BT / "bt-connect.sh").read_text(encoding="utf-8")
+    assert 'case "$MAC" in' in sh, "нормализация «MAC или комната» в скрипте"
+    assert 'ROOM="${ROOM:-$MAC}"; MAC=""' in sh
+
+
 if __name__ == "__main__":
     test_no_sounds_route_on_bridge()
     test_ding_pushed_by_service_files()
     test_btconnect_local_file_only()
+    test_btconn_room_is_second_arg()
     print("OK")
