@@ -214,16 +214,27 @@ done
 [ -n "$NODE" ] || { log "узел не появился (лог демона: /tmp/bt-connect.log, /tmp/bt-boot.log)"; echo fail > "$DONE"; exit 3; }
 log "   УЗЕЛ: /dev/input/$NODE"
 
-# один ding — пульт подключён (и новый, и уже спаренный); v9: ding.wav
-# (локальный /data/btremote/ding.wav) вместо длинного бипа. Гасим возможный
-# ещё играющий ding поиска: aplay без dmix, второй поток устройство не возьмёт.
-# Файла нет (не запушен) — старый бип как раньше.
+# один ding — пульт подключён (и новый, и уже спаренный); v9.2: отдельный
+# success-звук /data/btremote/success.wav (из ding.mp3 владельца, пушится
+# вместе с ding.wav), играется СИНХРОННО с ретраем и логом: фоновый aplay
+# мог гибнуть молча (устройство занято в момент успеха) — «пульт подключился
+# без звука» (кейс 23.12, Спальня .113). Фоллбек: ding.wav → бип станции.
 killall aplay 2>/dev/null; sleep 0.2
-ding || {
-  BEEP=/data/opt/sounds/beep_long.wav
-  [ -s "$BEEP" ] || BEEP=/data/opt/sounds/beep.wav
-  [ -s "$BEEP" ] && aplay -q "$BEEP" >/dev/null 2>&1
-}
+SUC=/data/btremote/success.wav
+ding_ok=no
+if [ -s "$SUC" ]; then
+  aplay -q "$SUC" >/dev/null 2>&1 && ding_ok=ok
+  [ "$ding_ok" = no ] && { sleep 0.3; aplay -q "$SUC" >/dev/null 2>&1 && ding_ok=ok; }
+fi
+if [ "$ding_ok" = no ]; then
+  ding && ding_ok=ok
+  [ "$ding_ok" = ok ] || {
+    BEEP=/data/opt/sounds/beep_long.wav
+    [ -s "$BEEP" ] || BEEP=/data/opt/sounds/beep.wav
+    [ -s "$BEEP" ] && { aplay -q "$BEEP" >/dev/null 2>&1 && ding_ok=ok; }
+  }
+fi
+log "   success-ding: $ding_ok (success.wav → ding.wav → бип)"
 
 log "5. бонд -> вендор-хранилище"
 [ "$BONDED" = "1" ] || cp -r "/data/opt/bluetooth/$ADAPTER/$MAC" "/data/bluez_data/lib/bluetooth/$ADAPTER/" 2>/dev/null

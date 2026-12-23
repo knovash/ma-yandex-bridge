@@ -27,12 +27,14 @@ def test_no_sounds_route_on_bridge() -> None:
 
 
 def test_ding_pushed_by_service_files() -> None:
-    """ding.wav в репо (RIFF) и в манифесте bt: пуш на /data/btremote/ding.wav,
-    не-exec; комплект файлов фичи полный (кнопка «установить» доступна)."""
-    wav = BT / "sounds" / "ding.wav"
-    assert wav.is_file() and wav.read_bytes()[:4] == b"RIFF"
-    assert ("sounds/ding.wav", "/data/btremote/ding.wav", False) \
-        in stations.SERVICE_FILES["bt"]
+    """ding.wav/success.wav в репо (RIFF) и в манифесте bt: пуш на
+    /data/btremote/*.wav, не-exec; комплект файлов фичи полный
+    (кнопка «установить» доступна)."""
+    for name in ("ding", "success"):
+        wav = BT / "sounds" / f"{name}.wav"
+        assert wav.is_file() and wav.read_bytes()[:4] == b"RIFF"
+        assert (f"sounds/{name}.wav", f"/data/btremote/{name}.wav", False) \
+            in stations.SERVICE_FILES["bt"]
     assert stations.service_files_available("bt")
 
 
@@ -41,6 +43,8 @@ def test_btconnect_local_file_only() -> None:
     скачивания с моста нет (ни wget, ни SAC-строк, ни /sounds-ссылок)."""
     src = (BT / "bt-connect.sh").read_text(encoding="utf-8")
     assert "SND=/data/btremote/ding.wav" in src
+    assert "SUC=/data/btremote/success.wav" in src, "success-звук локальный"
+    assert "success-ding:" in src, "успех логируется (диагностика без звука)"
     assert "wget" not in src, "HTTP-скачивание убрано"
     assert "SAC=" not in src, "адрес моста в bt-connect не нужен"
     assert "/sounds/ding.wav" not in src, "ссылки на мост в ding() нет"

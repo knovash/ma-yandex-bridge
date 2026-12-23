@@ -563,6 +563,7 @@ SERVICE_FILES: dict[str, tuple[tuple[str, str, bool], ...]] = {
         # v9: ding bt-connect — пушится станциям (локальный /data/btremote/),
         # никакого скачивания с моста; mp3 станция не играет → wav в репо
         ("sounds/ding.wav", "/data/btremote/ding.wav", False),
+        ("sounds/success.wav", "/data/btremote/success.wav", False),
         ("S99btkeys", "/etc/init.d/S99btkeys", True),
     ),
     "sq": (
