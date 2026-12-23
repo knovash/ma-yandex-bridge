@@ -49,6 +49,7 @@ import re
 import socket
 import struct
 import time
+import urllib.parse
 import uuid
 from pathlib import Path
 
@@ -600,6 +601,10 @@ class PhraseServer:
         app.router.add_get("/btremote", self._handle_btremote)
         app.router.add_get("/btreceiver", self._handle_btreceiver)
         app.router.add_post("/btremote", self._handle_btremote)
+        app.router.add_post("/btremote_on", self._handle_btremote_host)
+        app.router.add_post("/btremote_off", self._handle_btremote_host)
+        app.router.add_post("/btremote_pair", self._handle_btremote_pair)
+        app.router.add_post("/btremote_room", self._handle_btremote_room)
         app.router.add_get("/stations", self._handle_stations)
         app.router.add_post("/stations", self._handle_stations)
         app.router.add_post("/player_rename", self._handle_player_rename)
@@ -1178,8 +1183,11 @@ class PhraseServer:
         """GET/POST /btremote — раскладка кнопок BT-пультов рутованных станций
         (как renderBtSettings sa_client) + настройка «Шаг громкости пульта»:
         POST volstep=N сохраняет шаг кнопок Vol+/Vol− глобально для всех
-        пультов (config провайдера CONF_REMOTE_VOLUME_STEP, дефолт 3)."""
+        пультов (config провайдера CONF_REMOTE_VOLUME_STEP, дефолт 3).
+        + блок «BT-пульт этого сервера»: локальный evdev-сервис хоста
+        (127.0.0.1:8890), кнопка Включить/Выключить, сопряжение пульта."""
         out_text = ""
+        msg = str(request.query.get("msg") or "").strip()
         if request.method == "POST":
             form = await request.post()
             raw = str(form.get("volstep") or "").strip()
@@ -1208,12 +1216,82 @@ class PhraseServer:
         msg_html = (
             f" <b style=\"color:green\">{html_mod.escape(out_text)}</b>" if out_text else ""
         )
+        msg_html += (
+            f" <b style=\"color:#0a7\">{html_mod.escape(msg)}</b>" if msg else ""
+        )
+        host = await self._btremote_helper("/status", 2.5)
+        if host is None:
+            host_cell = (
+                "<b style='color:#b8860b'>сервис не отвечает</b> — не установлен "
+                "или остановлен. Установка на хосте: deploy/btremote "
+                "(btremote_service.py + btremote.service, systemctl enable --now)"
+            )
+            host_btns = ""
+            host_room = ""
+        else:
+            on = bool(host.get("enabled"))
+            st = host.get("settings") or {}
+            host_room = str(st.get("room") or "")
+            host_cell = (
+                f"<b style='color:{'#0a7' if on else '#888'}'>"
+                f"{'ВКЛ' if on else 'выключен'}</b>"
+                f" — watcher: {'работает' if host.get('watcher') else 'стоп'}"
+                f"; комната: <b>{html_mod.escape(host_room) or '—'}</b>"
+                f"; шаг громкости: {host.get('settings', {}).get('step', 3)}%"
+                + (f"; пульты: {html_mod.escape(', '.join(host.get('known') or []))}"
+                   if host.get("known") else "")
+            )
+            host_btns = (
+                f"<form method=post action=/btremote_{'' if on else 'on'} "
+                "style='display:inline'>"
+                "<button type=submit class='btn-s'>"
+                f"{'Выключить' if on else 'Включить'}</button></form> "
+                "<form method=post action=/btremote_pair style='display:inline'>"
+                "<button type=submit class='btn-s'>Подключить пульт "
+                "(режим сопряжения)</button></form> "
+            )
+        rooms_opts = []
+        cur_room = host_room
+        if not cur_room:
+            provider_cfg = getattr(self.ctx, "provider", None)
+            cfg_obj = getattr(self.ctx, "mass", None)
+            cfg = getattr(cfg_obj, "config", None)
+            raw_getter = getattr(cfg, "get_raw_provider_config_value", None)
+            if provider_cfg is not None and callable(raw_getter):
+                try:
+                    cur_room = str(raw_getter(
+                        provider_cfg.instance_id, "btremote_room") or "").strip()
+                except Exception:  # noqa: BLE001 — конфиг недоступен
+                    cur_room = ""
+        for rn in sorted({r for r in list(self.ctx.rooms)
+                          + ([cur_room] if cur_room else []) if r}):
+            sel = " selected" if rn == cur_room else ""
+            rooms_opts.append(f"<option value='{html_mod.escape(rn)}'{sel}>"
+                              f"{html_mod.escape(rn)}</option>")
+        rooms_opts.insert(0, "<option value=''>— нет (команды без комнаты) —</option>")
+        host_room_html = (
+            "<form method=post action=/btremote_room style='display:inline'>"
+            f"<select name='room' onchange='this.form.submit()'>"
+            f"{''.join(rooms_opts)}</select></form> "
+            "<small>комната, в которой пульт управляет музыкой "
+            "(меняется на лету, рестарт не нужен)</small>"
+        )
         rows = "".join(
             f"<tr><td><b>{html_mod.escape(btn)}</b></td>"
             f"<td>{html_mod.escape(cmd)}</td></tr>"
             for btn, cmd in BT_REMOTE_KEYS
         )
         inner = (
+            "<fieldset><legend><b>BT-пульт этого сервера (localhost)</b></legend>"
+            f"<p>{host_cell}</p>"
+            f"<p>{host_btns}{host_room_html}</p>"
+            "<p><small>Кнопки пульта → те же команды, что у BT-пультов рут-колонок: "
+            "◀/▶ — каналы назад/вперёд, OK — пауза, Vol± — громкость, Mute — "
+            "«выключи музыку везде», Home — «переключи сюда», ▲/▼ — избранное, "
+            "цифры — избранное 1-9, Search — «что играет». Сопряжение: переведите "
+            "пульт в режим паринга (LED мигает) → «Подключить пульт» → выберите "
+            "комнату. Изменения — без рестарта.</small></p>"
+            "</fieldset>"
             "<fieldset><legend><b>Шаг громкости пульта</b></legend>"
             "<p>Шаг кнопок <b>Vol+</b>/<b>Vol−</b> в % громкости — один для всех "
             "BT-пультов, действует на плеер комнаты, в которой стоит колонка. "
@@ -1286,6 +1364,58 @@ class PhraseServer:
                 LOGGER.info("ma: %s → Скрыть (убрал из списка настроек MA)", player_id)
             _save_ma_hidden(self.ctx, hidden)
         return web.Response(status=302, headers={"Location": back})
+
+    async def _btremote_helper(self, path: str, timeout: float) -> dict | None:
+        """Ответ хост-сервиса BT-пульта (127.0.0.1:8890 — сеть host у контейнера).
+        None = сервис не отвечает (не установлен/остановлен)."""
+        try:
+            import aiohttp  # noqa: PLC0415 — клиент уже в зависимостях сервера
+        except ImportError:
+            return None
+        try:
+            timeout_cfg = aiohttp.ClientTimeout(total=timeout)
+            async with aiohttp.ClientSession(timeout=timeout_cfg) as s:
+                async with s.get(f"http://127.0.0.1:8890{path}") as r:
+                    return json.loads(await r.text())
+        except Exception:  # noqa: BLE001 — страница переживает недоступность
+            return None
+
+    async def _handle_btremote_host(self, request: web.Request) -> web.Response:
+        """POST /btremote_on | /btremote_off — тумблер хост-сервиса BT-пульта."""
+        action = "off" if request.path.endswith("_off") else "on"
+        result = await self._btremote_helper(action, 8)
+        if result is None:
+            msg = "сервис BT-пульта не отвечает (не установлен?)"
+        elif result.get("ok"):
+            msg = f"сервис {action}: ВКЛ" if action == "on" else f"сервис {action}: ВЫКЛ"
+        else:
+            msg = f"ошибка {action}: {str(result.get('error') or result)[:120]}"
+        return web.Response(status=302, headers={
+            "Location": "/btremote?msg=" + urllib.parse.quote(msg)})
+
+    async def _handle_btremote_pair(self, request: web.Request) -> web.Response:
+        """POST /btremote_pair — сопряжение нового пульта (до ~70 с)."""
+        result = await self._btremote_helper("pair", 70)
+        if result is None:
+            msg = "сервис BT-пульта не отвечает"
+        elif result.get("ok"):
+            msg = f"пульт подключён: {result.get('name')} ({result.get('mac')})"
+        else:
+            msg = str(result.get("error") or "сопряжение не удалось")[:150]
+        LOGGER.info("btremote pair → %s", msg)
+        return web.Response(status=302, headers={
+            "Location": "/btremote?msg=" + urllib.parse.quote(msg)})
+
+    async def _handle_btremote_room(self, request: web.Request) -> web.Response:
+        """POST /btremote_room — комната, в которой пульт управляет музыкой."""
+        form = await request.post()
+        room = str(form.get("room") or "").strip()
+        provider = getattr(self.ctx, "provider", None)
+        setter = getattr(provider, "_update_config_value", None)
+        if callable(setter):
+            setter("btremote_room", room, immediate=True)
+            LOGGER.info("btremote: комната пульта → %s", room or "—")
+        return web.Response(status=302, headers={"Location": "/btremote"})
 
     async def _handle_btreceiver(self, request: web.Request) -> web.Response:
         """GET /btreceiver — текстовая инструкция «Как поднять bt приёмник на
