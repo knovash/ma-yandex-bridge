@@ -108,24 +108,19 @@ if ! ps | grep -v grep | grep -q "opt/bin/bluetooth[d].*input,hog"; then
   sleep 4
 fi
 
-# 0b. v9.3.1: пульт уже bonded к этой станции (правило «один пульт на Лайт»)?
-# Connected-пульт не advertising, а спящий (G20S засыпает через пару минут
-# неактивности и рвёт линк) — не виден и в скане: без этого шага скрипт пикал
-# весь WAIT и падал в fail БЕЗ success-звука (кейс 23.12, Спальня .113:
-# «пульт уже подключил, звука нет, сигнал продолжался»). Спящего будим
-# directed-reconnect'ом — connect по сохранённым ключам поднимает HID.
+# 0b. v9.3.2: bonded пульт станции (правило «один пульт на Лайт»). Connected-
+# пульт не advertising, а спящий (G20S рвёт линк через пару минут неактивности)
+# не виден и в скане: без этого шага скрипт пикал весь WAIT и падал в fail
+# БЕЗ success-звука (кейс 23.12, Спальня .113). Directed-connect глубокий сон
+# не будит — будит НАЖАТИЕ ЛЮБОЙ КНОПКИ: пульт сам реконнектится по whitelist
+# ядра. Поэтому: bonded есть → фоновая connect-попытка + в цикле скана ловим
+# появление линка bonded-пульта → success без pair и без комбо.
 ADAPTER0=$(hciconfig hci0 2>/dev/null | grep -oE '[0-9A-F:]{17}' | head -1)
 [ -z "$ADAPTER0" ] && ADAPTER0=$(ls /data/opt/bluetooth 2>/dev/null | grep -E '^[0-9A-F:]{17}$' | head -1)
 BONDS=$(ls "/data/opt/bluetooth/$ADAPTER0" 2>/dev/null | grep -E '^[0-9A-F:]{17}$')
-if [ -z "$MAC" ] && [ "$(printf '%s\n' "$BONDS" | grep -c .)" = "1" ]; then
-  MAC="$BONDS"
-  log "0b. на станции bonded пульт $MAC — буджу directed-connect'ом…"
-  $BCTL --agent NoInputNoOutput connect "$MAC" >/dev/null 2>&1
-  i=0
-  while [ $i -lt 5 ]; do
-    $BCTL info "$MAC" 2>/dev/null | sed 's/\x1b\[[0-9;]*m//g' | grep -q 'Connected: yes' && break
-    sleep 1; i=$((i+1))
-  done
+if [ -z "$MAC" ] && [ -n "$BONDS" ]; then
+  log "0b. на станции bonded пульт $BONDS: если он ваш — ПОЩЁЛКАЙТЕ КНОПКАМИ (success без комбо); если подключаете НОВЫЙ — комбо паринга"
+  $BCTL --timeout 3 --agent NoInputNoOutput connect "$BONDS" >/dev/null 2>&1 &
 fi
 if [ -n "$MAC" ] && $BCTL info "$MAC" 2>/dev/null | sed 's/\x1b\[[0-9;]*m//g' | grep -q 'Connected: yes'; then
   ADAPTER="$ADAPTER0"
@@ -143,6 +138,14 @@ n=0
 while [ $n -lt "$WAIT" ]; do
   ding   # v9: звук начала КАЖДОЙ попытки поиска (слышно, что окно активно)
   $BCTL --timeout 5 scan on > $SCAN 2>&1
+  # v9.3.2: bonded пульт проснулся от нажатия кнопки (whitelist-реконнект) —
+  # в скане его нет, но линк появляется: это тоже success
+  if [ -z "$MAC" ] && [ -n "$BONDS" ]; then
+    for B in $BONDS; do
+      $BCTL info "$B" 2>/dev/null | sed 's/\x1b\[[0-9;]*m//g' | grep -q 'Connected: yes' && { FOUND="$B"; break; }
+    done
+  fi
+  [ -n "$FOUND" ] && break
   if [ -n "$MAC" ]; then
     clean | grep -q "$MAC" && { FOUND="$MAC"; break; }
   else
