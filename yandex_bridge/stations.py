@@ -957,13 +957,20 @@ class StationsManager:
         room = str((st or {}).get("room") or "").strip().replace("'", "")
         cmd = BT_CONNECT_CMD
         if room:
-            # комната = ВТОРОЙ аргумент ($2=room), первый — MAC (пусто = автопоиск);
-            # раньше комната попадала в $1-слот MAC и скрипт искал в скане
-            # буквальное имя комнаты («Гараж») — пульт не находился никогда
+            # комната = ВТОРОЙ аргумент ($2=room), первый — MAC (пусто = автопоиск).
+            # ВАЖНО: payload BT_CONNECT_CMD обёрнут в одиночные кавычки
+            # (sh -c '…') — вставлять комнату надо В ДВОЙНЫХ: соседние '…'
+            # склеиваются в одно слово и комната снова попадает в $1
+            # (баг v1.0.5-v9.0: скрипт «искал» в скане имя комнаты —
+            # пульт не находился никогда)
             cmd = cmd.replace(
                 "/data/opt/bin/bt-connect.sh ",
-                f"/data/opt/bin/bt-connect.sh '' '{room}' ", 1)
-        return await self.op_ssh(ip, cmd)
+                f'/data/opt/bin/bt-connect.sh "" "{room}" ', 1)
+        # v9.1: каждый клик «подключить пульт» гасит прежние попытки —
+        # иначе копии пишут в один bt-scan.out и душат скан друг друга
+        kill_prev = ("kill -9 $(ps | grep 'bt-conn[e]ct.sh' | "
+                     "sed 's/^ *//;s/ .*//') 2>/dev/null; ")
+        return await self.op_ssh(ip, kill_prev + cmd)
 
     async def bt_remove(self, ip: str, mac: str) -> str:
         """Отвязать пульт + свежий статус (как java btRemove)."""

@@ -55,7 +55,8 @@ def test_btconn_room_is_second_arg() -> None:
     НЕ в слоте MAC (баг: комната в $1 → скрипт «искал» в скане имя комнаты,
     пульт не находился никогда). Скрипт дополнительно нормализует аргументы."""
     src = (BRIDGE / "stations.py").read_text(encoding="utf-8")
-    assert "bt-connect.sh '' '{room}'" in src, "комната должна быть $2"
+    assert 'bt-connect.sh "" "{room}"' in src, "комната в $2, в двойных кавычках"
+    assert "kill -9 $(ps | grep 'bt-conn[e]ct.sh'" in src, "дедупликация копий"
     sh = (BT / "bt-connect.sh").read_text(encoding="utf-8")
     assert 'case "$MAC" in' in sh, "нормализация «MAC или комната» в скрипте"
     assert 'ROOM="${ROOM:-$MAC}"; MAC=""' in sh
