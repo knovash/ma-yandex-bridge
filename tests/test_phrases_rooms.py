@@ -799,6 +799,24 @@ def test_rooms_json_for_ha_select() -> None:
     assert data["players"] == ["HomePod1"]
 
 
+def test_status_json_players_with_rooms() -> None:
+    """GET /status.json — легаси-лента для room_player() в commandslistener.sh
+    (скрипты станций парсят её для резолва плеера комнаты локальных фраз):
+    список живых плееров [{"name": …, "room": …}]. Роут отсутствовал в
+    мосте — room_player на станциях всегда возвращал пустоту."""
+    ctx = _FakeCtx(provider=_FakeProvider(by_pid={"p1": "Гостиная", "p2": "Улица"}))
+    ctx.rooms = {"Улица": "p2", "Гостиная": "p1"}
+    srv = _server(ctx)
+    srv.ctx.mass.players = _FakePlayers([
+        _FakePlayer("p1", "HomePod1"),
+        _FakePlayer("p2", "Radiotechnika"),
+    ])
+    resp = asyncio.run(srv._handle_status_json(_FakeRequest()))
+    data = json.loads(resp.text)
+    assert {"name": "HomePod1", "room": "Гостиная"} in data
+    assert {"name": "Radiotechnika", "room": "Улица"} in data
+
+
 def test_command_table_page_matches_excel() -> None:
     """GET /command_table — таблица 1:1 как comparison_commands.xlsx: те же
     колонки (5, без «Вызов в MA»), тот же порядок строк, примеры фраз

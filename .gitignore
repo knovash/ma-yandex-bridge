@@ -6,3 +6,5 @@ __pycache__/
 .env.token
 yandex_bridge/data/
 .~lock.*#
+ma_client.egg-info/
+uv.lock
