@@ -1224,7 +1224,8 @@ class PhraseServer:
             host_cell = (
                 "<b style='color:#b8860b'>сервис не отвечает</b> — не установлен "
                 "или остановлен. Установка на хосте: deploy/btremote "
-                "(btremote_service.py + btremote.service, systemctl enable --now)"
+                "(btremote_service.py + btremote-bridge.service, "
+                "systemctl enable --now btremote-bridge)"
             )
             host_btns = ""
             host_room = ""

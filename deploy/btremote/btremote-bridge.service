@@ -1,7 +1,6 @@
 [Unit]
 Description=BT remote receiver for ma-yandex-bridge (evdev -> :8888/cmd, control :8890)
 After=bluetooth.service
-Requires=bluetooth.service
 
 [Service]
 Type=simple

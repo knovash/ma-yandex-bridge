@@ -150,9 +150,11 @@ def handle_key(code: int) -> None:
 
 
 def ev_devices() -> list[tuple[str, str]]:
-    """Подходящие event-устройства: BT-HID (sysfs содержит /bluetooth/) или
-    имя с ключевыми словами пульта/клавиатуры. Пусто → [] (fallback: все)."""
-    hits, fallback = [], []
+    """Только BT-HID event-устройства (sysfs содержит /bluetooth/) или имя с
+    ключевыми словами пульта. ВАЖНО: без fallback на все устройства — на хосте
+    живут чужие демоны (btremote.service читает event0 adc-keys бокса),
+    отбирать у них события (EVIOCGRAB) нельзя."""
+    hits = []
     for ev in sorted(glob.glob("/dev/input/event*")):
         try:
             inp = os.path.dirname(os.path.realpath(ev))
@@ -163,16 +165,13 @@ def ev_devices() -> list[tuple[str, str]]:
                             errors="replace").read().strip()
             except OSError:
                 pass
-            entry = (ev, name or ev)
             if "/bluetooth/" in path + "/":
-                hits.append(entry)
+                hits.append((ev, name or ev))
             elif any(k in name.lower() for k in REMOTE_HINTS):
-                hits.append(entry)
-            else:
-                fallback.append(entry)
+                hits.append((ev, name or ev))
         except OSError:
             continue
-    return hits or fallback
+    return hits
 
 
 def grab_and_read() -> None:
