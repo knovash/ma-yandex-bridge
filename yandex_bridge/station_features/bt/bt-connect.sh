@@ -418,7 +418,14 @@ if [ "$ding_ok" = no ]; then
   elif play_s /data/opt/sounds/beep_long.wav || play_s /data/opt/sounds/beep.wav; then ding_ok=ok
   fi
 fi
-log "   success-ding: $ding_ok (success.wav → ding.wav → бип)"
+# v9.4.13: ДВОЙНОЙ success — success.wav был байт-в-байт копией ding.wav
+# (md5 219399a7 у обоих), и успех сливался с поисковыми ding'ами (кейс Гараж
+# 24.12: «не было звука успешного подключения» — играл тот же звук)
+if [ "$ding_ok" = ok ]; then
+  sleep 0.4
+  play_s "$SUC" || true
+fi
+log "   success-ding: $ding_ok двойной (success.wav ×2)"
 
 log "5. бонд -> вендор-хранилище"
 [ "$BONDED" = "1" ] || cp -r "/data/opt/bluetooth/$ADAPTER/$MAC" "/data/bluez_data/lib/bluetooth/$ADAPTER/" 2>/dev/null
