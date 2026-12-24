@@ -167,6 +167,19 @@ if [ -z "$MAC" ] && [ -n "$BONDS" ]; then
     UNIQB=$(echo "$B" | tr 'A-Z' 'a-z')
     if ps | grep -v grep | grep -q "btrc[v] $UNIQB"; then
       log "0b. bonded пульт $B уже подключён, слушатель работает — выхожу, поиск не нужен"
+      # v9.4.5: короткий success-бип как подтверждение «пульт на месте» —
+      # полностью тихий выход сбивал с толку («нажал — а звука нет», кейс
+      # Гараж 24.12); ОДИН звук, это не цикл поиска
+      for SNDF in /data/btremote/success.wav /data/btremote/ding.wav \
+                  /data/opt/sounds/beep.wav; do
+        [ -s "$SNDF" ] || continue
+        for P in $(pidof aplay 2>/dev/null); do kill -9 $P 2>/dev/null; done
+        aplay -q "$SNDF" >/dev/null 2>&1 &
+        AP=$!
+        ( sleep 4; kill -9 $AP 2>/dev/null ) >/dev/null 2>&1 &
+        wait $AP 2>/dev/null
+        break
+      done
       echo ok > "$DONE"
       exit 0
     fi

@@ -90,8 +90,11 @@ def test_btconnect_search_time_limits() -> None:
     assert sh.count("/opt/var/lib/bluetooth/*/") >= 3, (
         "v9.4.3: бонды/имя — из всех хранилищ (0b, BONDED-проверка, Name)")
     assert "уже подключён, слушатель работает" in sh and "exit 0" in sh, (
-        "v9.4.3: Connected+Paired+слушатель жив → тихий выход с маркером ok: "
-        "без поисков, pair-попыток, бипов и рестарта слушателя")
+        "v9.4.3: Connected+Paired+слушатель жив → выход с маркером ok: "
+        "без поисков, pair-попыток и рестарта слушателя")
+    assert "/data/btremote/success.wav /data/btremote/ding.wav" in sh, (
+        "v9.4.5: тихий выход даёт КОРОТКИЙ success-бип-подтверждение "
+        "(«нажал — а звука нет», кейс Гараж 24.12), один звук — не цикл")
     assert 'echo "connect $(date +%s)" > /tmp/btc-phase' in sh, (
         "v9.4.4: скрипт пишет фазу CONNECT для моста")
     assert sh.count("rm -f /tmp/btc-phase") >= 4, (
