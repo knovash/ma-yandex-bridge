@@ -1499,6 +1499,54 @@ def test_stations_page_poll_after_btconn() -> None:
         "SSH-сессий по открытой вкладке")
 
 
+def test_stations_row_updates_after_btrm() -> None:
+    """v9.4.8: ответ POST «удалить пульт» рендерится по СВЕЖЕМУ root —
+    в строке сразу «0 шт» и кнопка «подключить пульт» вместо списка пультов
+    с «удалить» (раньше ответ показывал до-операционное состояние: bt_remove
+    мутирует и сохраняет СВОЙ экземпляр root, а рендер шёл по корню,
+    распарсенному до операции)."""
+    stations = _stations_module()
+
+    class _Prov:
+        def __init__(self) -> None:
+            self.raw = json.dumps({"stations": [
+                dict(stations.EMPTY_STATION, ip="192.168.1.132", room="Гараж",
+                     services={"bt": {"inst": True, "run": True}},
+                     btRemotes="1", btBonds="93:2b:c3:16:c7:4e G20SPRO",
+                     btConf="93:2b:c3:16:c7:4e Гараж"),
+            ], "sshPassword": "1234"})
+
+        def stations_raw(self) -> str:
+            return self.raw
+
+        async def set_stations_root(self, raw: str) -> None:
+            self.raw = raw
+
+    provider = _Prov()
+
+    async def fake_bt_remove(ip: str, mac: str) -> str:
+        data = json.loads(provider.raw)
+        data["stations"][0].update(btRemotes="0", btBonds="", btConf="")
+        provider.raw = json.dumps(data)
+        await provider.set_stations_root(provider.raw)
+        return f"пульт {mac} удалён"
+
+    mgr = types.SimpleNamespace(
+        last_round_at="18:00", last_scan_at="", last_scan_rows=[],
+        bt_remove=fake_bt_remove,
+    )
+    srv = _server(_FakeCtx(provider=provider, players=[]))
+    srv.stations_mgr = mgr
+    page = asyncio.run(srv._handle_stations(_FakeRequest(
+        {"op": "btrm:93:2b:c3:16:c7:4e", "ip": "192.168.1.132"},
+        method="POST"))).text
+    assert "подключить пульт" in page, (
+        "после удаления пульта кнопка «подключить пульт» появилась в ответе")
+    assert "замена пульт" not in page, "подсказка «замена» ушла вместе с пультом"
+    assert "0 шт" in page, "счётчик пультов — 0"
+    assert "пульт 93:2b:c3:16:c7:4e удалён" in page, "журнал операции в ответе"
+
+
 def test_bt_connect_passes_station_room() -> None:
     """bt_connect передаёт комнату СТАНЦИИ в bt-connect.sh ($2=room) — иначе
     скрипт берёт комнату из протухшего default bt.conf (кейс .132: default

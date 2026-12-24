@@ -1506,6 +1506,13 @@ class PhraseServer:
             if op == "btconn" and "ЗАПУЩЕНО" in out_text:
                 page_poll = ip
         banner = stations_mod.password_problem_banner(out_text, password)
+        # v9.4.8: ответ POST рендерим по СВЕЖЕМУ root — операции менеджера
+        # (удалить пульт, сервисы, inst, run_round) мутируют и сохраняют СВОЙ
+        # экземпляр root (self._root() внутри менеджера), а рендер по корню,
+        # распарсенному ДО операции, показывал до-операционное состояние:
+        # после «удалить» пульта страница продолжала показывать «удалить» и
+        # не показывала кнопку «подключить пульт» (кейс Гараж 24.12)
+        root = stations_mod.parse_stations_root(self.ctx.provider.stations_raw())
         return web.Response(
             text=_page_shell(
                 "/stations",
