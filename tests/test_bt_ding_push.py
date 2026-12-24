@@ -114,6 +114,9 @@ def test_btconnect_search_time_limits() -> None:
     assert "FAILSND=/data/btremote/fail.wav" in sh and "wait $FP" in sh, (
         "v9.4.10: fail «пульт не найден» играет мелодию ошибки (Terran Error, "
         "fail.wav пушится с BT-фичей), aplay со сторожем")
+    assert sh.count("fail_snd") >= 4, (
+        "v9.4.10: мелодия ошибки на ВСЕХ fail-ветках (пульт не найден / пара "
+        "не прошла / узел не появился)")
     src = (BRIDGE / "stations.py").read_text(encoding="utf-8")
     assert "поиск до 1 минуты" in src, "честный текст на странице"
     assert "++n>70" in src, "JS-поллинг ограничен бюджетом прогона (~210с)"
