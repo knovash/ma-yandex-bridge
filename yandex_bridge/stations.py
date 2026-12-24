@@ -1008,6 +1008,14 @@ class StationsManager:
             bonds = [ln.strip() for ln in raw_bonds.splitlines()
                      if MAC_RE.match(ln.strip())]
             if bonds:
+                # протухший статус страницы — подтянуть свежий: кнопка скроется
+                # (bt_connect статус не синхронизирует, «обновить» мог не быть)
+                try:
+                    res = await self.op_ssh(ip, script_status(), timeout=15)
+                    apply_status_sync(root, st, res, None)
+                    await self._save(root)
+                except Exception:  # noqa: BLE001 — статус не критичен для отказа
+                    pass
                 return (f"пульт уже сопряжён ({bonds[0].upper()}) — "
                         "поиск не запускается. Замена: нажмите «удалить» у "
                         "пульта в списке, затем «подключить пульт»")

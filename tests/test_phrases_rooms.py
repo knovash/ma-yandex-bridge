@@ -1572,11 +1572,14 @@ def test_bt_connect_refuses_when_bonded() -> None:
     stations.set_context(ctx)
     mgr = stations.StationsManager(ctx)
     seen: list[str] = []
-    replies = iter(["ok", "93:2B:C3:16:C7:4E"])  # фаза не-connect; бонд есть
 
     async def fake_ssh_run(ip, port, password, script, timeout=35):
         seen.append(script)
-        return next(replies)
+        if script.startswith("cat /tmp/btc-phase"):
+            return "ok"                     # фаза не-connect
+        if "grep -E" in script:
+            return "93:2B:C3:16:C7:4E"      # проба бондов → бонд есть
+        return "BT_RUN=1\nBT_REMOTES=1\nBT_CONF=93:2b:c3:16:c7:4e Гараж"  # статус
 
     orig = stations.ssh_run
     stations.ssh_run = fake_ssh_run
@@ -1586,7 +1589,9 @@ def test_bt_connect_refuses_when_bonded() -> None:
         stations.ssh_run = orig
     assert "пульт уже сопряжён" in msg and "93:2B:C3:16:C7:4E" in msg, (
         "бонд на станции → отказ без запуска поиска")
-    assert len(seen) == 2, "после отказа запуска bt-connect не было"
+    assert len(seen) == 3, (
+        "после отказа: проба фазы + проба бондов + свежий статус, запуска нет")
+    assert "BT_REMOTES" in seen[2], "третий вызов — синк статуса (кнопка скроется)"
 
 
 def test_station_row_btconn_button_visibility() -> None:
