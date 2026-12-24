@@ -27,10 +27,10 @@ def test_no_sounds_route_on_bridge() -> None:
 
 
 def test_ding_pushed_by_service_files() -> None:
-    """ding.wav/success.wav в репо (RIFF) и в манифесте bt: пуш на
+    """ding.wav/success.wav/fail.wav в репо (RIFF) и в манифесте bt: пуш на
     /data/btremote/*.wav, не-exec; комплект файлов фичи полный
     (кнопка «установить» доступна)."""
-    for name in ("ding", "success"):
+    for name in ("ding", "success", "fail"):
         wav = BT / "sounds" / f"{name}.wav"
         assert wav.is_file() and wav.read_bytes()[:4] == b"RIFF"
         assert (f"sounds/{name}.wav", f"/data/btremote/{name}.wav", False) \
@@ -110,6 +110,10 @@ def test_btconnect_search_time_limits() -> None:
     assert "BT_CONFIRM_SOUND_CMD" in src, (
         "v9.4.9: отказ «пульт уже сопряжён» звучит коротким success-бипом "
         "(guard отказывает до запуска скрипта — звук должен идти с моста)")
+    sh = (BT / "bt-connect.sh").read_text(encoding="utf-8")
+    assert "FAILSND=/data/btremote/fail.wav" in sh and "wait $FP" in sh, (
+        "v9.4.10: fail «пульт не найден» играет мелодию ошибки (Terran Error, "
+        "fail.wav пушится с BT-фичей), aplay со сторожем")
     src = (BRIDGE / "stations.py").read_text(encoding="utf-8")
     assert "поиск до 1 минуты" in src, "честный текст на странице"
     assert "++n>70" in src, "JS-поллинг ограничен бюджетом прогона (~210с)"

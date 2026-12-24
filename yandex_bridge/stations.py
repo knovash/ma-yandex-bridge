@@ -584,6 +584,9 @@ SERVICE_FILES: dict[str, tuple[tuple[str, str, bool], ...]] = {
         # никакого скачивания с моста; mp3 станция не играет → wav в репо
         ("sounds/ding.wav", "/data/btremote/ding.wav", False),
         ("sounds/success.wav", "/data/btremote/success.wav", False),
+        # v9.4.10: мелодия ошибки «пульт не найден» (Terran Error) — играет
+        # bt-connect на fail-выходе поиска
+        ("sounds/fail.wav", "/data/btremote/fail.wav", False),
         ("S99btkeys", "/etc/init.d/S99btkeys", True),
     ),
     "sq": (

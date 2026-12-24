@@ -256,6 +256,18 @@ fi   # конец «поиск не пропущен» (пре-чек bonded-л�
 if [ -z "$FOUND" ]; then
   if [ -n "$MAC" ]; then log "ПУЛЬТ $MAC за ${WAIT}с не найден (комбо/батарейка/расстояние 1-2м)"
   else log "за ${WAIT}с пульт не замечен. Комбо: G20S=OK+Return, ATV3=OK+Vol-, Xiaomi=Home+Menu, BPR2S=OK+Vol-. Удлинить: BT_WAIT=120 $0"; fi
+  # v9.4.10: мелодия ошибки «пульт не найден» (Terran Error, владелец 24.12:
+  # «звук после завершения попыток поиска если пульт не найден»). Файл пушится
+  # с BT-фичей (/data/btremote/fail.wav); нет файла — тихий fail (страница всё
+  # равно обновится по маркеру). aplay со сторожем 6с (timeout на станции нет)
+  FAILSND=/data/btremote/fail.wav
+  if [ -s "$FAILSND" ]; then
+    for P in $(pidof aplay 2>/dev/null); do kill -9 $P 2>/dev/null; done
+    aplay -q "$FAILSND" >/dev/null 2>&1 &
+    FP=$!
+    ( sleep 6; kill -9 $FP 2>/dev/null ) >/dev/null 2>&1 &
+    wait $FP 2>/dev/null
+  fi
   rm -f /tmp/btc-phase 2>/dev/null
   echo fail > "$DONE"
   exit 1
