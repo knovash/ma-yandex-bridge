@@ -1534,13 +1534,86 @@ def test_bt_connect_passes_station_room() -> None:
         stations.ssh_run = orig
     assert seen[0] == "cat /tmp/btc-phase 2>/dev/null", (
         "v9.4.4: первый вызов — проба фазы CONNECT (/tmp/btc-phase)")
-    assert '/data/opt/bin/bt-connect.sh "" "Гараж"' in seen[1], (
+    assert "bluetooth" in seen[1] and "grep -E" in seen[1], (
+        "v9.4.6: второй вызов — проба живых бондов (сопряжение только при "
+        "отсутствии пульта)")
+    assert '/data/opt/bin/bt-connect.sh "" "Гараж"' in seen[2], (
         "комната станции — вторым аргументом ($2=room), первый пуст (MAC=автопоиск); "
         "внутрь одинарных кавычек setsid sh -c '…' комната вставляется в двойных"
     )
-    assert seen[2] == "cat /tmp/btc-phase 2>/dev/null"
-    assert '/data/opt/bin/bt-connect.sh ""' not in seen[3] \
-        and "bt-connect.sh </dev/null" in seen[3], "без комнаты — прежний вызов"
+    assert seen[3] == "cat /tmp/btc-phase 2>/dev/null"
+    assert '/data/opt/bin/bt-connect.sh ""' not in seen[5] \
+        and "bt-connect.sh </dev/null" in seen[5], "без комнаты — прежний вызов"
+
+
+def test_bt_connect_refuses_when_bonded() -> None:
+    """v9.4.6: на станции есть bonded-пульт (любое хранилище) → bt_connect
+    возвращает «пульт уже сопряжён — удалите», прогон НЕ запускается (кнопка
+    на странице скрыта; серверная проверка ловит протухший статус)."""
+    stations = _stations_module()
+
+    class _Prov:
+        def __init__(self) -> None:
+            self.raw = json.dumps({"stations": [
+                dict(stations.EMPTY_STATION, ip="192.168.1.132", room="Гараж"),
+            ], "sshPassword": "1234"})
+
+        def stations_raw(self) -> str:
+            return self.raw
+
+        async def set_stations_root(self, raw: str) -> None:
+            self.raw = raw
+
+        def get_config_value(self, key: str) -> str:
+            return ""
+
+    provider = _Prov()
+    ctx = types.SimpleNamespace(provider=provider, rooms={}, mass=None)
+    stations.set_context(ctx)
+    mgr = stations.StationsManager(ctx)
+    seen: list[str] = []
+    replies = iter(["ok", "93:2B:C3:16:C7:4E"])  # фаза не-connect; бонд есть
+
+    async def fake_ssh_run(ip, port, password, script, timeout=35):
+        seen.append(script)
+        return next(replies)
+
+    orig = stations.ssh_run
+    stations.ssh_run = fake_ssh_run
+    try:
+        msg = asyncio.run(mgr.bt_connect("192.168.1.132"))
+    finally:
+        stations.ssh_run = orig
+    assert "пульт уже сопряжён" in msg and "93:2B:C3:16:C7:4E" in msg, (
+        "бонд на станции → отказ без запуска поиска")
+    assert len(seen) == 2, "после отказа запуска bt-connect не было"
+
+
+def test_station_row_btconn_button_visibility() -> None:
+    """v9.4.6: кнопка «подключить пульт» — только при установленном BT И
+    отсутствии пультов (удалён/не было). При сопряжённом пульте кнопка скрыта
+    (подсказка «замена — сначала удалить»); BT не установлен → кнопки нет."""
+    stations = _stations_module()
+    base = dict(stations.EMPTY_STATION, ip="192.168.1.132", room="Гараж",
+                services={"bt": {"inst": True, "run": True}})
+
+    bonded = dict(base, btBonds="93:2b:c3:16:c7:4e G20SPRO",
+                  btConf="93:2b:c3:16:c7:4e Гараж")
+    row = stations._station_row(1, bonded)
+    assert "подключить пульт" not in row, (
+        "при сопряжённом пульте кнопки «подключить пульт» быть не должно")
+    assert "замена пульта" in row, "подсказка про «удалить» для замены"
+    assert "удалить" in row, "кнопка удаления пульта доступна"
+
+    empty = dict(base, btBonds="", btConf="")
+    row2 = stations._station_row(1, empty)
+    assert "подключить пульт" in row2, (
+        "пульта нет → кнопка «подключить пульт» видна")
+
+    no_bt = dict(base, btBonds="", btConf="", services={})
+    row3 = stations._station_row(1, no_bt)
+    assert "подключить пульт" not in row3, (
+        "BT не установлен → кнопки сопряжения нет")
 
 
 def test_bt_connect_connect_phase_guard() -> None:

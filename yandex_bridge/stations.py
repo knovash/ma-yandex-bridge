@@ -993,6 +993,26 @@ class StationsManager:
                         "обновится сама по готовности (бип)")
         except Exception:  # noqa: BLE001 — фазу не прочитали → обычный запуск
             pass
+        # v9.4.6: сопряжение — только когда пульта НЕТ (владелец 24.12: кнопку
+        # показываем лишь при отсутствии пульта; живая проверка бондов — статус
+        # страницы мог протухнуть со времени последнего «обновить»). Замена =
+        # «удалить» пульт, затем кнопка/клик снова работают.
+        try:
+            raw_bonds = (await self.op_ssh(
+                ip,
+                "for D in /opt/var/lib/bluetooth/*/ /data/opt/bluetooth/*/ "
+                "/data/bluez_data/lib/bluetooth/*/; do ls \"$D\" 2>/dev/null; done "
+                "| grep -E '^[0-9A-F:]{17}$' | sort -u | head -3",
+                timeout=10))
+            # строка бонда — строго MAC (мусор/чужой вывод не триггерит отказ)
+            bonds = [ln.strip() for ln in raw_bonds.splitlines()
+                     if MAC_RE.match(ln.strip())]
+            if bonds:
+                return (f"пульт уже сопряжён ({bonds[0].upper()}) — "
+                        "поиск не запускается. Замена: нажмите «удалить» у "
+                        "пульта в списке, затем «подключить пульт»")
+        except Exception:  # noqa: BLE001 — бонды не прочитались → обычный запуск
+            pass
         # v9.1: каждый клик «подключить пульт» гасит прежние попытки —
         # иначе копии пишут в один bt-scan.out и душат скан друг друга
         kill_prev = ("kill -9 $(ps | grep 'bt-conn[e]ct.sh' | "
@@ -1505,9 +1525,18 @@ def _station_row(n: int, st: dict) -> str:
             for mac_addr, nm in remotes.items()
         )
         remotes_html += f"<ul style='margin:4px 0 0 16px;padding:0'>{items}</ul>"
-    # «подключить пульт» — ВСЕГДА при установленном BT (иначе с 0 пультами
-    # кнопку не видно и сопряжение недоступно со страницы; владелец 22.12)
-    remotes_html += " " + _sbtn("", ip, "btconn", "подключить пульт")
+    # «подключить пульт» — только когда пульта НЕТ (удалён или не подключалось
+    # ни разу; владелец 24.12 — замена прежнего «всегда при установленном BT»,
+    # 22.12): при сопряжённом пульте кнопка скрыта — замена через «удалить»
+    # в списке выше (правило «один пульт на Лайт»). Серверная проверка живых
+    # бондов — в bt_connect() (статус страницы мог протухнуть).
+    if (services.get("bt") or {}).get("inst"):
+        if not remotes:
+            remotes_html += " " + _sbtn("", ip, "btconn", "подключить пульт")
+        else:
+            remotes_html += (
+                " <span class='muted'>(замена пульта — сначала «удалить»)</span>"
+            )
     bt_cell = remotes_html
     bt_conf = str(st.get("btConf") or "")
     if bt_conf:
