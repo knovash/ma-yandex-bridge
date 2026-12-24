@@ -1464,12 +1464,15 @@ def test_stations_btpoll_get_marker() -> None:
 
 
 def test_stations_page_poll_after_btconn() -> None:
-    """После op=btconn страница содержит JS-поллинг ?btpoll=<ip> (обновится
-    сама по готовности); без btconn поллинга на странице нет."""
+    """После op=btconn (прогон реально запущен, «ЗАПУЩЕНО») страница содержит
+    JS-поллинг ?btpoll=<ip>; без btconn поллинга на странице нет. Отказ
+    (v9.4.4/v9.4.6 — «фаза подключения»/«пульт уже сопряжён») поллинг НЕ
+    включает: иначе открытые вкладки штормят станцию SSH-сессиями (v9.4.7)."""
     provider = _FakeProviderForPages()
+    replies = iter(["ЗАПУЩЕНО", "сопряжение уже идёт — фаза подключения. ЖМИТЕ КНОПКИ"])
 
     async def fake_bt_connect(ip: str) -> str:
-        return f"сопряжение на {ip} запущено"
+        return next(replies)
 
     mgr = types.SimpleNamespace(
         last_round_at="", last_scan_at="", last_scan_rows=[],
@@ -1489,6 +1492,11 @@ def test_stations_page_poll_after_btconn() -> None:
     assert "?btpoll=" in page and "btpoll-hint" in page
     page2 = asyncio.run(srv._handle_stations(_FakeRequest(method="GET"))).text
     assert "btpoll-hint" not in page2
+    page3 = asyncio.run(srv._handle_stations(_FakeRequest(
+        {"op": "btconn", "ip": "192.168.1.113"}, method="POST"))).text
+    assert "?btpoll=" not in page3 and "btpoll-hint" not in page3, (
+        "v9.4.7: отказ (без «ЗАПУЩЕНО») поллинг не включает — иначе шторм "
+        "SSH-сессий по открытой вкладке")
 
 
 def test_bt_connect_passes_station_room() -> None:

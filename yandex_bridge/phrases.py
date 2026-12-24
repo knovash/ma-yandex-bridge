@@ -144,6 +144,11 @@ except ImportError:  # standalone-загрузка модуля по файлу 
 
 LOGGER = logging.getLogger(__name__)
 
+# v9.4.7: кэш ответов btpoll (ip → (ts, маркер)) — несколько открытых вкладок
+# «root Ястанции» читают маркер сопряжения из одного чтения за 2с, не плодя
+# SSH-сессии на каждую
+_BTPOLL_CACHE: dict[str, tuple[float, str]] = {}
+
 VOL_STEP = 10  # шаг ma_vol_up/ma_vol_dn (кнопки пульта Vol+/Vol− — CONF_REMOTE_VOLUME_STEP)
 
 # optimistic-громкость пульта: плеер (HomePod) сообщает новый уровень в MA с
@@ -1461,6 +1466,12 @@ class PhraseServer:
         # допрашивает её и обновляется сама (порт java btpoll)
         btpoll_ip = str(request.query.get("btpoll") or "").strip()
         if btpoll_ip:
+            # v9.4.7: кэш 2с на станцию — несколько открытых вкладок не плодят
+            # SSH-сессии (шторм ~1 коннект/сек душил dropbear Гаража)
+            now = time.time()
+            ts, cached = _BTPOLL_CACHE.get(btpoll_ip, (0.0, ""))
+            if now - ts < 2.0:
+                return web.Response(text=cached, content_type="text/plain")
             try:
                 marker = (
                     await mgr.op_ssh(
@@ -1469,6 +1480,7 @@ class PhraseServer:
             except Exception as exc:  # noqa: BLE001 — поллинг не ломает страницу
                 LOGGER.debug("btpoll %s failed: %s", btpoll_ip, exc)
                 marker = ""
+            _BTPOLL_CACHE[btpoll_ip] = (time.time(), marker)
             return web.Response(text=marker, content_type="text/plain")
         page_poll = ""
         out_text = ""
@@ -1479,8 +1491,6 @@ class PhraseServer:
             # адрес моста из запроса пользователя (репойнт станций должен
             # идти на тот же адрес, по которому он сам открывает мост)
             mgr.last_request_host = str(request.host or "").split(":")[0]
-            if op == "btconn":
-                page_poll = ip
             try:
                 out_text = await self._stations_op(
                     mgr, op, ip, form,
@@ -1489,6 +1499,12 @@ class PhraseServer:
             except Exception as exc:  # noqa: BLE001 — ошибка операции видна на странице
                 LOGGER.exception("stations op %s failed", op)
                 out_text = f"ОШИБКА: {exc}"
+            # v9.4.7: JS-поллинг btpoll — только когда прогон РЕАЛЬНО запущен
+            # («ЗАПУЩЕНО» от станции). Отказы (фаза CONNECT, «пульт уже
+            # сопряжён») поллинг не включают: иначе открытые вкладки штормили
+            # станцию SSH-сессиями ~1 коннект/сек (кейс Гараж 24.12)
+            if op == "btconn" and "ЗАПУЩЕНО" in out_text:
+                page_poll = ip
         banner = stations_mod.password_problem_banner(out_text, password)
         return web.Response(
             text=_page_shell(
