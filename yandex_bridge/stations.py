@@ -27,6 +27,7 @@ import json
 import logging
 import re
 import socket
+import time
 from datetime import datetime
 from pathlib import Path
 
@@ -975,6 +976,23 @@ class StationsManager:
             cmd = cmd.replace(
                 "/data/opt/bin/bt-connect.sh ",
                 f'/data/opt/bin/bt-connect.sh "" "{room}" ', 1)
+        # v9.4.4: НЕ убивать прогон в фазе CONNECT (жать кнопки!) — клики каждые
+        # ~80с убивали connect-цикл до успеха (кейс Гараж 24.12 BPR2S: НАЙДЕН →
+        # connect-цикл → клик → kill → снова поиск, по кругу). Файл фазы пишет
+        # bt-connect.sh (v9.4.4) на входе в шаг 4; staleness 240с — зависший
+        # прогон (убит сторожем RUN_MAX) не блокирует новые клики вечно.
+        try:
+            ph = (await self.op_ssh(
+                ip, "cat /tmp/btc-phase 2>/dev/null", timeout=10)).strip()
+            parts = ph.split()
+            if (len(parts) == 2 and parts[0] == "connect"
+                    and parts[1].isdigit()
+                    and time.time() - int(parts[1]) < 240):
+                return ("сопряжение уже идёт — фаза подключения (до ~2 мин). "
+                        "ЖМИТЕ КНОПКИ ПУЛЬТА и не перезапускайте: страница "
+                        "обновится сама по готовности (бип)")
+        except Exception:  # noqa: BLE001 — фазу не прочитали → обычный запуск
+            pass
         # v9.1: каждый клик «подключить пульт» гасит прежние попытки —
         # иначе копии пишут в один bt-scan.out и душат скан друг друга
         kill_prev = ("kill -9 $(ps | grep 'bt-conn[e]ct.sh' | "

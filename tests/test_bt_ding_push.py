@@ -92,6 +92,15 @@ def test_btconnect_search_time_limits() -> None:
     assert "уже подключён, слушатель работает" in sh and "exit 0" in sh, (
         "v9.4.3: Connected+Paired+слушатель жив → тихий выход с маркером ok: "
         "без поисков, pair-попыток, бипов и рестарта слушателя")
+    assert 'echo "connect $(date +%s)" > /tmp/btc-phase' in sh, (
+        "v9.4.4: скрипт пишет фазу CONNECT для моста")
+    assert sh.count("rm -f /tmp/btc-phase") >= 4, (
+        "v9.4.4: фаза чистится на всех выходах (ok, fail ×3, сторож)")
+    src = (BRIDGE / "stations.py").read_text(encoding="utf-8")
+    assert "btc-phase" in src and "фаза подключения" in src, (
+        "v9.4.4: мост не убивает прогон в фазе CONNECT — клик возвращает "
+        "«жмите кнопки» (кейс Гараж 24.12: клики каждые ~80с убивали "
+        "connect-цикл BPR2S до успеха)")
     src = (BRIDGE / "stations.py").read_text(encoding="utf-8")
     assert "поиск до 1 минуты" in src, "честный текст на странице"
     assert "++n>70" in src, "JS-поллинг ограничен бюджетом прогона (~210с)"

@@ -77,7 +77,7 @@ rm -f "$DONE"
 # 2) пишем fail и снимаем прогон ( leftover-скан добьёт killall следующего прогона).
 RUN_MAX="${BT_RUN_MAX:-180}"
 ( sleep "$RUN_MAX"; kill -0 $$ 2>/dev/null || exit 0; \
-  echo fail > "$DONE" 2>/dev/null; kill -9 $$ 2>/dev/null ) >/dev/null 2>&1 &
+  echo fail > "$DONE" 2>/dev/null; rm -f /tmp/btc-phase 2>/dev/null; kill -9 $$ 2>/dev/null ) >/dev/null 2>&1 &
 WDOG=$!
 # v9.3.3: застрявший aplay от прошлого прогона (ALSA-устройство занято —
 # timeout(1) на станции нет, висит вечно, State S/D) держал pcm: success
@@ -242,7 +242,8 @@ done
 fi   # конец «поиск не пропущен» (пре-чек bonded-линка v9.3.3)
 if [ -z "$FOUND" ]; then
   if [ -n "$MAC" ]; then log "ПУЛЬТ $MAC за ${WAIT}с не найден (комбо/батарейка/расстояние 1-2м)"
-  else log "за ${WAIT}с пульт не замечен. Комбо: G20S=OK+Return, ATV3=Back+Home, Xiaomi=Home+Menu, BPR2S=OK+Vol-. Удлинить: BT_WAIT=120 $0"; fi
+  else log "за ${WAIT}с пульт не замечен. Комбо: G20S=OK+Return, ATV3=OK+Vol-, Xiaomi=Home+Menu, BPR2S=OK+Vol-. Удлинить: BT_WAIT=120 $0"; fi
+  rm -f /tmp/btc-phase 2>/dev/null
   echo fail > "$DONE"
   exit 1
 fi
@@ -311,6 +312,7 @@ else
     log "Если пульт раньше был спарен с ДРУГОЙ станцией — сбросьте его память:"
     log "  ATV3: OK+Vol- 15с (LED длинная вспышка); G20S: OK+Return 15с;"
     log "  затем обычное комбо паринга (3-5с) и перезапустите $0"
+    rm -f /tmp/btc-phase 2>/dev/null
     echo fail > "$DONE"
     exit 2
   }
@@ -329,6 +331,10 @@ if [ -x /opt/bin/btmgmt ]; then
 fi
 
 log "4. CONNECT-цикл до event-узла (жать кнопки!)"
+# v9.4.4: фаза для моста — клик «подключить пульт» в этой фазе НЕ перезапускает
+# прогон (клики каждые ~80с убивали connect-цикл до успеха; кейс Гараж 24.12
+# BPR2S: НАЙДЕН → connect-цикл → клик → kill → снова поиск, по кругу)
+echo "connect $(date +%s)" > /tmp/btc-phase
 i=0; NODE=""
 while [ $i -lt 12 ]; do
   # v9.3.5: СТОРОЖ на connect (не флаг bluetoothctl!): --timeout у него только
@@ -343,7 +349,7 @@ while [ $i -lt 12 ]; do
   [ -n "$NODE" ] && break
   i=$((i+1))
 done
-[ -n "$NODE" ] || { log "узел не появился (лог демона: /tmp/bt-connect.log, /tmp/bt-boot.log)"; echo fail > "$DONE"; exit 3; }
+[ -n "$NODE" ] || { log "узел не появился (лог демона: /tmp/bt-connect.log, /tmp/bt-boot.log)"; rm -f /tmp/btc-phase 2>/dev/null; echo fail > "$DONE"; exit 3; }
 log "   УЗЕЛ: /dev/input/$NODE"
 # v9.4: узел есть — сопряжение состоялось; глобальный сторож прогона не нужен
 # (остаток пути — bounded-вызовы; сторож мог бы убить success посреди озвучки)
@@ -414,4 +420,5 @@ sleep 2
 log "ГОТОВО! Пульт $MAC подключён, узел $NODE, слушатель работает."
 log "Кнопки: ◀▶=треки, OK=пауза, VOL±, Home=switch_here, Search=что играет, цифры=избранное."
 log "Ребут станции поднимет всё сам (S99btkeys); вручную: bt-listeners-start.sh"
+rm -f /tmp/btc-phase 2>/dev/null
 echo ok > "$DONE"

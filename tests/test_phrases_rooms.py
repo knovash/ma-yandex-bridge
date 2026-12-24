@@ -1532,12 +1532,69 @@ def test_bt_connect_passes_station_room() -> None:
         asyncio.run(mgr.bt_connect("192.168.1.999"))
     finally:
         stations.ssh_run = orig
-    assert '/data/opt/bin/bt-connect.sh "" "Гараж"' in seen[0], (
+    assert seen[0] == "cat /tmp/btc-phase 2>/dev/null", (
+        "v9.4.4: первый вызов — проба фазы CONNECT (/tmp/btc-phase)")
+    assert '/data/opt/bin/bt-connect.sh "" "Гараж"' in seen[1], (
         "комната станции — вторым аргументом ($2=room), первый пуст (MAC=автопоиск); "
         "внутрь одинарных кавычек setsid sh -c '…' комната вставляется в двойных"
     )
-    assert '/data/opt/bin/bt-connect.sh ""' not in seen[1] \
-        and "bt-connect.sh </dev/null" in seen[1], "без комнаты — прежний вызов"
+    assert seen[2] == "cat /tmp/btc-phase 2>/dev/null"
+    assert '/data/opt/bin/bt-connect.sh ""' not in seen[3] \
+        and "bt-connect.sh </dev/null" in seen[3], "без комнаты — прежний вызов"
+
+
+def test_bt_connect_connect_phase_guard() -> None:
+    """v9.4.4: клик «подключить пульт» во время фазы CONNECT НЕ убивает прогон —
+    мост читает /tmp/btc-phase станции и возвращает «ЖМИТЕ КНОПКИ», не запуская
+    новый прогон (кейс Гараж 24.12: клики каждые ~80с убивали connect-цикл
+    BPR2S до успеха: НАЙДЕН → connect-цикл → клик → kill → снова поиск).
+    Протухшая фаза (>240с = RUN_MAX-бюджет) → обычный запуск."""
+    stations = _stations_module()
+    import time as _time
+
+    class _Prov:
+        def __init__(self) -> None:
+            self.raw = json.dumps({"stations": [
+                dict(stations.EMPTY_STATION, ip="192.168.1.132", room="Гараж"),
+            ], "sshPassword": "1234"})
+
+        def stations_raw(self) -> str:
+            return self.raw
+
+        async def set_stations_root(self, raw: str) -> None:
+            self.raw = raw
+
+        def get_config_value(self, key: str) -> str:
+            return ""
+
+    provider = _Prov()
+    ctx = types.SimpleNamespace(provider=provider, rooms={}, mass=None)
+    stations.set_context(ctx)
+    mgr = stations.StationsManager(ctx)
+    seen: list[str] = []
+    fresh = str(int(_time.time()) - 30)
+    stale = str(int(_time.time()) - 600)
+    replies = iter([f"connect {fresh}", f"connect {stale}"])
+
+    async def fake_ssh_run(ip, port, password, script, timeout=35):
+        seen.append(script)
+        if script.startswith("cat /tmp/btc-phase"):
+            return next(replies)
+        return "ЗАПУЩЕНО"
+
+    orig = stations.ssh_run
+    stations.ssh_run = fake_ssh_run
+    try:
+        msg = asyncio.run(mgr.bt_connect("192.168.1.132"))
+        assert seen == ["cat /tmp/btc-phase 2>/dev/null"], (
+            "в фазе CONNECT новый прогон не запускается")
+        msg2 = asyncio.run(mgr.bt_connect("192.168.1.132"))
+    finally:
+        stations.ssh_run = orig
+    assert "фаза подключения" in msg and "ЖМИТЕ КНОПКИ" in msg, (
+        "свежая фаза CONNECT → клик не перезапускает прогон")
+    assert any("bt-connect.sh" in s for s in seen), (
+        "протухшая фаза (>240с) → обычный запуск прогонa")
 
 
 # --- btPlayer (рулит плеером) / add_station ---------------------------------
