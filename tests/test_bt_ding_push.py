@@ -107,6 +107,9 @@ def test_btconnect_search_time_limits() -> None:
     assert "пульт уже сопряжён" in src, (
         "v9.4.6: bt_connect отказывает при живом бонде (сопряжение — только "
         "когда пульта нет)")
+    assert "BT_CONFIRM_SOUND_CMD" in src, (
+        "v9.4.9: отказ «пульт уже сопряжён» звучит коротким success-бипом "
+        "(guard отказывает до запуска скрипта — звук должен идти с моста)")
     src = (BRIDGE / "stations.py").read_text(encoding="utf-8")
     assert "поиск до 1 минуты" in src, "честный текст на странице"
     assert "++n>70" in src, "JS-поллинг ограничен бюджетом прогона (~210с)"

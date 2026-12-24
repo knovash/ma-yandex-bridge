@@ -548,6 +548,17 @@ BT_CONNECT_CMD = (
     "setsid sh -c 'setsid /bin/sh /data/opt/bin/bt-connect.sh </dev/null >/tmp/btc-page.log 2>&1 &'"
     " >/dev/null 2>&1; sleep 1; echo ЗАПУЩЕНО"
 )
+# v9.4.9: короткий success-бип «пульт сопряжён» для пути отказа bt_connect —
+# guard «пульт уже сопряжён» срабатывает ДО запуска bt-connect.sh, чей быстрый
+# выход звучал в v9.4.5; без этого клик при подключённом пульте звучал тишиной
+BT_CONFIRM_SOUND_CMD = (
+    "for F in /data/btremote/success.wav /data/btremote/ding.wav "
+    "/data/opt/sounds/beep.wav; do [ -s \"$F\" ] || continue; "
+    "for P in $(pidof aplay 2>/dev/null); do kill -9 $P 2>/dev/null; done; "
+    "aplay -q \"$F\" >/dev/null 2>&1 & AP=$!; "
+    "( sleep 4; kill -9 $AP 2>/dev/null ) >/dev/null 2>&1 & wait $AP 2>/dev/null; "
+    "break; done"
+)
 
 # комплект фич рут-станции для переустановки на «чистой» станции
 # Актуальные версии фич — в РЕПОЗИТОРИИ (station_features/, сняты со станций
@@ -1015,6 +1026,13 @@ class StationsManager:
                     apply_status_sync(root, st, res, None)
                     await self._save(root)
                 except Exception:  # noqa: BLE001 — статус не критичен для отказа
+                    pass
+                # v9.4.9: короткий success-бип «пульт сопряжён» — звуковая
+                # обратная связь клика (сам guard отказывает до запуска
+                # bt-connect.sh, чей быстрый выход звучал в v9.4.5)
+                try:
+                    await self.op_ssh(ip, BT_CONFIRM_SOUND_CMD, timeout=10)
+                except Exception:  # noqa: BLE001 — звук не критичен для отказа
                     pass
                 return (f"пульт уже сопряжён ({bonds[0].upper()}) — "
                         "поиск не запускается. Замена: нажмите «удалить» у "

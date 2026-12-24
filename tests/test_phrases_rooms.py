@@ -1645,9 +1645,10 @@ def test_bt_connect_refuses_when_bonded() -> None:
         stations.ssh_run = orig
     assert "пульт уже сопряжён" in msg and "93:2B:C3:16:C7:4E" in msg, (
         "бонд на станции → отказ без запуска поиска")
-    assert len(seen) == 3, (
-        "после отказа: проба фазы + проба бондов + свежий статус, запуска нет")
-    assert "BT_REMOTES" in seen[2], "третий вызов — синк статуса (кнопка скроется)"
+    assert len(seen) == 4, (
+        "после отказа: фаза + бонды + статус + звук-подтверждение, запуска нет")
+    assert "success.wav" in seen[3], (
+        "v9.4.9: отказ звучит success-бипом (мост играет его сам)")
 
 
 def test_station_row_btconn_button_visibility() -> None:
