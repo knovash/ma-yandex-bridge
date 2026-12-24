@@ -53,8 +53,7 @@ def test_btconnect_local_file_only() -> None:
     assert "/sounds/ding.wav" not in src, "ссылки на мост в ding() нет"
     # фоллбек-бипы станции остаются легитимными (/data/opt/sounds/beep*.wav)
     body = src.split("ding(){", 1)[1].split("\n}", 1)[0]
-    assert '[ -s "$SND" ] || return 1' in body, "нет файла → фоллбек на бип"
-    assert "aplay" in body, "играет локальный aplay"
+    assert 'snd_play "$SND"' in body, "ding идёт через snd_play (default + fallback plughw)"
 
 
 def test_btconn_room_is_second_arg() -> None:
@@ -111,12 +110,16 @@ def test_btconnect_search_time_limits() -> None:
         "v9.4.9: отказ «пульт уже сопряжён» звучит коротким success-бипом "
         "(guard отказывает до запуска скрипта — звук должен идти с моста)")
     sh = (BT / "bt-connect.sh").read_text(encoding="utf-8")
-    assert "FAILSND=/data/btremote/fail.wav" in sh and "wait $FP" in sh, (
+    assert "fail_snd" in sh and "snd_play /data/btremote/fail.wav" in sh, (
         "v9.4.10: fail «пульт не найден» играет мелодию ошибки (Terran Error, "
-        "fail.wav пушится с BT-фичей), aplay со сторожем")
+        "fail.wav пушится с BT-фичей) через snd_play")
     assert sh.count("fail_snd") >= 4, (
         "v9.4.10: мелодия ошибки на ВСЕХ fail-ветках (пульт не найден / пара "
         "не прошла / узел не появился)")
+    assert "snd_play(){" in sh and "plughw:0,0" in sh, (
+        "v9.4.12: snd_play — default, при зависании (ALSA-клинч dmix: "
+        "PREPARED/hw_ptr=0, кейс Гараж 24.12 23:19: звуки молчали) fallback "
+        "plughw:0,0; ding/fail_snd/play_s идут через snd_play")
     src = (BRIDGE / "stations.py").read_text(encoding="utf-8")
     assert "поиск до 1 минуты" in src, "честный текст на странице"
     assert "++n>70" in src, "JS-поллинг ограничен бюджетом прогона (~210с)"

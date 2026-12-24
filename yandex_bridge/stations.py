@@ -548,16 +548,19 @@ BT_CONNECT_CMD = (
     "setsid sh -c 'setsid /bin/sh /data/opt/bin/bt-connect.sh </dev/null >/tmp/btc-page.log 2>&1 &'"
     " >/dev/null 2>&1; sleep 1; echo ЗАПУЩЕНО"
 )
-# v9.4.9: короткий success-бип «пульт сопряжён» для пути отказа bt_connect —
+# v9.4.9+v9.4.12: короткий success-бип «пульт сопряжён» для пути отказа bt_connect —
 # guard «пульт уже сопряжён» срабатывает ДО запуска bt-connect.sh, чей быстрый
-# выход звучал в v9.4.5; без этого клик при подключённом пульте звучал тишиной
+# выход звучал в v9.4.5; без этого клик при подключённом пульте звучал тишиной.
+# Fallback plughw:0,0 — при ALSA-клинче dmix (см. snd_play в bt-connect v9.4.12)
 BT_CONFIRM_SOUND_CMD = (
-    "for F in /data/btremote/success.wav /data/btremote/ding.wav "
-    "/data/opt/sounds/beep.wav; do [ -s \"$F\" ] || continue; "
+    "F=/data/btremote/success.wav; [ -s \"$F\" ] || F=/data/btremote/ding.wav; "
+    "[ -s \"$F\" ] || F=/data/opt/sounds/beep.wav; [ -s \"$F\" ] || exit 0; "
     "for P in $(pidof aplay 2>/dev/null); do kill -9 $P 2>/dev/null; done; "
     "aplay -q \"$F\" >/dev/null 2>&1 & AP=$!; "
     "( sleep 4; kill -9 $AP 2>/dev/null ) >/dev/null 2>&1 & wait $AP 2>/dev/null; "
-    "break; done"
+    "[ $? = 0 ] && exit 0; "
+    "aplay -D plughw:0,0 -q \"$F\" >/dev/null 2>&1 & AP=$!; "
+    "( sleep 4; kill -9 $AP 2>/dev/null ) >/dev/null 2>&1 & wait $AP 2>/dev/null; exit 0"
 )
 
 # комплект фич рут-станции для переустановки на «чистой» станции

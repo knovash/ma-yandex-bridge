@@ -105,28 +105,39 @@ killpat(){ for p in $(ps | grep -E "$1" | awk '{print $1}'); do kill -9 $p 2>/de
 # наткнувшись на занятое ALSA-устройство, висит ВЕЧНО: застрявший фоновый
 # ding становился зомби (держал pcm — все дальнейшие звуки молчали; PCB
 # ding.wav переживал kill прогона — кейс 23.12, Спальня .113).
-ding(){
-  [ -s "$SND" ] || return 1
+# v9.4.12: snd_play — играем звук через default (dmix, сосуществует с Алисой);
+# при зависании (ALSA-клинч: dmix-«владелец» hw убит kill -9 → клики висят в
+# PREPARED, hw_ptr=0 — кейс Гараж 24.12 23:19: все звуки молчали, лечилось
+# рестартом maind --mediad) — fallback на plughw:0,0 напрямую. aplay всегда
+# со сторожем (timeout на станции нет). $1=file $2=сек сторожа (дефолт 5)
+snd_play(){
+  F="$1"; T="${2:-5}"
+  [ -s "$F" ] || return 1
   for P in $(pidof aplay 2>/dev/null); do kill -9 $P 2>/dev/null; done
-  aplay -q "$SND" >/dev/null 2>&1 &
+  aplay -q "$F" >/dev/null 2>&1 &
   AP=$!
-  ( sleep 3; kill -9 $AP 2>/dev/null ) >/dev/null 2>&1 &
-  return 0
+  ( sleep "$T"; kill -9 $AP 2>/dev/null ) >/dev/null 2>&1 &
+  wait $AP 2>/dev/null
+  [ "$?" = 0 ] && return 0
+  aplay -D plughw:0,0 -q "$F" >/dev/null 2>&1 &
+  AP=$!
+  ( sleep "$T"; kill -9 $AP 2>/dev/null ) >/dev/null 2>&1 &
+  wait $AP 2>/dev/null
+  return $?
 }
 
 # v9.4.10: мелодия ошибки «пульт не найден» (Terran Error → /data/btremote/
 # fail.wav, пушится с BT-фичей; нет файла — тихий fail, маркер всё равно
 # обновит страницу). Звучит на ВСЕХ fail-выходах: пульт не найден (exit 1),
 # пара не прошла за 3 попытки (exit 2), узел не появился (exit 3).
-# aplay со сторожем 6с — timeout на станции нет (v9.3.3)
 fail_snd(){
-  FAILSND=/data/btremote/fail.wav
-  [ -s "$FAILSND" ] || return 0
-  for P in $(pidof aplay 2>/dev/null); do kill -9 $P 2>/dev/null; done
-  aplay -q "$FAILSND" >/dev/null 2>&1 &
-  FP=$!
-  ( sleep 6; kill -9 $FP 2>/dev/null ) >/dev/null 2>&1 &
-  wait $FP 2>/dev/null
+  snd_play /data/btremote/fail.wav 6
+  return 0
+}
+
+# ding поиска — начало каждой попытки скана
+ding(){
+  snd_play "$SND" 3
   return 0
 }
 
@@ -395,13 +406,8 @@ kill -9 "$WDOG" 2>/dev/null
 # 19:35: лог обрывался на «УЗЕЛ»). Теперь в любом случае идём к «ГОТОВО».
 play_s() {
   [ -s "$1" ] || return 9
-  for P in $(pidof aplay 2>/dev/null); do kill -9 $P 2>/dev/null; done
-  sleep 0.2
-  aplay -q "$1" >/dev/null 2>&1 &
-  AP=$!
-  ( sleep 4; kill -9 $AP 2>/dev/null ) >/dev/null 2>&1 &
-  wait $AP 2>/dev/null
-  return $?
+  snd_play "$1" 4
+  return 0
 }
 SUC=/data/btremote/success.wav
 ding_ok=no
