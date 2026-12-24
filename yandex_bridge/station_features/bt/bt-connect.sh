@@ -149,8 +149,11 @@ fi
 # ядра. Поэтому: bonded есть → фоновая connect-попытка + в цикле скана ловим
 # появление линка bonded-пульта → success без pair и без комбо.
 ADAPTER0=$(hciconfig hci0 2>/dev/null | grep -oE '[0-9A-F:]{17}' | head -1)
-[ -z "$ADAPTER0" ] && ADAPTER0=$(ls /data/opt/bluetooth 2>/dev/null | grep -E '^[0-9A-F:]{17}$' | head -1)
-BONDS=$(ls "/data/opt/bluetooth/$ADAPTER0" 2>/dev/null | grep -E '^[0-9A-F:]{17}$')
+# v9.4.1: бонды ищем во ВСЕХ трёх хранилищах (как bt-listeners-start v5) —
+# кейс 24.12 Гараж .132: бонд G20SPRO лежал в /opt/var/lib/bluetooth, шаг 0b
+# читал только /data/opt/bluetooth → быстрый путь «пульт уже ваш» не срабатывал,
+# каждый клик гонял полный поиск и ловил ЧУЖОЙ рекламный пульт в скане
+BONDS=$(for D in /opt/var/lib/bluetooth/*/ /data/opt/bluetooth/*/ /data/bluez_data/lib/bluetooth/*/; do ls "$D" 2>/dev/null; done | grep -E '^[0-9A-F:]{17}$' | sort -u)
 if [ -z "$MAC" ] && [ -n "$BONDS" ]; then
   log "0b. на станции bonded пульт $BONDS: если он ваш — ПОЩЁЛКАЙТЕ КНОПКАМИ (success без комбо); если подключаете НОВЫЙ — комбо паринга"
   # v9.3.5: сторож 6с (--timeout у bluetoothctl только для scan — connect

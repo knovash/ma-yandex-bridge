@@ -83,6 +83,9 @@ def test_btconnect_search_time_limits() -> None:
         "перед ok-маркером сторож обезврежен")
     assert "T0=$(date +%s)" in sh and '[ "$EL" -ge "$WAIT" ] && break' in sh, (
         "поиск ограничен по часам (wall clock), не по квантам n+=5")
+    assert "/opt/var/lib/bluetooth/*/" in sh and "sort -u" in sh, (
+        "v9.4.1: шаг 0b читает бонды из ВСЕХ трёх хранилищ (кейс Гараж .132: "
+        "бонд G20SPRO в /opt/var/lib — быстрый путь не срабатывал)")
     src = (BRIDGE / "stations.py").read_text(encoding="utf-8")
     assert "поиск до 1 минуты" in src, "честный текст на странице"
     assert "++n>70" in src, "JS-поллинг ограничен бюджетом прогона (~210с)"
