@@ -79,13 +79,19 @@ def test_btconnect_search_time_limits() -> None:
     sh = (BT / "bt-connect.sh").read_text(encoding="utf-8")
     assert 'RUN_MAX="${BT_RUN_MAX:-180}"' in sh, "глобальный сторож прогона"
     assert "kill -0 $$" in sh, "сторож не пишет fail в маркер нового прогона"
-    assert sh.index('kill -9 "$WDOG"') < sh.index('echo ok > "$DONE"'), (
-        "перед ok-маркером сторож обезврежен")
+    assert sh.index('kill -9 "$WDOG"') < sh.rindex('echo ok > "$DONE"'), (
+        "перед финальным ok-маркером сторож обезврежен (ранний ok тихого "
+        "выхода 0b безопасен: сирота-сторож видит мёртвый $$ и молчит)")
     assert "T0=$(date +%s)" in sh and '[ "$EL" -ge "$WAIT" ] && break' in sh, (
         "поиск ограничен по часам (wall clock), не по квантам n+=5")
     assert "/opt/var/lib/bluetooth/*/" in sh and "sort -u" in sh, (
         "v9.4.1: шаг 0b читает бонды из ВСЕХ трёх хранилищ (кейс Гараж .132: "
         "бонд G20SPRO в /opt/var/lib — быстрый путь не срабатывал)")
+    assert sh.count("/opt/var/lib/bluetooth/*/") >= 3, (
+        "v9.4.3: бонды/имя — из всех хранилищ (0b, BONDED-проверка, Name)")
+    assert "уже подключён, слушатель работает" in sh and "exit 0" in sh, (
+        "v9.4.3: Connected+Paired+слушатель жив → тихий выход с маркером ok: "
+        "без поисков, pair-попыток, бипов и рестарта слушателя")
     src = (BRIDGE / "stations.py").read_text(encoding="utf-8")
     assert "поиск до 1 минуты" in src, "честный текст на странице"
     assert "++n>70" in src, "JS-поллинг ограничен бюджетом прогона (~210с)"

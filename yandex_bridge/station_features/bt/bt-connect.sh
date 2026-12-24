@@ -155,6 +155,22 @@ ADAPTER0=$(hciconfig hci0 2>/dev/null | grep -oE '[0-9A-F:]{17}' | head -1)
 # каждый клик гонял полный поиск и ловил ЧУЖОЙ рекламный пульт в скане
 BONDS=$(for D in /opt/var/lib/bluetooth/*/ /data/opt/bluetooth/*/ /data/bluez_data/lib/bluetooth/*/; do ls "$D" 2>/dev/null; done | grep -E '^[0-9A-F:]{17}$' | sort -u)
 if [ -z "$MAC" ] && [ -n "$BONDS" ]; then
+  # v9.4.3 (владелец 24.12: «останавливать если пульт подключен»): bonded пульт
+  # УЖЕ подключён и слушатель жив → ТИХИЙ мгновенный выход: маркер ok для
+  # страницы, БЕЗ поисков, pair-попыток, success-бипов и рестарта слушателя
+  # (кейс Гараж .132: клики каждые ~20с перезапускали слушателя и звучали
+  # success-звуком — владелец принимал его за «пик поиска»)
+  for B in $BONDS; do
+    INFOB=$($BCTL info "$B" 2>/dev/null | sed 's/\x1b\[[0-9;]*m//g')
+    printf '%s\n' "$INFOB" | grep -q 'Connected: yes' || continue
+    printf '%s\n' "$INFOB" | grep -q 'Paired: yes' || continue
+    UNIQB=$(echo "$B" | tr 'A-Z' 'a-z')
+    if ps | grep -v grep | grep -q "btrc[v] $UNIQB"; then
+      log "0b. bonded пульт $B уже подключён, слушатель работает — выхожу, поиск не нужен"
+      echo ok > "$DONE"
+      exit 0
+    fi
+  done
   log "0b. на станции bonded пульт $BONDS: если он ваш — ПОЩЁЛКАЙТЕ КНОПКАМИ (success без комбо); если подключаете НОВЫЙ — комбо паринга"
   # v9.3.5: сторож 6с (--timeout у bluetoothctl только для scan — connect
   # игнорирует и висит вечно; фоновый висящий снимет killall следующего прогона)
@@ -234,13 +250,17 @@ fi
 UNIQ=$(echo "$MAC" | tr 'A-Z' 'a-z')
 ADAPTER=$(hciconfig hci0 2>/dev/null | grep -oE '[0-9A-F:]{17}' | head -1)
 [ -n "$ADAPTER" ] || ADAPTER=$(ls /data/opt/bluetooth | grep -E '^[0-9A-F:]{17}$' | head -1)
-# имя: из бонда (надёжно), иначе из скана
-NAME=$(grep '^Name=' "/data/opt/bluetooth/$ADAPTER/$MAC/info" 2>/dev/null | cut -d= -f2)
+# имя: из бонда (надёжно; v9.4.3 — любое хранилище), иначе из скана
+NAME=$(for D in /opt/var/lib/bluetooth/*/ /data/opt/bluetooth/*/ /data/bluez_data/lib/bluetooth/*/; do grep '^Name=' "${D}$MAC/info" 2>/dev/null; done | head -1 | cut -d= -f2)
 [ -n "$NAME" ] || NAME=$(clean | grep "Device $MAC" | grep -vE "UUIDs|RSSI|Connected|Paired|AdvertisingFlags|TxPower|Pairable|Trusted|Blocked|Alias|Modalias|ManufacturerData|ServiceData|ServicesResolved|Battery" | tail -1 | sed "s/.*Device $MAC //" | grep -E '[А-Яа-яA-Za-z0-9]' | head -1)
 log "   НАЙДЕН: ${NAME:-новый пульт} ($MAC)"
 
 BONDED=0
-[ -d "/data/opt/bluetooth/$ADAPTER/$MAC" ] && BONDED=1
+# v9.4.3: бонд ищем во ВСЕХ трёх хранилищах (только /data/opt — бонд G20SPRO
+# Гаража лежал в /opt/var/lib → «новый пульт» → лишняя PAIR-попытка AlreadyExists)
+for D in /opt/var/lib/bluetooth/*/ /data/opt/bluetooth/*/ /data/bluez_data/lib/bluetooth/*/; do
+  [ -d "${D}$MAC" ] && BONDED=1
+done
 # v9.3.6: верим RUNTIME bluez, а не только файлу /data/opt: kill -9 висящих
 # прогонов оставлял рассинхрон «файл жив — Paired: no»: pair-пропуск давал
 # линк без ключей — HOG не поднимался, узла нет (19:57-58 .113). Ведём через
