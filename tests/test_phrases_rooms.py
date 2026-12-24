@@ -1464,10 +1464,13 @@ def test_stations_btpoll_get_marker() -> None:
 
 
 def test_stations_page_poll_after_btconn() -> None:
-    """После op=btconn (прогон реально запущен, «ЗАПУЩЕНО») страница содержит
-    JS-поллинг ?btpoll=<ip>; без btconn поллинга на странице нет. Отказ
-    (v9.4.4/v9.4.6 — «фаза подключения»/«пульт уже сопряжён») поллинг НЕ
-    включает: иначе открытые вкладки штормят станцию SSH-сессиями (v9.4.7)."""
+    """v9.4.11 (PRG — Post/Redirect/Get): POST btconn с реальным запуском
+    («ЗАПУЩЕНО») → 302 на GET /stations?btpoll_show=<ip> (страница с
+    JS-поллингом маркера); отказ («фаза подключения»/«пульт уже сопряжён»)
+    рендерится НАПРЯМУЮ, без поллинга. Прежний рендер в ответе на POST ломал
+    цикл поллинга: его location.reload() переотправлял POST (браузер молча
+    ресабмитит форму при JS-reload) → новый прогон каждые ~70с БЕЗ единого
+    клика (Гараж 24.12: 23:09→23:10→23:11 — три прогона на один клик)."""
     provider = _FakeProviderForPages()
     replies = iter(["ЗАПУЩЕНО", "сопряжение уже идёт — фаза подключения. ЖМИТЕ КНОПКИ"])
 
@@ -1486,17 +1489,32 @@ def test_stations_page_poll_after_btconn() -> None:
             return json.dumps({"stations": [], "sshPassword": "1234"})
 
     srv.ctx.provider = _Prov()
+
+    found = None
+    try:
+        found = asyncio.run(srv._handle_stations(_FakeRequest(
+            {"op": "btconn", "ip": "192.168.1.113"}, method="POST")))
+    except Exception as exc:  # web.HTTPFound — в aiohttp это и Response, и Exception
+        found = exc
+    assert getattr(found, "status", None) == 302, (
+        "v9.4.11: запуск сопряжения → 302 (PRG), а не рендер POST-страницы")
+    loc = found.headers["Location"]
+    assert "btpoll_show=192.168.1.113" in loc, loc
+
     page = asyncio.run(srv._handle_stations(_FakeRequest(
-        {"op": "btconn", "ip": "192.168.1.113"}, method="POST"))).text
+        query={"btpoll_show": "192.168.1.113"}))).text
     assert "var ip='192.168.1.113'" in page, "JS-поллинг с адресом станции"
     assert "?btpoll=" in page and "btpoll-hint" in page
-    page2 = asyncio.run(srv._handle_stations(_FakeRequest(method="GET"))).text
-    assert "btpoll-hint" not in page2
+    assert "location.href=location.pathname" in page, (
+        "v9.4.11: поллер уходит на ЧИСТЫЙ GET /stations — reload переотправлял "
+        "POST и перезапускал прогон")
+    page_clean = asyncio.run(srv._handle_stations(_FakeRequest())).text
+    assert "btpoll-hint" not in page_clean
     page3 = asyncio.run(srv._handle_stations(_FakeRequest(
         {"op": "btconn", "ip": "192.168.1.113"}, method="POST"))).text
     assert "?btpoll=" not in page3 and "btpoll-hint" not in page3, (
-        "v9.4.7: отказ (без «ЗАПУЩЕНО») поллинг не включает — иначе шторм "
-        "SSH-сессий по открытой вкладке")
+        "v9.4.7: отказ (без «ЗАПУЩЕНО») рендерится напрямую без поллинга")
+    assert "фаза подключения" in page3, "сообщение отказа видно на странице"
 
 
 def test_stations_row_updates_after_btrm() -> None:

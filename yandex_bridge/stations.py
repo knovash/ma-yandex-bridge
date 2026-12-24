@@ -1752,7 +1752,11 @@ def render_page(mgr: StationsManager, root: dict, out_text: str = "",
             "fetch(location.pathname+'?btpoll='+ip,{cache:'no-store'})"
             ".then(function(r){return r.text()})"
             ".then(function(s){s=s.trim();"
-            "if(s==='ok'||s==='fail'||++n>70){clearInterval(t);location.reload();}"
+            "if(s==='ok'||s==='fail'||++n>70){clearInterval(t);"
+            # v9.4.11: уход на ЧИСТЫЙ /stations (без query) — location.reload()
+            # на странице, загруженной POST, переотправлял форму → прогон
+            # перезапускался сам (кейс Гараж 24.12)
+            "location.href=location.pathname;}"
             "else if(h){h.textContent='идёт сопряжение пульта '+ip+'… ('+(n*3)+'с)';}})"
             ".catch(function(){});},3000);})();</script>"
         )

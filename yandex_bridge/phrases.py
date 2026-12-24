@@ -1500,11 +1500,27 @@ class PhraseServer:
                 LOGGER.exception("stations op %s failed", op)
                 out_text = f"ОШИБКА: {exc}"
             # v9.4.7: JS-поллинг btpoll — только когда прогон РЕАЛЬНО запущен
-            # («ЗАПУЩЕНО» от станции). Отказы (фаза CONNECT, «пульт уже
-            # сопряжён») поллинг не включают: иначе открытые вкладки штормили
-            # станцию SSH-сессиями ~1 коннект/сек (кейс Гараж 24.12)
+            # («ЗАПУЩЕНО»); отказы (фаза CONNECT, «пульт уже сопряжён») поллинг
+            # не включают — иначе открытые вкладки штормят станцию SSH (Гараж 24.12)
             if op == "btconn" and "ЗАПУЩЕНО" in out_text:
-                page_poll = ip
+                # v9.4.11 (PRG — Post/Redirect/Get): 302 на GET ?btpoll_show=…
+                # Прежний рендер страницы в ответе на POST ломал цикл поллинга:
+                # его location.reload() переотправлял POST (браузер молча
+                # ресабмитит форму при JS-reload) → новый прогон каждые ~70с
+                # БЕЗ единого клика (Гараж 24.12 23:09→23:10→23:11 — три
+                # прогона на один клик «подключить пульт»)
+                ip_qs = "".join(
+                    c for c in ip if c.isdigit() or c == ".") or "0.0.0.0"
+                raise web.HTTPFound(
+                    f"/stations?btpoll_show={urllib.parse.quote(ip_qs)}")
+            # отказы (фаза CONNECT, «пульт уже сопряжён») рендерим напрямую:
+            # поллинг не включается (v9.4.7), свежий root — ниже (v9.4.8)
+        if request.method != "POST":
+            # v9.4.11: GET ?btpoll_show=<ip> — страница с поллингом сопряжения
+            # (после 302-редиректа POST btconn); ip — только цифры и точки
+            page_poll = "".join(
+                c for c in str(request.query.get("btpoll_show") or "")
+                if c.isdigit() or c == ".")
         banner = stations_mod.password_problem_banner(out_text, password)
         # v9.4.8: ответ POST рендерим по СВЕЖЕМУ root — операции менеджера
         # (удалить пульт, сервисы, inst, run_round) мутируют и сохраняют СВОЙ
