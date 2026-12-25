@@ -123,6 +123,12 @@ def test_btconnect_search_time_limits() -> None:
         "v9.4.12: snd_play — default, при зависании (ALSA-клинч dmix: "
         "PREPARED/hw_ptr=0, кейс Гараж 24.12 23:19: звуки молчали) fallback "
         "plughw:0,0; ding/fail_snd/play_s идут через snd_play")
+    grab = (BT / "btkeys-grab.sh").read_text(encoding="utf-8")
+    assert "перезапустил нас" in grab and "kill -0 $PPID" in grab, (
+        "v9.4.15: звук успешного (пере)подключения — наблюдатель появления "
+        "узла пульта в btkeys-grab (пульт уснул → нажатие кнопки → реконнект "
+        "→ ДВОЙНОЙ success «пульт снова с нами»); сироты-наблюдатели умирают "
+        "с родителем")
     src = (BRIDGE / "stations.py").read_text(encoding="utf-8")
     assert "поиск до 1 минуты" in src, "честный текст на странице"
     assert "++n>70" in src, "JS-поллинг ограничен бюджетом прогона (~210с)"

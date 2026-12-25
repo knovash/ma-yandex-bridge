@@ -106,6 +106,34 @@ whats_say(){
 
 log "=== btkeys-grab v5 старт: room=$ROOM sac=$SAC (плеер резолвит sa_client) ==="
 hb
+# v9.4.15: звук успешного (пере)подключения пульта — фоновый наблюдатель
+# появления узла: пульт уснул (узел исчез, супервизор перезапустил нас) →
+# пользователь жмёт кнопку → directed adv → реконнект → узел появился →
+# ДВОЙНОЙ success «пульт снова с нами». Если узел уже есть при старте
+# (сразу после bt-connect) — тихо: двойной success сыграет сам bt-connect.
+# Наблюдатель умирает вместе с родителем (kill -0 $PPID) — не плодим сирот.
+(
+  N=0
+  while [ $N -lt 900 ]; do
+    ND=$(grep -A1 "Uniq=$UNIQ" /proc/bus/input/devices 2>/dev/null | grep -oE 'event[0-9]+' | head -1)
+    [ -n "$ND" ] && [ -e "/dev/input/$ND" ] && break
+    kill -0 $PPID 2>/dev/null || exit 0
+    sleep 2; N=$((N+1))
+  done
+  if [ -n "$ND" ] && [ -e "/dev/input/$ND" ]; then
+    sleep 1
+    SNDW=/data/btremote/success.wav
+    [ -s "$SNDW" ] || SNDW=/data/opt/sounds/beep.wav
+    for K in 1 2; do
+      aplay -q "$SNDW" >/dev/null 2>&1 &
+      AP=$!
+      ( sleep 4; kill -9 $AP 2>/dev/null ) >/dev/null 2>&1 &
+      wait $AP 2>/dev/null
+      [ "$K" = 1 ] && sleep 0.3
+    done
+    log "→ (пере)подключён: success ×2"
+  fi
+) >/dev/null 2>&1 &
 /data/opt/bin/btrcv "$UNIQ" 2>>/tmp/btrcv.err | while read -r code value; do
   [ "$value" = "1" ] || continue   # только нажатия
   beep; hb
