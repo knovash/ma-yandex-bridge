@@ -53,7 +53,10 @@ def test_btconnect_local_file_only() -> None:
     assert "/sounds/ding.wav" not in src, "ссылки на мост в ding() нет"
     # фоллбек-бипы станции остаются легитимными (/data/opt/sounds/beep*.wav)
     body = src.split("ding(){", 1)[1].split("\n}", 1)[0]
-    assert 'snd_play "$SND"' in body, "ding идёт через snd_play (default + fallback plughw)"
+    assert 'aplay -q "$SND" >/dev/null 2>&1 &' in body, (
+        "v9.4.14: ding ФОНОВЫЙ (fire-and-forget) — snd_play с wait растягивал "
+        "интервал ding'ов до ~9с (владелец 25.12)")
+    assert "wait" not in body, "ding не должен блокировать итерацию поиска"
 
 
 def test_btconn_room_is_second_arg() -> None:
