@@ -151,6 +151,10 @@ ding(){
   return 0
 }
 
+# v9.4.18: детект стека — Entware (/opt/bin, Лайты: bluez 5.87, HOG через entware-демон) или ВЕНДОРСКИЙ BlueZ >=5.8x с нативным HOG (Стрит .105 armv7: /usr/libexec/bluetooth/bluetoothd 5.83 + S40bluetoothd + /usr/bin/bluetoothctl). На вендорском стеке 0a/0/entware-демон не трогаем (конфиги и демон — родные, квазару org.bluez отдаём вендорскому демону — конфликт с Алисой исключён), поиск/pair/connect через вендорский bluetoothctl.
+if [ -x /opt/bin/bluetoothctl ]; then STACK=entware; BCTL=/opt/bin/bluetoothctl; BTMGMT=/opt/bin/btmgmt; else STACK=vendor; BCTL=/usr/bin/bluetoothctl; BTMGMT=/usr/bin/btmgmt; fi
+log "стек: $STACK"
+if [ "$STACK" = entware ]; then
 # --- 0a: конфиги BlueZ до эталона (БЕЗ них BLE HID-пары падают) ---
 CFGFIX=0
 grep -q '^UserspaceHID = true' $CFGDIR/input.conf 2>/dev/null || CFGFIX=1
@@ -176,6 +180,11 @@ if ! ps | grep -v grep | grep -q "opt/bin/bluetooth[d].*input,hog"; then
   sleep 1; hciconfig hci0 down 2>/dev/null; sleep 1; hciconfig hci0 up 2>/dev/null; sleep 1
   setsid sh -c "while :; do /opt/bin/bluetoothd -n -E -p input,hog </dev/null >>/tmp/bt-connect.log 2>&1; sleep 5; done" </dev/null >/dev/null 2>&1 &
   sleep 4
+fi
+if [ "$STACK" = vendor ]; then
+  log "вендорский стек — проверяю/поднимаю bluetoothd (S40)"
+  ps | grep -v grep | grep -q "/usr/libexec/bluetoot[h]d" || { /etc/init.d/S40bluetoothd start >/dev/null 2>&1 || true; sleep 2; }
+fi
 fi
 
 # 0b. v9.3.2: bonded пульт станции (правило «один пульт на Лайт»). Connected-
