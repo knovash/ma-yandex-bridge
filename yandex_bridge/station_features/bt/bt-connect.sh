@@ -416,12 +416,12 @@ kill -9 "$WDOG" 2>/dev/null
 # 19:35: лог обрывался на «УЗЕЛ»). Теперь в любом случае идём к «ГОТОВО».
 play_s() {
   [ -s "$1" ] || return 9
-  snd_play "$1" 4
+  snd_play "$1" "${2:-4}"
 }
 SUC=/data/btremote/success.wav
 ding_ok=no
-play_s "$SUC" && ding_ok=ok
-[ "$ding_ok" = ok ] || { sleep 0.3; play_s "$SUC" && ding_ok=ok; }
+play_s "$SUC" 6 && ding_ok=ok
+[ "$ding_ok" = ok ] || { sleep 0.3; play_s "$SUC" 6 && ding_ok=ok; }
 if [ "$ding_ok" = no ]; then
   if play_s "$SND"; then ding_ok=ok
   elif play_s /data/opt/sounds/beep_long.wav || play_s /data/opt/sounds/beep.wav; then ding_ok=ok
@@ -432,7 +432,7 @@ fi
 # 24.12: «не было звука успешного подключения» — играл тот же звук)
 if [ "$ding_ok" = ok ]; then
   sleep 0.4
-  play_s "$SUC" || true
+  play_s "$SUC" 6 || true
 fi
 log "   success-ding: $ding_ok двойной (success.wav ×2)"
 
