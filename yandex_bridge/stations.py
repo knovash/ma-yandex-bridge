@@ -1164,9 +1164,23 @@ class StationsManager:
                 f"установка из репо недоступна для фичи {service!r}: файлы не "
                 "хранятся в репо"
             )
+        # v9.4.19: btrcv по архитектуре станции — Лайты aarch64 → основная сборка;
+        # Стрит .105 (armv7l, Amlogic) → armv7-сборка (aarch64-ELF на armv7 не
+        # исполняется: кейс 25.12 «фича установлена, но не стартует» — шелл читал
+        # бинарник как скрипт). bt/btrcv-armv7 — статик ARM 32-bit (armhf-build).
+        station_arch = ""
+        try:
+            station_arch = (await self.op_ssh(
+                ip, "uname -m", timeout=10)).strip()
+        except Exception:  # noqa: BLE001 — арх не определили → основная сборка
+            station_arch = ""
+        need_armv7 = station_arch.startswith("armv7")
+        if need_armv7 and not (STATION_FEATURE_DIR / service / "btrcv-armv7").exists():
+            return "в репо нет btrcv-armv7 (для armv7-станции)"
         missing = [
             base for base, _, _ in manifest
-            if not (STATION_FEATURE_DIR / service / base).exists()
+            if not (STATION_FEATURE_DIR / service /
+                    ("btrcv-armv7" if base == "btrcv" and need_armv7 else base)).exists()
         ]
         if missing:
             return f"в репо нет файлов: {', '.join(missing)}"
@@ -1181,7 +1195,8 @@ class StationsManager:
         ]
         await self.op_ssh(ip, "mount -o remount,rw / 2>/dev/null")
         for base, path, executable in manifest:
-            data = (STATION_FEATURE_DIR / service / base).read_bytes()
+            src = "btrcv-armv7" if base == "btrcv" and need_armv7 else base
+            data = (STATION_FEATURE_DIR / service / src).read_bytes()
             await self.op_ssh(ip, f"mkdir -p '{path.rsplit('/', 1)[0]}'")
             await ssh_put(ip, port_t, password, path, data, executable)
             out.append(f"  {path}: ok ({len(data)} байт)")

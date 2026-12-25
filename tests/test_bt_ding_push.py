@@ -112,6 +112,10 @@ def test_btconnect_search_time_limits() -> None:
     assert "BT_CONFIRM_SOUND_CMD" in src, (
         "v9.4.9: отказ «пульт уже сопряжён» звучит коротким success-бипом "
         "(guard отказывает до запуска скрипта — звук должен идти с моста)")
+    assert "btrcv-armv7" in src, (
+        "v9.4.19: features_install_repo ставит btrcv по архитектуре станции — "
+        "Стрит .105 armv7l получает btrcv-armv7 (aarch64-ELF на armv7 не "
+        "исполняется: шелл читал бинарник как скрипт)")
     sh = (BT / "bt-connect.sh").read_text(encoding="utf-8")
     assert "fail_snd" in sh and "snd_play /data/btremote/fail.wav" in sh, (
         "v9.4.10: fail «пульт не найден» играет мелодию ошибки (Terran Error, "
