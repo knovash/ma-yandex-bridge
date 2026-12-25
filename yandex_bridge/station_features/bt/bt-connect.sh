@@ -117,13 +117,18 @@ snd_play(){
   aplay -q "$F" >/dev/null 2>&1 &
   AP=$!
   ( sleep "$T"; kill -9 $AP 2>/dev/null ) >/dev/null 2>&1 &
-  wait $AP 2>/dev/null
-  [ "$?" = 0 ] && return 0
+  wait $AP 2>/dev/null; W=$?
+  if [ "$W" = 0 ]; then
+    log "snd_play: $F default exit=0"
+    return 0
+  fi
+  log "snd_play: default hang (exit=$W) — fallback plughw:0,0"
   aplay -D plughw:0,0 -q "$F" >/dev/null 2>&1 &
   AP=$!
   ( sleep "$T"; kill -9 $AP 2>/dev/null ) >/dev/null 2>&1 &
-  wait $AP 2>/dev/null
-  return $?
+  wait $AP 2>/dev/null; W=$?
+  log "snd_play: plughw exit=$W"
+  return $W
 }
 
 # v9.4.10: мелодия ошибки «пульт не найден» (Terran Error → /data/btremote/
@@ -412,7 +417,6 @@ kill -9 "$WDOG" 2>/dev/null
 play_s() {
   [ -s "$1" ] || return 9
   snd_play "$1" 4
-  return 0
 }
 SUC=/data/btremote/success.wav
 ding_ok=no
