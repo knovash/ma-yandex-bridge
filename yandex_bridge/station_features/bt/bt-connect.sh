@@ -1,5 +1,9 @@
 #!/bin/sh
 # bt-connect.sh (v9) — подключение BT-пульта к Лайту.
+# v9.4.20: 0c — супервизор default-agent (bt-agent-supervisor.sh): без агента
+#          MGMT User Confirmation отклоняется → pair AuthenticationFailed
+#          («Passkey entry failed», кейс Стрита .105 26.12, entware 5.87);
+#          вендорский raise вынесен из entware-ветки (был мёртвым кодом).
 # Использование:
 #   bt-connect.sh                — АВТООПРЕДЕЛЕНИЕ: подключит пульт, который сейчас
 #                                  в режиме паринга (мигает LED); BT_WAIT=120 $0 — дольше
@@ -181,10 +185,22 @@ if ! ps | grep -v grep | grep -q "opt/bin/bluetooth[d].*input,hog"; then
   setsid sh -c "while :; do /opt/bin/bluetoothd -n -E -p input,hog </dev/null >>/tmp/bt-connect.log 2>&1; sleep 5; done" </dev/null >/dev/null 2>&1 &
   sleep 4
 fi
+# v9.4.20: персистентный default-agent NoInputNoOutput — MGMT User Confirmation
+# без агента отклоняется → pair = AuthenticationFailed («Passkey entry failed»,
+# кейс Стрита .105 26.12). Идемпотентно; супервизор переживает рестарт демона
+# (0a выше): перерегистрирует default-agent за ~3с — до начала pair-цикла.
+if ! ps | grep -v grep | grep -q 'bt-agent-superviso[r]'; then
+  log "0c. запускаю супервизор default-agent (SMP-подтверждение Just Works)"
+  setsid sh -c 'setsid sh /data/opt/bin/bt-agent-supervisor.sh </dev/null >/dev/null 2>&1 &' >/dev/null 2>&1
+  sleep 3
+fi
+fi
+
+# v9.4.20: вендорский raise — был ВНУТРИ entware-ветки (мёртвый код: на
+# вендорном стеке не выполнялся никогда). Вынесен наружу: S40bluetoothd start.
 if [ "$STACK" = vendor ]; then
   log "вендорский стек — проверяю/поднимаю bluetoothd (S40)"
   ps | grep -v grep | grep -q "/usr/libexec/bluetoot[h]d" || { /etc/init.d/S40bluetoothd start >/dev/null 2>&1 || true; sleep 2; }
-fi
 fi
 
 # 0b. v9.3.2: bonded пульт станции (правило «один пульт на Лайт»). Connected-

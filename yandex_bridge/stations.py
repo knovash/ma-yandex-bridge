@@ -392,7 +392,7 @@ def script_room_sync(room: str) -> str:
 # поднимаем /usr/libexec/bluetooth/bluetoothd -E -d (Алиса/bluealsa продолжает).
 _BT_STACK_KILL = (
     "for p in $(ps | grep -E 'btke[y]s-(grab|listener)[.]sh|btrc[v]|"
-    "bt-listeners-st[a]rt|bluetooth[d] ' | awk '{print $1}');"
+    "bt-listeners-st[a]rt|bt-agent-superviso[r]|bluetooth[d] ' | awk '{print $1}');"
     " do kill -9 $p 2>/dev/null; done; "
     "killall -9 bluetoothd bluetoothctl tail 2>/dev/null; "
     "setsid sh -c 'setsid /usr/libexec/bluetooth/bluetoothd -E -d </dev/null >/dev/null 2>&1 &'"
@@ -583,6 +583,9 @@ SERVICE_FILES: dict[str, tuple[tuple[str, str, bool], ...]] = {
         ("bt-listeners-start.sh", "/data/opt/bin/bt-listeners-start.sh", True),
         ("bt-connect.sh", "/data/opt/bin/bt-connect.sh", True),
         ("btkeys-grab.sh", "/data/opt/bin/btkeys-grab.sh", True),
+        # v9.4.20: персистентный default-agent NoInputNoOutput — без него pair
+        # падает AuthenticationFailed (SMP «Passkey entry failed», кейс .105)
+        ("bt-agent-supervisor.sh", "/data/opt/bin/bt-agent-supervisor.sh", True),
         # v9: ding bt-connect — пушится станциям (локальный /data/btremote/),
         # никакого скачивания с моста; mp3 станция не играет → wav в репо
         ("sounds/ding.wav", "/data/btremote/ding.wav", False),

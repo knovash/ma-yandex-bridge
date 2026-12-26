@@ -1,5 +1,5 @@
 #!/bin/sh
-# bt-listeners-start.sh v5 — поднять BT-стек и слушателей пультов (идемпотентно).
+# bt-listeners-start.sh v7 — поднять BT-стек и слушателей пультов (идемпотентно).
 # ВАЖНО: НЕ трогает вендорский D-Bus, bluealsa, maind — Алиса продолжает работать.
 # Читает /data/opt/bt.conf (ROOM-ONLY, v4):
 #   server <ip[:port]>   — bridge sa_client (дефолт зашит в btkeys-grab.sh)
@@ -8,6 +8,10 @@
 #                          сам резолвит LMS-плеер комнаты (/players на сервере).
 #                          Старый формат «uniq <player> <room>» тоже читается
 #                          (последнее слово строки = комната).
+# v7: персистентный default-agent NoInputNoOutput (bt-agent-supervisor.sh):
+# SMP User Confirmation без агента отклоняется → pair = AuthenticationFailed
+# («Passkey entry failed», кейс Стрита .105 26.12). Супервизор переживает
+# рестарты демона (bt-connect 0a): смена PID → перерегистрация за ~3с.
 # v6: честный финал при нуле спаренных пультов — стек поднят (dbus+bluetoothd),
 #     слушателей нет: «старт» фичи без единого пульта теперь легитимный сценарий
 #     (статус моста считает его «работает» по живому bluetoothd -n -E).
@@ -80,3 +84,11 @@ if [ "${N:-0}" -gt 0 ]; then
 else
   echo "готово: стек работает, спаренных пультов 0 — подключите пульт (/data/opt/bin/bt-connect.sh), слушатель появится после сопряжения"
 fi
+
+# v7: default-agent для pair (идемпотентно; killall bluetoothctl выше агента
+# снимает — супервизор перезапустит его сам в течение ~2с)
+if ! ps | grep -v grep | grep -q 'bt-agent-superviso[r]'; then
+  setsid sh -c 'setsid sh /data/opt/bin/bt-agent-supervisor.sh </dev/null >/dev/null 2>&1 &' >/dev/null 2>&1
+  echo "агент: супервизор default-agent запущен"
+fi
+
