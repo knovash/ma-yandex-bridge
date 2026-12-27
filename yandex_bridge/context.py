@@ -558,7 +558,8 @@ class MassBridgeContext(BridgeContext):
                     source = channel_source(getattr(self.provider, "channel_source", None))
                     order_by = radio_order_key(getattr(self.provider, "radio_order", None))
                     return await ma_api.music_on(
-                        self.mass, player_id, source=source, order_by=order_by
+                        self.mass, player_id, source=source, order_by=order_by,
+                        provider=self.provider,
                     )
                 return await ma_api.music_off(self.mass, player_id)
             if instance == "pause":

@@ -24,6 +24,8 @@ import random
 import re
 from typing import TYPE_CHECKING
 
+import aiohttp
+
 if TYPE_CHECKING:
     from music_assistant.mass import MusicAssistant
 
@@ -631,6 +633,46 @@ async def _persist_group_members(mass: MusicAssistant, grp_pid: str) -> None:
         LOGGER.warning("persist group_members(%s) failed: %s", grp_pid, exc)
 
 
+async def _tasker_group_refresh_ping(
+    mass: MusicAssistant, provider, player_id: str
+) -> None:
+    """Пинг Tasker (:1821) — к группе подключён новый плеер → Tasker рефрешит
+    виджеты (get_refresh_json). Кейс владельца 27.12: group5052 появлялся в
+    PLAYERS_PLAY, виджеты не знали о группировке. Настройки tasker_* — RAW-конфиг
+    провайдера (те же ключи, что _tasker_settings в phrases); выключено/
+    недоступно — молча."""
+    try:
+        iid = getattr(provider, "instance_id", None)
+        if not iid:
+            return
+        getter = mass.config.get_raw_provider_config_value
+
+        def raw(key: str) -> str:
+            try:
+                return str(getter(iid, key) or "").strip()
+            except Exception:  # noqa: BLE001 — конфиг не ломает пинг
+                return ""
+
+        if raw("tasker_refresh").lower() != "true":
+            return
+        ip, port = raw("tasker_ip"), raw("tasker_port")
+        if not ip or not port.isdigit():
+            return
+        async with aiohttp.ClientSession() as session:
+            async with session.post(
+                f"http://{ip}:{port}/",
+                data=json.dumps(
+                    {"pleer": player_id, "room": ""}, ensure_ascii=False
+                ),
+                headers={"Content-Type": "application/json"},
+                timeout=aiohttp.ClientTimeout(total=4),
+            ) as resp:
+                await resp.read()
+        LOGGER.info("tasker: refresh ping после группировки → %s:%s", ip, port)
+    except Exception as exc:  # noqa: BLE001 — Tasker может быть выключен
+        LOGGER.debug("tasker group refresh ping failed: %s", exc)
+
+
 async def music_on(
     mass: MusicAssistant, player_id: str,
     source: str = "favorite_radios", order_by: str = "sort_name",
@@ -683,6 +725,10 @@ async def music_on(
                         # откатывает членов к статике — иначе подключённый
                         # плеер выпадет из группы через ~10 c
                         await _persist_group_members(mass, grp_pid)
+                        # v1.0.6: Tasker-виджеты рефрешат (новый плеер в группе)
+                        await _tasker_group_refresh_ping(
+                            mass, provider, player_id
+                        )
                     if not _is_effectively_playing(mass, grp_pid):
                         # группа не играет (G играл СВОИМ плеером) → переносим
                         # текущую очередь G НА ГРУППУ: группа стартует и играет
@@ -735,6 +781,10 @@ async def music_on(
                         name, g_pid, player_id, g_pid,
                     )
                 if grp_pid:
+                    # v1.0.6: Tasker-виджеты рефрешат (создана новая группа)
+                    await _tasker_group_refresh_ping(
+                        mass, provider, player_id
+                    )
                     # fake power: idle-grace плагина не распустит группу на
                     # паузах перезапуска потока (смена канала/трека)
                     await _group_power_on(mass, grp_pid)
