@@ -703,7 +703,7 @@ class PhraseServer:
             try:
                 requests_log.log_event(
                     self._cmd_source(action, request.remote),
-                    f"/cmd {action} {params.get('room') or ''}".strip(),
+                    f"/cmd {action} {params.get('room') or params.get('player') or ''}".strip(),
                     text.splitlines()[0][:160] if text else "",
                 )
             except Exception as exc:  # noqa: BLE001 — журнал не ломает команду
@@ -2706,7 +2706,10 @@ async def handle_phrase(ctx, params: dict) -> str:
         return json.dumps(
             await _tasker_refresh_data(ctx, params), ensure_ascii=False
         )
-    room = (params.get("room") or "").strip() or None
+    # v1.0.6: room из «room» ИЛИ «player» (Tasker-виджеты шлют player=Комната
+    # или player=имя плеера; резолвится обеими цепочками _room_command:
+    # комнаты → имена плееров, регистронезависимо).
+    room = (params.get("room") or params.get("player") or "").strip() or None
     value = params.get("value")
     if value is not None:
         value = str(value).replace("+", " ").strip()

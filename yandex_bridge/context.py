@@ -198,8 +198,16 @@ class MassBridgeContext(BridgeContext):
             return None
 
     def resolve_player_id(self, room: str) -> str | None:
-        """player_id комнаты: если назначенный плеер недоступен — доступный с тем же именем."""
+        """player_id комнаты: если назначенный плеер недоступен — доступный с тем же именем.
+        Регистронезависимо (Tasker/HA шлют «спальня», комната «Спальня»)."""
+        room = (room or "").strip()
         pid = self.rooms.get(room)
+        if not pid and room:
+            want = room.casefold()
+            for r, p in self.rooms.items():
+                if r.casefold() == want:
+                    pid = p
+                    break
         if not pid:
             return None
         player = self._player_by_id(pid)
@@ -334,8 +342,16 @@ class MassBridgeContext(BridgeContext):
             return None
 
     def resolve_player_id(self, room: str) -> str | None:
-        """player_id комнаты: если назначенный плеер недоступен — доступный с тем же именем."""
+        """player_id комнаты: если назначенный плеер недоступен — доступный с тем же именем.
+        Регистронезависимо (Tasker/HA шлют «спальня», комната «Спальня»)."""
+        room = (room or "").strip()
         pid = self.rooms.get(room)
+        if not pid and room:
+            want = room.casefold()
+            for r, p in self.rooms.items():
+                if r.casefold() == want:
+                    pid = p
+                    break
         if not pid:
             return None
         player = self._player_by_id(pid)

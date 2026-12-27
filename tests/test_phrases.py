@@ -991,8 +991,55 @@ def test_turn_on_no_favorites_falls_back_to_play() -> None:
     assert mass.players.play_calls == ["p1"]
 
 
+def test_toggle_music_accepts_player_param_with_room_name() -> None:
+    """Tasker-виджеты шлют player=Комната (не room!) — резолвится как room
+    (кейс 27.12: %SERVER/cmd?action=toggle_music&player=%WIDGET)."""
+    mass = _FakeMass([_FakePlayer("p1", "HomePod3", playback="playing")])
+    text = asyncio.run(handle_phrase(_ctx(mass), {
+        "action": "toggle_music", "player": "Душ",
+    }))
+    assert text == "MA: пауза"
+    assert mass.players.pause_calls == ["p1"] and mass.players.play_calls == []
+
+
+def test_toggle_music_player_param_room_case_insensitive() -> None:
+    """player=душ (нижний регистр) — комната «Душ» находится без учёта регистра
+    (resolve_player_id регистронезависимый фолбэк)."""
+    mass = _FakeMass([_FakePlayer("p1", "HomePod3", playback="paused")])
+    text = asyncio.run(handle_phrase(_ctx(mass), {
+        "action": "toggle_music", "player": "душ",
+    }))
+    assert text == "MA: играем"
+    assert mass.players.play_calls == ["p1"]
+
+
+def test_toggle_music_player_param_with_player_name() -> None:
+    """player=имя плеера (homepod3 вместо HomePod3) — _player_ref находит
+    без учёта регистра (кейс владельца: %WIDGET = homepod3)."""
+    mass = _FakeMass([_FakePlayer("p1", "HomePod3", playback="paused")])
+    text = asyncio.run(handle_phrase(_ctx(mass), {
+        "action": "toggle_music", "player": "homepod3",
+    }))
+    assert text == "MA: играем"
+    assert mass.players.play_calls == ["p1"]
+
+
+def test_room_param_still_wins_over_player_param() -> None:
+    """При обоих параметрах room сильнее player (обратная совместимость)."""
+    mass = _FakeMass([
+        _FakePlayer("p1", "HomePod3", playback="paused"),
+        _FakePlayer("p2", "Гараж-спикер", playback="paused"),
+    ])
+    text = asyncio.run(handle_phrase(_ctx(mass), {
+        "action": "toggle_music", "room": "Душ", "player": "Гараж",
+    }))
+    assert text == "MA: играем"
+    assert mass.players.play_calls == ["p1"], "room=Душ → p1, player проигнорирован"
+
+
 if __name__ == "__main__":
     tests = [v for k, v in sorted(globals().items()) if k.startswith("test_")]
     for t in tests:
         t()
     print(f"OK: {len(tests)} тестов handle_phrase (phrases.py) прошли")
+
