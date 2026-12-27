@@ -1055,6 +1055,18 @@ def test_tasker_refresh_excludes_group_players() -> None:
     assert '"ROOMSPLAYERS"' in text and "group5052" not in text.split("ROOMSPLAYERS")[1][:200]
 
 
+def test_tasker_notify_actions_contract() -> None:
+    """play/pause/toggle_music шлют рефреш-пинг на Tasker (:1821) после успеха;
+    геттеры (get_*/volume_get) — НЕТ (уведомление на get_* = бесконечный цикл).
+    Кейс 27.12: pause отсутствовал в списке — Tasker не узнавал о паузе."""
+    for action in ("play", "pause", "play_pause", "toggle_music", "next", "prev",
+                   "stop", "volume_up", "volume_dn", "switch_here", "switch_room"):
+        assert action in phrases.TASKER_NOTIFY_ACTIONS, f"{action} без нотификации"
+    for getter in ("volume_get", "get_refresh_json", "get_playlist",
+                   "whats_playing", "queue_debug"):
+        assert getter not in phrases.TASKER_NOTIFY_ACTIONS, f"{getter} зациклит Tasker"
+
+
 if __name__ == "__main__":
     tests = [v for k, v in sorted(globals().items()) if k.startswith("test_")]
     for t in tests:

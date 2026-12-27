@@ -3212,6 +3212,7 @@ TASKER_DEFAULTS = {
 # Tasker — уведомление по ним дало бы бесконечный цикл.
 TASKER_NOTIFY_ACTIONS = frozenset({
     "next", "prev", "play", "play_pause", "toggle_music", "turn_on_music", "stop",
+    "pause",
     "volume", "volume_up", "volume_dn", "channel", "next_channel", "prev_channel",
     "switch_here", "switch_room",
     "repeat_on", "repeat_off", "shuffle_on", "shuffle_off",
