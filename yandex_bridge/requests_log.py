@@ -64,6 +64,7 @@ SOURCES: dict[str, tuple[str, str]] = {
     "razdva": ("🔵", "Раз Два"),
     "udya": ("🟢", "УДЯ"),
     "tasker": ("🟠", "Tasker"),
+    "tasker_out": ("📤", "Tasker→1821"),
     "bt": ("🟡", "BT-пульт"),
     "ma": ("➡️", "MA"),
 }

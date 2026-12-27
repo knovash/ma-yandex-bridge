@@ -1076,23 +1076,35 @@ def test_tasker_notify_sends_full_refresh_json() -> None:
     ctx._tasker_raw = {"tasker_refresh": "true", "tasker_ip": "10.0.0.9",
                        "tasker_port": "1821"}
     captured: dict = {}
+    log_calls: list = []
 
     async def fake_post(url, payload, timeout=5.0):
         captured["url"] = url
         captured["payload"] = payload
 
     orig = phrases._http_post_json
+    orig_log = phrases.requests_log.log_event
     phrases._http_post_json = fake_post
+    phrases.requests_log.log_event = (
+        lambda src, txt, res="": log_calls.append((src, txt, res))
+    )
     try:
-        asyncio.run(phrases._tasker_notify(ctx, "HomePod3", ""))
+        asyncio.run(phrases._tasker_notify(
+            ctx, "HomePod3", "", reason="после play"))
     finally:
         phrases._http_post_json = orig
+        phrases.requests_log.log_event = orig_log
 
     assert captured.get("url") == "http://10.0.0.9:1821/"
     body = captured.get("payload") or ""
     assert '"PLAYERS_PLAY"' in body and '"PLAYLIST"' in body, "полный refresh-JSON"
     assert '"pleer": "HomePod3"' in body, "pleer для старых тасков"
     assert "HomePod3" in body
+    # отправка журналируется в действия (источник tasker_out, с причиной)
+    assert log_calls, "отправка на 1821 должна попадать в журнал действий"
+    src, txt, _res = log_calls[0]
+    assert src == "tasker_out"
+    assert "refresh ping 10.0.0.9:1821 (после play)" in txt
 
 
 def test_tasker_notify_skips_when_disabled() -> None:

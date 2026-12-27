@@ -3509,11 +3509,13 @@ async def _http_post_json(url: str, payload: str, timeout: float = 5.0) -> None:
             await resp.read()
 
 
-async def _tasker_notify(ctx, player_name: str, room_name: str) -> None:
+async def _tasker_notify(ctx, player_name: str, room_name: str,
+                         reason: str = "") -> None:
     """Пинг Tasker на обновление виджетов после действия. В теле — ПОЛНЫЙ
     refresh-JSON (тот же формат, что get_refresh_json: PLAYERS_PLAY/STOP,
     PLAYLIST, NOWPLAYING, CURRENT*), + pleer/room для совместимости старых
-    тасков; выключен/недоступен — молча."""
+    тасков; выключен/недоступен — молча. Отправка журналируется в действия
+    (источник tasker_out)."""
     cfg = _tasker_settings(ctx)
     if str(cfg["tasker_refresh"]).strip().lower() != "true":
         return
@@ -3526,19 +3528,30 @@ async def _tasker_notify(ctx, player_name: str, room_name: str) -> None:
     data["pleer"] = player_name or str(data.get("CURRENTPLAYER") or "")
     data["room"] = room_name or str(data.get("CURRENTROOM") or "")
     url = f"http://{ip}:{port}/"
+    why = f" ({reason})" if reason else ""
     try:
         await _http_post_json(url, json.dumps(data, ensure_ascii=False))
         LOGGER.info("tasker: refresh ping → %s (%s | %s)", url,
                     data.get("CURRENTPLAYER"), data.get("PLAYLIST"))
+        requests_log.log_event(
+            "tasker_out",
+            f"→ refresh ping {ip}:{port}{why}",
+            f"{data.get('CURRENTPLAYER')} | {str(data.get('PLAYLIST'))[:100]}",
+        )
     except Exception as exc:  # noqa: BLE001 — Tasker может быть выключен
         LOGGER.warning("tasker: refresh ping не удался (%s): %s", url, exc)
+        requests_log.log_event(
+            "tasker_out",
+            f"→ refresh ping {ip}:{port}{why} — не удался: {exc}",
+            "",
+        )
 
 
 async def _tasker_ping_after_grouping(ctx, player_id: str) -> None:
     """Полный refresh-пинг после подключения плеера к группе (вызывается из
     ma_api.music_on ленивым импортом: phrases импортирует ma_api)."""
     try:
-        await _tasker_notify(ctx, player_id, "")
+        await _tasker_notify(ctx, player_id, "", reason="после группировки")
     except Exception as exc:  # noqa: BLE001 — виджеты не критичны
         LOGGER.debug("tasker ping (grouping) failed: %s", exc)
 
@@ -3573,7 +3586,7 @@ async def _tasker_notify_for_params(ctx, params: dict) -> None:
     else:  # плеер не резолвится (бут MA и т.п.) — уходим именами из запроса
         player_name = str(params.get("player") or "")
         room_name = "" if params.get("player") else str(params.get("room") or "")
-    await _tasker_notify(ctx, player_name, room_name)
+    await _tasker_notify(ctx, player_name, room_name, reason=f"после {action}")
 
 
 def _tasker_page_inner(cfg: dict[str, str]) -> str:
