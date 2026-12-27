@@ -3703,6 +3703,14 @@ def _current_track_title(ctx, pid: str) -> str:
     return f"{name} — {artist}" if artist else name
 
 
+def _is_group_player(p) -> bool:
+    """Группа MA: лидер с непустым group_members или авто-имя groupNNNN.
+    В Tasker-виджеты отдаем только названия плееров (кейс владельца 27.12)."""
+    if list(getattr(p, "group_members", None) or []):
+        return True
+    return bool(re.match(r"^group\d+$", str(getattr(p, "name", "") or ""), re.IGNORECASE))
+
+
 async def _tasker_refresh_data(ctx, params: dict) -> dict:
     """get_refresh_json — JSON-состояние для виджетов Tasker
     (порт forTaskerWidgetsRefreshJson/forTaskerWidgetsIcons)."""
@@ -3716,6 +3724,9 @@ async def _tasker_refresh_data(ctx, params: dict) -> dict:
     hidden = _load_tasker_hidden(ctx)
     if hidden:  # Скрыть/Показать на Настройках: скрытый плеер не попадает в
         players = [p for p in players if p.player_id not in hidden]  # refresh
+    # v1.0.6: группы MA — не для Tasker-виджетов (кейс 27.12: в PLAYERS_PLAY
+    # светилось «group5052»): лидеры с group_members и авто-имена groupNNNN.
+    players = [p for p in players if not _is_group_player(p)]
     by_id = {p.player_id: p for p in players}
     add_pname = (_tasker_settings(ctx).get("tasker_add_player_name", "false")
                  .strip().lower() == "true")

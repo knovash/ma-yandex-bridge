@@ -1037,6 +1037,24 @@ def test_room_param_still_wins_over_player_param() -> None:
     assert mass.players.play_calls == ["p1"], "room=Душ → p1, player проигнорирован"
 
 
+def test_tasker_refresh_excludes_group_players() -> None:
+    """get_refresh_json: группы MA (group_members / авто-имя groupNNNN) не
+    попадают в PLAYERS_PLAY/PLAYERS_STOP — только названия плееров
+    (кейс 27.12: в списке светилось «group5052»)."""
+    mass = _FakeMass([
+        _FakePlayer("p1", "HomePod2", playback="playing"),
+        _FakePlayer("p2", "HomePod3", playback="playing"),
+        _FakePlayer("g50", "group5052", playback="playing"),
+    ])
+    mass.players._players["g50"].group_members = ["p1", "p2"]
+    text = asyncio.run(handle_phrase(_ctx(mass), {
+        "action": "get_refresh_json", "player": "HomePod2",
+    }))
+    assert '"PLAYERS_PLAY": "HomePod2,HomePod3"' in text, text[:200]
+    assert "group5052" not in text, "группа просочилась в refresh"
+    assert '"ROOMSPLAYERS"' in text and "group5052" not in text.split("ROOMSPLAYERS")[1][:200]
+
+
 if __name__ == "__main__":
     tests = [v for k, v in sorted(globals().items()) if k.startswith("test_")]
     for t in tests:
