@@ -713,12 +713,15 @@ class PhraseServer:
             except Exception as exc:  # noqa: BLE001 — журнал не ломает команду
                 LOGGER.debug("action log failed: %s", exc)
         if not text.startswith("ERROR"):
-            # колбэк Tasker на обновление виджетов (SettingsTasker: после
-            # каждого действия); ошибка/таймаут Tasker не влияет на ответ
+            # колбэк Tasker — ФОНОВО (create_task): пинг имеет собственную
+            # задержку (сбор состояния ПОСЛЕ применения команды) и не должен
+            # задерживать ответ /cmd; исключения гасит _tasker_notify_bg
             try:
-                await _tasker_notify_for_params(self.ctx, params)
+                bg = asyncio.create_task(_tasker_notify_bg(self.ctx, params))
+                _TASKER_BG.add(bg)
+                bg.add_done_callback(_TASKER_BG.discard)
             except Exception as exc:  # noqa: BLE001 — виджеты не критичны
-                LOGGER.warning("tasker notify failed: %s", exc)
+                LOGGER.warning("tasker notify schedule failed: %s", exc)
         if redirect.startswith("/"):
             return web.Response(status=302, headers={"Location": redirect})
         return web.Response(text=text, content_type="text/plain")
@@ -1623,11 +1626,17 @@ class PhraseServer:
         port = str(form.get("tasker_port") or "").strip()
         if not port.isdigit():
             port = TASKER_DEFAULTS["tasker_port"]
+        try:
+            delay = max(0.0, min(10.0, float(str(form.get("tasker_delay") or "")
+                                           or TASKER_DEFAULTS["tasker_delay"])))
+        except ValueError:
+            delay = float(TASKER_DEFAULTS["tasker_delay"])
         _save_tasker_settings(self.ctx, {
             "tasker_refresh": _flag("tasker_refresh"),
             "tasker_add_player_name": _flag("tasker_add_player_name"),
             "tasker_ip": ip,
             "tasker_port": port,
+            "tasker_delay": str(delay),
         })
         return web.Response(status=302, headers={"Location": "/tasker"})
 
@@ -3214,6 +3223,7 @@ TASKER_DEFAULTS = {
     "tasker_add_player_name": "false",  # TASKER_ADD_PLAYER_NAME
     "tasker_ip": "192.168.1.126",       # TASKER_STRING_IP
     "tasker_port": "1821",              # TASKER_STRING_PORT
+    "tasker_delay": "1.5",              # сек паузы перед сбором refresh-JSON
 }
 
 # последний IP, с которого приходил refresh от Tasker (request.remote): у
@@ -3230,6 +3240,41 @@ def _learn_tasker_ip(ip: str) -> bool:
         return False
     _TASKER_LAST_IP = ip
     return True
+
+
+# фоновые пинги Tasker (ответ /cmd не ждёт сбор состояния)
+_TASKER_BG: set = set()
+_TASKER_PING_LOCK: asyncio.Lock | None = None
+
+
+def _tasker_ping_lock() -> asyncio.Lock:
+    """Сериализация пингов: быстрые действия подряд не должны менять порядок
+    refresh-ов (последнее состояние должно прийти последним)."""
+    global _TASKER_PING_LOCK
+    if _TASKER_PING_LOCK is None:
+        _TASKER_PING_LOCK = asyncio.Lock()
+    return _TASKER_PING_LOCK
+
+
+def _tasker_delay_s(ctx) -> float:
+    """Пауза (сек) после действия перед сбором refresh-JSON: MA применяет
+    команду асинхронно — состояние надо снимать, когда оно уже применилось.
+    RAW-ключ tasker_delay, клэмп 0..10."""
+    try:
+        return max(0.0, min(10.0, float(
+            str(_tasker_settings(ctx).get("tasker_delay") or 1.5)
+        )))
+    except (TypeError, ValueError):
+        return 1.5
+
+
+async def _tasker_notify_bg(ctx, params: dict) -> None:
+    """Фоновый пинг Tasker (asyncio.create_task в /cmd): исключения гасим —
+    ответ /cmd не должен ждать ни пинга, ни его задержки."""
+    try:
+        await _tasker_notify_for_params(ctx, params)
+    except Exception as exc:  # noqa: BLE001 — виджеты не критичны
+        LOGGER.warning("tasker notify failed: %s", exc)
 
 # Действия, после которых мост пингует Tasker (обновление виджетов).
 # Read-only действия (get_refresh_json/get_playlist/whats_playing*/title/
@@ -3533,7 +3578,7 @@ async def _http_post_json(url: str, payload: str, timeout: float = 5.0) -> None:
 
 
 async def _tasker_notify(ctx, player_name: str, room_name: str,
-                         reason: str = "") -> None:
+                         reason: str = "", delay: float | None = None) -> None:
     """Пинг Tasker на обновление виджетов после действия. В теле — ПОЛНЫЙ
     refresh-JSON (тот же формат, что get_refresh_json: PLAYERS_PLAY/STOP,
     PLAYLIST, NOWPLAYING, CURRENT*), + pleer/room для совместимости старых
@@ -3545,11 +3590,22 @@ async def _tasker_notify(ctx, player_name: str, room_name: str,
     ip = str(cfg["tasker_ip"]).strip()
     port = str(cfg["tasker_port"]).strip()
     ref = room_name or player_name
-    data = await _tasker_refresh_data(ctx, {"player": ref, "value": "10"})
-    data["pleer"] = player_name or str(data.get("CURRENTPLAYER") or "")
-    data["room"] = room_name or str(data.get("CURRENTROOM") or "")
+    if delay is None:
+        delay = _tasker_delay_s(ctx)
+    data: dict = {}
+    body = ""
+    # сериализация + задержка: MA применяет команду асинхронно — refresh-JSON
+    # собираем ПОСЛЕ применения (кейс 27.12: пинг уносил ещё не применившееся
+    # состояние), быстрые действия подряд не меняют порядок пингов
+    async with _tasker_ping_lock():
+        if delay > 0:
+            await asyncio.sleep(delay)
+        data = await _tasker_refresh_data(ctx, {"player": ref, "value": "10"})
+        data["pleer"] = player_name or str(data.get("CURRENTPLAYER") or "")
+        data["room"] = room_name or str(data.get("CURRENTROOM") or "")
+        body = json.dumps(data, ensure_ascii=False)
+    url = f"http://{ip}:{port}/"
     why = f" ({reason})" if reason else ""
-    # порядок: выученный из refresh IP (свежий DHCP-адрес телефона) → конфиг
     ips: list[str] = []
     learned = _TASKER_LAST_IP.strip()
     if learned:
@@ -3558,7 +3614,6 @@ async def _tasker_notify(ctx, player_name: str, room_name: str,
         ips.append(ip)
     if not ips:
         return
-    body = json.dumps(data, ensure_ascii=False)
     last_exc: Exception | None = None
     for try_ip in ips:
         url = f"http://{try_ip}:{port}/"
@@ -3587,7 +3642,9 @@ async def _tasker_ping_after_grouping(ctx, player_id: str) -> None:
     """Полный refresh-пинг после подключения плеера к группе (вызывается из
     ma_api.music_on ленивым импортом: phrases импортирует ma_api)."""
     try:
-        await _tasker_notify(ctx, player_id, "", reason="после группировки")
+        # группировка устаканивается дольше (set_members + transfer) — пауза 3с
+        await _tasker_notify(ctx, player_id, "", reason="после группировки",
+                             delay=3.0)
     except Exception as exc:  # noqa: BLE001 — виджеты не критичны
         LOGGER.debug("tasker ping (grouping) failed: %s", exc)
 
@@ -3656,6 +3713,8 @@ def _tasker_page_inner(cfg: dict[str, str]) -> str:
         f"<input name='tasker_ip' value='{ip}' size='16'> "
         "Port в настройках Tasker: "
         f"<input name='tasker_port' value='{port}' size='6'>"
+        f" Задержка перед сбором JSON, сек: "
+        f"<input name='tasker_delay' value='{html_mod.escape(str(cfg.get('tasker_delay') or '1.5'))}' size='4'>"
         "</fieldset><br>"
         "<button type='submit' class='btn'>Сохранить все</button>"
         "</form>"

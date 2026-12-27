@@ -1074,7 +1074,7 @@ def test_tasker_notify_sends_full_refresh_json() -> None:
     mass = _FakeMass([_FakePlayer("p1", "HomePod3", playback="playing")])
     ctx = _ctx(mass)
     ctx._tasker_raw = {"tasker_refresh": "true", "tasker_ip": "10.0.0.9",
-                       "tasker_port": "1821"}
+                       "tasker_port": "1821", "tasker_delay": "0"}
     phrases._TASKER_LAST_IP = ""  # изоляция module state между тестами
     captured: dict = {}
     log_calls: list = []
@@ -1134,7 +1134,7 @@ def test_tasker_notify_uses_learned_ip_first() -> None:
     mass = _FakeMass([_FakePlayer("p1", "HomePod3", playback="playing")])
     ctx = _ctx(mass)
     ctx._tasker_raw = {"tasker_refresh": "true", "tasker_ip": "10.0.0.9",
-                       "tasker_port": "1821"}
+                       "tasker_port": "1821", "tasker_delay": "0"}
     captured: dict = {}
 
     async def fake_post(url, payload, timeout=5.0):
@@ -1149,6 +1149,72 @@ def test_tasker_notify_uses_learned_ip_first() -> None:
         phrases._http_post_json = orig
         phrases._TASKER_LAST_IP = ""
     assert captured.get("url") == "http://10.9.8.7:1821/", "learned IP приоритетнее конфига"
+
+
+def test_tasker_notify_waits_delay_before_collecting() -> None:
+    """tasker_delay — сбор refresh-JSON происходит ПОСЛЕ паузы (MA применяет
+    команду асинхронно): при delay=1.0 сбор начинается не раньше ~1с."""
+    mass = _FakeMass([_FakePlayer("p1", "HomePod3", playback="playing")])
+    ctx = _ctx(mass)
+    ctx._tasker_raw = {"tasker_refresh": "true", "tasker_ip": "10.0.0.9",
+                       "tasker_port": "1821", "tasker_delay": "1.0"}
+    stamps: dict = {}
+    orig_collect = phrases._tasker_refresh_data
+
+    async def stamped_collect(c, params):
+        stamps["collect_at"] = __import__("time").monotonic()
+        return await orig_collect(c, params)
+
+    phrases._tasker_refresh_data = stamped_collect
+    t0 = __import__("time").monotonic()
+    try:
+        asyncio.run(phrases._tasker_notify(ctx, "HomePod3", ""))
+    finally:
+        phrases._tasker_refresh_data = orig_collect
+    assert stamps.get("collect_at", 0) - t0 >= 0.8, "сбор начался раньше задержки"
+
+
+def test_cmd_returns_before_tasker_ping_completes() -> None:
+    """Пинг Tasker фоновый: /cmd отвечает сразу (не ждёт ни delay, ни POST),
+    пинг догоняет потом — уже с применившимся состоянием плеера."""
+    import time as _time
+
+    mass = _FakeMass([_FakePlayer("p1", "HomePod3", playback="playing")])
+    ctx = _ctx(mass)
+    ctx._tasker_raw = {"tasker_refresh": "true", "tasker_ip": "10.0.0.9",
+                       "tasker_port": "1821", "tasker_delay": "0.6"}
+    srv = phrases.PhraseServer(ctx, port=0)
+    captured: dict = {}
+
+    async def slow_post(url, payload, timeout=5.0):
+        await asyncio.sleep(1.2)
+        captured["url"] = url
+        captured["payload"] = payload
+
+    orig = phrases._http_post_json
+    phrases._http_post_json = slow_post
+
+    class _GetReq:
+        query = {"action": "toggle_music", "room": "Душ"}
+        query_string = "action=toggle_music&room=Душ"
+        remote = "10.9.8.7"
+        method = "GET"
+
+    loop = asyncio.new_event_loop()
+    try:
+        asyncio.set_event_loop(loop)
+        t0 = _time.monotonic()
+        resp = loop.run_until_complete(srv._handle_cmd(_GetReq()))
+        cmd_took = _time.monotonic() - t0
+        assert resp.text == "MA: пауза", f"/cmd вернул: {resp.text[:80]}"
+        assert cmd_took < 1.5, f"/cmd ждал пинг ({cmd_took:.2f}s) — должен фоном"
+        # пинг уходит фоном: delay 0.6 + POST 1.2 → успевает за 2.5с
+        loop.run_until_complete(asyncio.sleep(2.5))
+    finally:
+        phrases._http_post_json = orig
+        loop.close()
+    assert captured.get("url") == "http://10.0.0.9:1821/", "фоновый пинг не дошёл"
+    assert '"PLAYLIST"' in (captured.get("payload") or ""), "полный JSON в фоне"
 
 
 def test_learn_tasker_ip() -> None:
