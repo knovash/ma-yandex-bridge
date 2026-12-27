@@ -2919,6 +2919,7 @@ async def _room_command(ctx, action: str, room: str | None, value: str | None) -
             source=channel_source(getattr(ctx.provider, "channel_source", None)),
             order_by=radio_order_key(getattr(ctx.provider, "radio_order", None)),
             provider=getattr(ctx, "provider", None),
+            ctx=ctx,
         ) else "ERROR ma play"
     if action == "play":
         # включение плеера: пресет «Время-Громкость» + правила «включи музыку» v3
@@ -2928,6 +2929,7 @@ async def _room_command(ctx, action: str, room: str | None, value: str | None) -
             source=channel_source(getattr(ctx.provider, "channel_source", None)),
             order_by=radio_order_key(getattr(ctx.provider, "radio_order", None)),
             provider=getattr(ctx, "provider", None),
+            ctx=ctx,
         ) else "ERROR ma play"
     if action == "pause":
         return "MA: пауза" if await ma_api.pause(mass, pid) else "ERROR ma pause"
@@ -3508,8 +3510,10 @@ async def _http_post_json(url: str, payload: str, timeout: float = 5.0) -> None:
 
 
 async def _tasker_notify(ctx, player_name: str, room_name: str) -> None:
-    """Пинг Tasker на обновление виджетов после действия (как в java:
-    {"pleer": имя плеера, "room": комната}); выключен/недоступен — молча."""
+    """Пинг Tasker на обновление виджетов после действия. В теле — ПОЛНЫЙ
+    refresh-JSON (тот же формат, что get_refresh_json: PLAYERS_PLAY/STOP,
+    PLAYLIST, NOWPLAYING, CURRENT*), + pleer/room для совместимости старых
+    тасков; выключен/недоступен — молча."""
     cfg = _tasker_settings(ctx)
     if str(cfg["tasker_refresh"]).strip().lower() != "true":
         return
@@ -3517,15 +3521,26 @@ async def _tasker_notify(ctx, player_name: str, room_name: str) -> None:
     port = str(cfg["tasker_port"]).strip()
     if not ip or not port.isdigit():
         return
+    ref = room_name or player_name
+    data = await _tasker_refresh_data(ctx, {"player": ref, "value": "10"})
+    data["pleer"] = player_name or str(data.get("CURRENTPLAYER") or "")
+    data["room"] = room_name or str(data.get("CURRENTROOM") or "")
     url = f"http://{ip}:{port}/"
-    payload = json.dumps(
-        {"pleer": player_name or "", "room": room_name or ""},
-        ensure_ascii=False)
     try:
-        await _http_post_json(url, payload)
-        LOGGER.info("tasker: refresh ping → %s %s", url, payload)
+        await _http_post_json(url, json.dumps(data, ensure_ascii=False))
+        LOGGER.info("tasker: refresh ping → %s (%s | %s)", url,
+                    data.get("CURRENTPLAYER"), data.get("PLAYLIST"))
     except Exception as exc:  # noqa: BLE001 — Tasker может быть выключен
         LOGGER.warning("tasker: refresh ping не удался (%s): %s", url, exc)
+
+
+async def _tasker_ping_after_grouping(ctx, player_id: str) -> None:
+    """Полный refresh-пинг после подключения плеера к группе (вызывается из
+    ma_api.music_on ленивым импортом: phrases импортирует ma_api)."""
+    try:
+        await _tasker_notify(ctx, player_id, "")
+    except Exception as exc:  # noqa: BLE001 — виджеты не критичны
+        LOGGER.debug("tasker ping (grouping) failed: %s", exc)
 
 
 async def _tasker_notify_for_params(ctx, params: dict) -> None:

@@ -1067,6 +1067,54 @@ def test_tasker_notify_actions_contract() -> None:
         assert getter not in phrases.TASKER_NOTIFY_ACTIONS, f"{getter} зациклит Tasker"
 
 
+def test_tasker_notify_sends_full_refresh_json() -> None:
+    """_tasker_notify шлёт ПОЛНЫЙ refresh-JSON (тот же формат, что
+    get_refresh_json) + pleer/room — Tasker обновляет виджеты прямо из тела
+    пинга, без повторного запроса (кейс 27.12)."""
+    mass = _FakeMass([_FakePlayer("p1", "HomePod3", playback="playing")])
+    ctx = _ctx(mass)
+    ctx._tasker_raw = {"tasker_refresh": "true", "tasker_ip": "10.0.0.9",
+                       "tasker_port": "1821"}
+    captured: dict = {}
+
+    async def fake_post(url, payload, timeout=5.0):
+        captured["url"] = url
+        captured["payload"] = payload
+
+    orig = phrases._http_post_json
+    phrases._http_post_json = fake_post
+    try:
+        asyncio.run(phrases._tasker_notify(ctx, "HomePod3", ""))
+    finally:
+        phrases._http_post_json = orig
+
+    assert captured.get("url") == "http://10.0.0.9:1821/"
+    body = captured.get("payload") or ""
+    assert '"PLAYERS_PLAY"' in body and '"PLAYLIST"' in body, "полный refresh-JSON"
+    assert '"pleer": "HomePod3"' in body, "pleer для старых тасков"
+    assert "HomePod3" in body
+
+
+def test_tasker_notify_skips_when_disabled() -> None:
+    """tasker_refresh=false / нет ip — пинг не уходит (молча)."""
+    mass = _FakeMass([_FakePlayer("p1", "HomePod3", playback="playing")])
+    ctx = _ctx(mass)
+    ctx._tasker_raw = {"tasker_refresh": "false", "tasker_ip": "10.0.0.9",
+                       "tasker_port": "1821"}
+    captured: dict = {}
+
+    async def fake_post(url, payload, timeout=5.0):
+        captured["url"] = url
+
+    orig = phrases._http_post_json
+    phrases._http_post_json = fake_post
+    try:
+        asyncio.run(phrases._tasker_notify(ctx, "HomePod3", ""))
+    finally:
+        phrases._http_post_json = orig
+    assert "url" not in captured, "выключенный Tasker не пингуется"
+
+
 if __name__ == "__main__":
     tests = [v for k, v in sorted(globals().items()) if k.startswith("test_")]
     for t in tests:
