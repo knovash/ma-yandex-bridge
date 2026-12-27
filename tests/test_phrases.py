@@ -1075,6 +1075,7 @@ def test_tasker_notify_sends_full_refresh_json() -> None:
     ctx = _ctx(mass)
     ctx._tasker_raw = {"tasker_refresh": "true", "tasker_ip": "10.0.0.9",
                        "tasker_port": "1821"}
+    phrases._TASKER_LAST_IP = ""  # изоляция module state между тестами
     captured: dict = {}
     log_calls: list = []
 
@@ -1125,6 +1126,52 @@ def test_tasker_notify_skips_when_disabled() -> None:
     finally:
         phrases._http_post_json = orig
     assert "url" not in captured, "выключенный Tasker не пингуется"
+
+
+def test_tasker_notify_uses_learned_ip_first() -> None:
+    """Свежий IP, выученный из refresh-запросов, приоритетнее конфига
+    tasker_ip (телефон меняет DHCP-адрес — пингуем по актуальному)."""
+    mass = _FakeMass([_FakePlayer("p1", "HomePod3", playback="playing")])
+    ctx = _ctx(mass)
+    ctx._tasker_raw = {"tasker_refresh": "true", "tasker_ip": "10.0.0.9",
+                       "tasker_port": "1821"}
+    captured: dict = {}
+
+    async def fake_post(url, payload, timeout=5.0):
+        captured["url"] = url
+
+    orig = phrases._http_post_json
+    phrases._http_post_json = fake_post
+    phrases._TASKER_LAST_IP = "10.9.8.7"  # выучен из refresh
+    try:
+        asyncio.run(phrases._tasker_notify(ctx, "HomePod3", ""))
+    finally:
+        phrases._http_post_json = orig
+        phrases._TASKER_LAST_IP = ""
+    assert captured.get("url") == "http://10.9.8.7:1821/", "learned IP приоритетнее конфига"
+
+
+def test_learn_tasker_ip() -> None:
+    """_learn_tasker_ip: запоминает непустой IP, пустой не затирает."""
+    phrases._TASKER_LAST_IP = ""
+    assert phrases._learn_tasker_ip("10.9.8.7") is True
+    assert phrases._TASKER_LAST_IP == "10.9.8.7"
+    assert phrases._learn_tasker_ip("") is False
+    assert phrases._TASKER_LAST_IP == "10.9.8.7", "пустой IP не затирает выученный"
+
+
+def test_cmd_source_recognizes_learned_ip() -> None:
+    """Выученный из refresh IP распознаётся как источник tasker (⚪ уходит),
+    даже если конфиг tasker_ip протух после смены DHCP."""
+    mass = _FakeMass([_FakePlayer("p1", "HomePod3")])
+    ctx = _ctx(mass)
+    srv = phrases.PhraseServer(ctx, port=0)
+    phrases._TASKER_LAST_IP = "10.9.8.7"
+    try:
+        assert srv._cmd_source("toggle_music", "10.9.8.7") == "tasker"
+        assert srv._cmd_source("toggle_music", "192.168.1.131") == "other"
+    finally:
+        phrases._TASKER_LAST_IP = ""
 
 
 if __name__ == "__main__":

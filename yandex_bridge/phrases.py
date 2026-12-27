@@ -688,6 +688,10 @@ class PhraseServer:
     async def _handle_cmd(self, request: web.Request) -> web.Response:
         """GET /cmd: параметр redirect → 302, иначе тело ответа = текст озвучки."""
         params = dict(request.query)
+        # v1.0.6: refresh от Tasker несёт его текущий IP (request.remote) —
+        # запоминаем: пинг 1821 уходит по свежему IP, конфиг tasker_ip — фолбэк
+        if (params.get("action") or "").strip() == "get_refresh_json":
+            _learn_tasker_ip(str(request.remote or ""))
         redirect = (params.get("redirect") or "").strip()
         ma_api.cmd_begin()
         try:
@@ -1782,6 +1786,10 @@ class PhraseServer:
                 return "tasker"
         except Exception:  # noqa: BLE001
             pass
+        # выученный IP (learn из refresh-запросов) — тоже Tasker, даже если
+        # конфиг tasker_ip протух после смены DHCP-адреса телефона
+        if peer and peer == _TASKER_LAST_IP:
+            return "tasker"
         return "other"
 
     async def _handle_tts_file(self, request: web.Request) -> web.Response:
@@ -3208,6 +3216,21 @@ TASKER_DEFAULTS = {
     "tasker_port": "1821",              # TASKER_STRING_PORT
 }
 
+# последний IP, с которого приходил refresh от Tasker (request.remote): у
+# телефона IP плавает (DHCP) — пингуем 1821 по свежему, конфиг tasker_ip —
+# фолбэк. Выученный IP также распознаётся как источник «tasker» (_cmd_source).
+_TASKER_LAST_IP = ""
+
+
+def _learn_tasker_ip(ip: str) -> bool:
+    """Запомнить IP устройства с Tasker (из request.remote refresh-запроса)."""
+    global _TASKER_LAST_IP
+    ip = (ip or "").strip()
+    if not ip:
+        return False
+    _TASKER_LAST_IP = ip
+    return True
+
 # Действия, после которых мост пингует Tasker (обновление виджетов).
 # Read-only действия (get_refresh_json/get_playlist/whats_playing*/title/
 # favorites из /jsonrpc.js) в список НЕ входят: их дёргает сам таск Refresh
@@ -3521,30 +3544,43 @@ async def _tasker_notify(ctx, player_name: str, room_name: str,
         return
     ip = str(cfg["tasker_ip"]).strip()
     port = str(cfg["tasker_port"]).strip()
-    if not ip or not port.isdigit():
-        return
     ref = room_name or player_name
     data = await _tasker_refresh_data(ctx, {"player": ref, "value": "10"})
     data["pleer"] = player_name or str(data.get("CURRENTPLAYER") or "")
     data["room"] = room_name or str(data.get("CURRENTROOM") or "")
-    url = f"http://{ip}:{port}/"
     why = f" ({reason})" if reason else ""
-    try:
-        await _http_post_json(url, json.dumps(data, ensure_ascii=False))
-        LOGGER.info("tasker: refresh ping → %s (%s | %s)", url,
-                    data.get("CURRENTPLAYER"), data.get("PLAYLIST"))
-        requests_log.log_event(
-            "tasker_out",
-            f"→ refresh ping {ip}:{port}{why}",
-            f"{data.get('CURRENTPLAYER')} | {str(data.get('PLAYLIST'))[:100]}",
-        )
-    except Exception as exc:  # noqa: BLE001 — Tasker может быть выключен
-        LOGGER.warning("tasker: refresh ping не удался (%s): %s", url, exc)
-        requests_log.log_event(
-            "tasker_out",
-            f"→ refresh ping {ip}:{port}{why} — не удался: {exc}",
-            "",
-        )
+    # порядок: выученный из refresh IP (свежий DHCP-адрес телефона) → конфиг
+    ips: list[str] = []
+    learned = _TASKER_LAST_IP.strip()
+    if learned:
+        ips.append(learned)
+    if ip and ip not in ips:
+        ips.append(ip)
+    if not ips:
+        return
+    body = json.dumps(data, ensure_ascii=False)
+    last_exc: Exception | None = None
+    for try_ip in ips:
+        url = f"http://{try_ip}:{port}/"
+        try:
+            await _http_post_json(url, body)
+            LOGGER.info("tasker: refresh ping → %s (%s | %s)", url,
+                        data.get("CURRENTPLAYER"), data.get("PLAYLIST"))
+            mark = " [learned]" if try_ip == learned and ip and try_ip != ip else ""
+            requests_log.log_event(
+                "tasker_out",
+                f"→ refresh ping {try_ip}:{port}{why}{mark}",
+                f"{data.get('CURRENTPLAYER')} | {str(data.get('PLAYLIST'))[:100]}",
+            )
+            return
+        except Exception as exc:  # noqa: BLE001 — следующий кандидат
+            last_exc = exc
+            LOGGER.warning("tasker: refresh ping %s не удался: %s", try_ip, exc)
+    requests_log.log_event(
+        "tasker_out",
+        f"→ refresh ping не удался ({'; '.join(ips)}){why}: {last_exc}",
+        "",
+    )
 
 
 async def _tasker_ping_after_grouping(ctx, player_id: str) -> None:
