@@ -1050,9 +1050,9 @@ def test_tasker_refresh_excludes_group_players() -> None:
     text = asyncio.run(handle_phrase(_ctx(mass), {
         "action": "get_refresh_json", "player": "HomePod2",
     }))
-    assert '"PLAYERS_PLAY": "HomePod2,HomePod3"' in text, text[:200]
+    assert '"PLAYERS_PLAY": "Душ - HomePod2 - 10 - ,Гараж - HomePod3 - 10 - "' in text, text[:260]
     assert "group5052" not in text, "группа просочилась в refresh"
-    assert '"ROOMSPLAYERS"' in text and "group5052" not in text.split("ROOMSPLAYERS")[1][:200]
+    assert "group5052" not in text.split("ROOMSPLAYERS")[1][:200]
 
 
 def test_tasker_notify_actions_contract() -> None:
@@ -1288,6 +1288,24 @@ def test_volume_set_returns_bare_digit() -> None:
         "action": "volume", "room": "Душ", "value": "32",
     }))
     assert text == "32", f"только цифра: {text!r}"
+
+
+def test_tasker_refresh_players_format_room_name_volume_title() -> None:
+    """PLAYERS_PLAY/STOP: «Комната - Плеер - Громкость - Что играет»
+    (кейс 27.12: формат элемента по владельцу)."""
+    mass = _FakeMass([
+        _FakePlayer("p1", "HomePod2", playback="playing", volume=23),
+        _FakePlayer("p2", "HomePod3", playback="idle", volume=4),
+    ])
+    from types import SimpleNamespace
+    mass.player_queues.by_id["p1"] = SimpleNamespace(
+        current_item=_FakeQueueItem("Personal Jesus", "Depeche Mode"))
+    text = asyncio.run(handle_phrase(_ctx(mass), {
+        "action": "get_refresh_json", "player": "HomePod2",
+    }))
+    assert '"PLAYERS_PLAY": "Душ - HomePod2 - 23 - Personal Jesus — Depeche Mode"' in text, \
+        text[:300]
+    assert '"PLAYERS_STOP": "Гараж - HomePod3 - 4 - "' in text, text[:300]
 
 
 if __name__ == "__main__":
