@@ -2,10 +2,11 @@
 	<Profile sr="prof122" ve="2">
 		<cdate>1792445123752</cdate>
 		<clp>true</clp>
-		<edate>1792446850959</edate>
+		<edate>1798408002459</edate>
 		<flags>8</flags>
 		<id>122</id>
-		<mid0>96</mid0>
+		<limit>true</limit>
+		<mid0>60</mid0>
 		<nme>Refresh schedule</nme>
 		<Time sr="con0">
 			<fh>-1</fh>
@@ -31,11 +32,10 @@
 	<Profile sr="prof123" ve="2">
 		<cdate>1792445123752</cdate>
 		<clp>true</clp>
-		<edate>1796113345230</edate>
+		<edate>1798443515020</edate>
 		<flags>8</flags>
 		<id>123</id>
-		<mid0>96</mid0>
-		<mid1>66</mid1>
+		<mid0>60</mid0>
 		<nme>Refresh when display on</nme>
 		<Event sr="con0" ve="2">
 			<code>208</code>
@@ -51,8 +51,7 @@
 	</Profile>
 	<Profile sr="prof124" ve="2">
 		<cdate>1792445123754</cdate>
-		<clp>true</clp>
-		<edate>1795859087951</edate>
+		<edate>1798461285243</edate>
 		<flags>8</flags>
 		<id>124</id>
 		<mid0>121</mid0>
@@ -84,10 +83,10 @@ Current clipboard URI (could be image or something else)&lt;/_array_net.dinglisc
 	<Profile sr="prof125" ve="2">
 		<cdate>1792445123754</cdate>
 		<clp>true</clp>
-		<edate>1796113290664</edate>
+		<edate>1798405138611</edate>
 		<flags>8</flags>
 		<id>125</id>
-		<mid0>68</mid0>
+		<mid0>59</mid0>
 		<nme>Refresh when request</nme>
 		<Event sr="con0" ve="2">
 			<code>2089</code>
@@ -136,10 +135,10 @@ Request ID
 	<Project sr="proj0" ve="2">
 		<cdate>1549695866511</cdate>
 		<id>a6970b6f-d169-4e73-9c6c-44cdd5ad5974</id>
-		<name>squeeze v51</name>
+		<name>squeeze v53</name>
 		<pids>122,123,124,125</pids>
 		<psort>Alpha</psort>
-		<tids>66,68,71,72,73,75,76,77,78,79,80,81,82,83,90,91,92,94,95,96,97,98,99,100,101,102,103,104,105,106,107,108,109,110,111,112,113,115,116,117,118,119,121,2,3,4</tids>
+		<tids>71,72,73,75,76,77,78,79,80,81,82,83,90,91,92,94,95,96,97,98,99,100,101,102,103,104,105,106,107,108,109,110,111,112,113,115,116,117,118,119,121,2,3,4,5,58,59,60</tids>
 		<tsort>Alpha</tsort>
 		<Share sr="Share">
 			<b>true</b>
@@ -159,7 +158,7 @@ https://github.com/knovash/squeeze-alice</d>
 	</Project>
 	<Task sr="task100">
 		<cdate>1708765550070</cdate>
-		<edate>1795860634556</edate>
+		<edate>1798407436885</edate>
 		<id>100</id>
 		<nme>Action Favorites play index</nme>
 		<pri>100</pri>
@@ -199,7 +198,7 @@ The size of the response in bytes&lt;/_array_net.dinglisch.android.tasker.RELEVA
 			<Int sr="arg10" val="0"/>
 			<Int sr="arg11" val="0"/>
 			<Int sr="arg12" val="1"/>
-			<Str sr="arg2" ve="3">%SERVER2/cmd?action=channel&amp;player=%WIDGET&amp;value=%channel</Str>
+			<Str sr="arg2" ve="3">%SERVER_BRIDGE/cmd?action=channel&amp;player=%WIDGET&amp;value=%channel</Str>
 			<Str sr="arg3" ve="3"/>
 			<Str sr="arg4" ve="3"/>
 			<Str sr="arg5" ve="3"/>
@@ -263,7 +262,7 @@ The size of the response in bytes&lt;/_array_net.dinglisch.android.tasker.RELEVA
 			<Int sr="arg10" val="0"/>
 			<Int sr="arg11" val="0"/>
 			<Int sr="arg12" val="1"/>
-			<Str sr="arg2" ve="3">%SERVER2/cmd?action=switch_here&amp;player=%WIDGET</Str>
+			<Str sr="arg2" ve="3">%SERVER_BRIDGE/cmd?action=switch_here&amp;player=%WIDGET</Str>
 			<Str sr="arg3" ve="3"/>
 			<Str sr="arg4" ve="3"/>
 			<Str sr="arg5" ve="3"/>
@@ -377,7 +376,7 @@ The size of the response in bytes&lt;/_array_net.dinglisch.android.tasker.RELEVA
 	</Task>
 	<Task sr="task105">
 		<cdate>1691654358256</cdate>
-		<edate>1786692202489</edate>
+		<edate>1798406295937</edate>
 		<id>105</id>
 		<nme>Веранда</nme>
 		<pri>7</pri>
@@ -410,7 +409,7 @@ The size of the response in bytes&lt;/_array_net.dinglisch.android.tasker.RELEVA
 	</Task>
 	<Task sr="task106">
 		<cdate>1691654358256</cdate>
-		<edate>1772813146164</edate>
+		<edate>1798408294634</edate>
 		<id>106</id>
 		<nme>Улица</nme>
 		<pri>7</pri>
@@ -443,7 +442,7 @@ The size of the response in bytes&lt;/_array_net.dinglisch.android.tasker.RELEVA
 	</Task>
 	<Task sr="task107">
 		<cdate>1691654358256</cdate>
-		<edate>1795860674897</edate>
+		<edate>1798407834132</edate>
 		<id>107</id>
 		<nme>JBL black</nme>
 		<pri>7</pri>
@@ -476,7 +475,7 @@ The size of the response in bytes&lt;/_array_net.dinglisch.android.tasker.RELEVA
 	</Task>
 	<Task sr="task108">
 		<cdate>1708765550070</cdate>
-		<edate>1795860683427</edate>
+		<edate>1798407857409</edate>
 		<id>108</id>
 		<nme>Next</nme>
 		<pri>7</pri>
@@ -524,7 +523,7 @@ The size of the response in bytes&lt;/_array_net.dinglisch.android.tasker.RELEVA
 			<Int sr="arg10" val="0"/>
 			<Int sr="arg11" val="0"/>
 			<Int sr="arg12" val="1"/>
-			<Str sr="arg2" ve="3">%SERVER2/cmd?action=next&amp;player=%WIDGET</Str>
+			<Str sr="arg2" ve="3">%SERVER_BRIDGE/cmd?action=next&amp;player=%WIDGET</Str>
 			<Str sr="arg3" ve="3"/>
 			<Str sr="arg4" ve="3"/>
 			<Str sr="arg5" ve="3"/>
@@ -540,7 +539,7 @@ The size of the response in bytes&lt;/_array_net.dinglisch.android.tasker.RELEVA
 	</Task>
 	<Task sr="task109">
 		<cdate>1708765550070</cdate>
-		<edate>1792446677189</edate>
+		<edate>1798407884904</edate>
 		<id>109</id>
 		<nme>Prev</nme>
 		<pri>7</pri>
@@ -588,7 +587,7 @@ The size of the response in bytes&lt;/_array_net.dinglisch.android.tasker.RELEVA
 			<Int sr="arg10" val="0"/>
 			<Int sr="arg11" val="0"/>
 			<Int sr="arg12" val="1"/>
-			<Str sr="arg2" ve="3">%SERVER2/cmd?action=prev&amp;player=%WIDGET</Str>
+			<Str sr="arg2" ve="3">%SERVER_BRIDGE/cmd?action=prev&amp;player=%WIDGET</Str>
 			<Str sr="arg3" ve="3"/>
 			<Str sr="arg4" ve="3"/>
 			<Str sr="arg5" ve="3"/>
@@ -653,7 +652,7 @@ The size of the response in bytes&lt;/_array_net.dinglisch.android.tasker.RELEVA
 			<Int sr="arg10" val="0"/>
 			<Int sr="arg11" val="0"/>
 			<Int sr="arg12" val="1"/>
-			<Str sr="arg2" ve="3">%SERVER2/cmd?action=stop_all&amp;player=%WIDGET</Str>
+			<Str sr="arg2" ve="3">%SERVER_BRIDGE/cmd?action=stop_all&amp;player=%WIDGET</Str>
 			<Str sr="arg3" ve="3"/>
 			<Str sr="arg4" ve="3"/>
 			<Str sr="arg5" ve="3"/>
@@ -669,7 +668,7 @@ The size of the response in bytes&lt;/_array_net.dinglisch.android.tasker.RELEVA
 	</Task>
 	<Task sr="task111">
 		<cdate>1713346056835</cdate>
-		<edate>1786909224176</edate>
+		<edate>1798408216421</edate>
 		<id>111</id>
 		<nme>Refresh widget</nme>
 		<pri>100</pri>
@@ -1211,7 +1210,7 @@ TASK: %taskname
 			<ConditionList sr="if">
 				<bool0>Or</bool0>
 				<Condition sr="c0" ve="3">
-					<lhs>%SERVER</lhs>
+					<lhs>%SERVER_LMS</lhs>
 					<op>13</op>
 					<rhs></rhs>
 				</Condition>
@@ -1294,7 +1293,7 @@ TASK: %taskname
 	</Task>
 	<Task sr="task116">
 		<cdate>1691654358256</cdate>
-		<edate>1744873324405</edate>
+		<edate>1798407837868</edate>
 		<id>116</id>
 		<nme>Mi Box</nme>
 		<pri>7</pri>
@@ -1327,14 +1326,21 @@ TASK: %taskname
 	</Task>
 	<Task sr="task117">
 		<cdate>1708765550070</cdate>
-		<edate>1795860977170</edate>
+		<edate>1798445512783</edate>
 		<id>117</id>
-		<nme>Action Refresh get json from server</nme>
+		<nme>Action Refresh json get</nme>
 		<pri>100</pri>
 		<rty>1</rty>
 		<Action sr="act0" ve="7">
+			<code>341</code>
+			<label>tasker ip</label>
+			<Int sr="arg0" val="11"/>
+			<Str sr="arg1" ve="3"/>
+			<Str sr="arg2" ve="3">%TASKERIP</Str>
+		</Action>
+		<Action sr="act1" ve="7">
 			<code>339</code>
-			<label>http transfer WIDGET</label>
+			<label>http get json</label>
 			<se>false</se>
 			<Bundle sr="arg0">
 				<Vals sr="val">
@@ -1358,7 +1364,7 @@ The size of the response in bytes&lt;/_array_net.dinglisch.android.tasker.RELEVA
 			<Int sr="arg10" val="0"/>
 			<Int sr="arg11" val="0"/>
 			<Int sr="arg12" val="1"/>
-			<Str sr="arg2" ve="3">%SERVER2/cmd?action=get_refresh_json&amp;player=%WIDGET&amp;value=%PLAYLISTLINES</Str>
+			<Str sr="arg2" ve="3">%SERVER_BRIDGE/cmd?action=get_refresh_json&amp;player=%WIDGET&amp;value=%PLAYLISTLINES&amp;taskerip=%TASKERIP</Str>
 			<Str sr="arg3" ve="3"/>
 			<Str sr="arg4" ve="3"/>
 			<Str sr="arg5" ve="3"/>
@@ -1367,7 +1373,7 @@ The size of the response in bytes&lt;/_array_net.dinglisch.android.tasker.RELEVA
 			<Int sr="arg8" val="30"/>
 			<Int sr="arg9" val="0"/>
 		</Action>
-		<Action sr="act1" ve="7">
+		<Action sr="act2" ve="7">
 			<code>37</code>
 			<coll>false</coll>
 			<ConditionList sr="if">
@@ -1378,107 +1384,7 @@ The size of the response in bytes&lt;/_array_net.dinglisch.android.tasker.RELEVA
 				</Condition>
 			</ConditionList>
 		</Action>
-		<Action sr="act10" ve="7">
-			<code>547</code>
-			<Str sr="arg0" ve="3">%NOWPLAYING</Str>
-			<Str sr="arg1" ve="3">%http_data.NOWPLAYING</Str>
-			<Int sr="arg2" val="0"/>
-			<Int sr="arg3" val="0"/>
-			<Int sr="arg4" val="0"/>
-			<Int sr="arg5" val="3"/>
-			<Int sr="arg6" val="1"/>
-		</Action>
-		<Action sr="act11" ve="7">
-			<code>547</code>
-			<Str sr="arg0" ve="3">%NOWPLAYINGTV</Str>
-			<Str sr="arg1" ve="3">%http_data.NOWPLAYINGTV</Str>
-			<Int sr="arg2" val="0"/>
-			<Int sr="arg3" val="0"/>
-			<Int sr="arg4" val="0"/>
-			<Int sr="arg5" val="3"/>
-			<Int sr="arg6" val="1"/>
-		</Action>
-		<Action sr="act12" ve="7">
-			<code>547</code>
-			<Str sr="arg0" ve="3">%MODES</Str>
-			<Str sr="arg1" ve="3">%http_data.MODES</Str>
-			<Int sr="arg2" val="0"/>
-			<Int sr="arg3" val="0"/>
-			<Int sr="arg4" val="0"/>
-			<Int sr="arg5" val="3"/>
-			<Int sr="arg6" val="1"/>
-		</Action>
-		<Action sr="act13" ve="7">
-			<code>547</code>
-			<Str sr="arg0" ve="3">%SYNCS</Str>
-			<Str sr="arg1" ve="3">%http_data.SYNCS</Str>
-			<Int sr="arg2" val="0"/>
-			<Int sr="arg3" val="0"/>
-			<Int sr="arg4" val="0"/>
-			<Int sr="arg5" val="3"/>
-			<Int sr="arg6" val="1"/>
-		</Action>
-		<Action sr="act14" ve="7">
-			<code>547</code>
-			<Str sr="arg0" ve="3">%SEPARATES</Str>
-			<Str sr="arg1" ve="3">%http_data.SEPARATES</Str>
-			<Int sr="arg2" val="0"/>
-			<Int sr="arg3" val="0"/>
-			<Int sr="arg4" val="0"/>
-			<Int sr="arg5" val="3"/>
-			<Int sr="arg6" val="1"/>
-		</Action>
-		<Action sr="act15" ve="7">
-			<code>547</code>
-			<Str sr="arg0" ve="3">%CURRENTPLAYER</Str>
-			<Str sr="arg1" ve="3">%http_data.CURRENTPLAYER</Str>
-			<Int sr="arg2" val="0"/>
-			<Int sr="arg3" val="0"/>
-			<Int sr="arg4" val="0"/>
-			<Int sr="arg5" val="3"/>
-			<Int sr="arg6" val="1"/>
-		</Action>
-		<Action sr="act16" ve="7">
-			<code>547</code>
-			<Str sr="arg0" ve="3">%CURRENTVOLUME</Str>
-			<Str sr="arg1" ve="3">%http_data.CURRENTVOLUME</Str>
-			<Int sr="arg2" val="0"/>
-			<Int sr="arg3" val="0"/>
-			<Int sr="arg4" val="0"/>
-			<Int sr="arg5" val="3"/>
-			<Int sr="arg6" val="1"/>
-		</Action>
-		<Action sr="act17" ve="7">
-			<code>547</code>
-			<Str sr="arg0" ve="3">%CURRENT_PLAYER</Str>
-			<Str sr="arg1" ve="3">%http_data.CURRENTPLAYER</Str>
-			<Int sr="arg2" val="0"/>
-			<Int sr="arg3" val="0"/>
-			<Int sr="arg4" val="0"/>
-			<Int sr="arg5" val="3"/>
-			<Int sr="arg6" val="1"/>
-		</Action>
-		<Action sr="act18" ve="7">
-			<code>547</code>
-			<Str sr="arg0" ve="3">%CURRENT_ROOM</Str>
-			<Str sr="arg1" ve="3">%http_data.CURRENTROOM</Str>
-			<Int sr="arg2" val="0"/>
-			<Int sr="arg3" val="0"/>
-			<Int sr="arg4" val="0"/>
-			<Int sr="arg5" val="3"/>
-			<Int sr="arg6" val="1"/>
-		</Action>
-		<Action sr="act19" ve="7">
-			<code>547</code>
-			<Str sr="arg0" ve="3">%PLAYER</Str>
-			<Str sr="arg1" ve="3">%CURRENTPLAYER</Str>
-			<Int sr="arg2" val="0"/>
-			<Int sr="arg3" val="0"/>
-			<Int sr="arg4" val="0"/>
-			<Int sr="arg5" val="3"/>
-			<Int sr="arg6" val="1"/>
-		</Action>
-		<Action sr="act2" ve="7">
+		<Action sr="act3" ve="7">
 			<code>548</code>
 			<Str sr="arg0" ve="3">ERROR
 Server unreachable</Str>
@@ -1498,43 +1404,15 @@ Server unreachable</Str>
 			<Str sr="arg8" ve="3"/>
 			<Int sr="arg9" val="1"/>
 		</Action>
-		<Action sr="act20" ve="7">
-			<code>590</code>
-			<Str sr="arg0" ve="3">%ROOMSPLAYERS</Str>
-			<Str sr="arg1" ve="3">,</Str>
-			<Int sr="arg2" val="1"/>
-			<Int sr="arg3" val="0"/>
-		</Action>
-		<Action sr="act21" ve="7">
-			<code>590</code>
-			<Str sr="arg0" ve="3">%MODES</Str>
-			<Str sr="arg1" ve="3">,</Str>
-			<Int sr="arg2" val="1"/>
-			<Int sr="arg3" val="0"/>
-		</Action>
-		<Action sr="act22" ve="7">
-			<code>590</code>
-			<Str sr="arg0" ve="3">%SYNCS</Str>
-			<Str sr="arg1" ve="3">,</Str>
-			<Int sr="arg2" val="1"/>
-			<Int sr="arg3" val="0"/>
-		</Action>
-		<Action sr="act23" ve="7">
-			<code>590</code>
-			<Str sr="arg0" ve="3">%SEPARATES</Str>
-			<Str sr="arg1" ve="3">,</Str>
-			<Int sr="arg2" val="0"/>
-			<Int sr="arg3" val="0"/>
-		</Action>
-		<Action sr="act3" ve="7">
+		<Action sr="act4" ve="7">
 			<code>137</code>
 			<Int sr="arg0" val="0"/>
 			<Str sr="arg1" ve="3"/>
 		</Action>
-		<Action sr="act4" ve="7">
+		<Action sr="act5" ve="7">
 			<code>38</code>
 		</Action>
-		<Action sr="act5" ve="7">
+		<Action sr="act6" ve="7">
 			<code>548</code>
 			<label>test</label>
 			<on>false</on>
@@ -1555,20 +1433,10 @@ Server unreachable</Str>
 			<Str sr="arg8" ve="3"/>
 			<Int sr="arg9" val="1"/>
 		</Action>
-		<Action sr="act6" ve="7">
-			<code>547</code>
-			<Str sr="arg0" ve="3">%PLAYLIST</Str>
-			<Str sr="arg1" ve="3">%http_data.PLAYLIST</Str>
-			<Int sr="arg2" val="0"/>
-			<Int sr="arg3" val="0"/>
-			<Int sr="arg4" val="0"/>
-			<Int sr="arg5" val="3"/>
-			<Int sr="arg6" val="1"/>
-		</Action>
 		<Action sr="act7" ve="7">
 			<code>547</code>
-			<Str sr="arg0" ve="3">%PLAYERS_PLAY</Str>
-			<Str sr="arg1" ve="3">%http_data.PLAYERS_PLAY</Str>
+			<Str sr="arg0" ve="3">%JSON</Str>
+			<Str sr="arg1" ve="3">%http_data</Str>
 			<Int sr="arg2" val="0"/>
 			<Int sr="arg3" val="0"/>
 			<Int sr="arg4" val="0"/>
@@ -1576,24 +1444,11 @@ Server unreachable</Str>
 			<Int sr="arg6" val="1"/>
 		</Action>
 		<Action sr="act8" ve="7">
-			<code>547</code>
-			<Str sr="arg0" ve="3">%PLAYERS_STOP</Str>
-			<Str sr="arg1" ve="3">%http_data.PLAYERS_STOP</Str>
+			<code>410</code>
+			<Str sr="arg0" ve="3">status.txt</Str>
+			<Str sr="arg1" ve="3">%http_data</Str>
 			<Int sr="arg2" val="0"/>
-			<Int sr="arg3" val="0"/>
-			<Int sr="arg4" val="0"/>
-			<Int sr="arg5" val="3"/>
-			<Int sr="arg6" val="1"/>
-		</Action>
-		<Action sr="act9" ve="7">
-			<code>547</code>
-			<Str sr="arg0" ve="3">%ROOMSPLAYERS</Str>
-			<Str sr="arg1" ve="3">%http_data.ROOMSPLAYERS</Str>
-			<Int sr="arg2" val="0"/>
-			<Int sr="arg3" val="0"/>
-			<Int sr="arg4" val="0"/>
-			<Int sr="arg5" val="3"/>
-			<Int sr="arg6" val="1"/>
+			<Int sr="arg3" val="1"/>
 		</Action>
 		<Img sr="icn" ve="2">
 			<nme>mw_action_http</nme>
@@ -1601,7 +1456,7 @@ Server unreachable</Str>
 	</Task>
 	<Task sr="task118">
 		<cdate>1653122056962</cdate>
-		<edate>1795860777987</edate>
+		<edate>1798452439312</edate>
 		<id>118</id>
 		<nme>Action Playlist jump to index</nme>
 		<pri>100</pri>
@@ -1609,6 +1464,7 @@ Server unreachable</Str>
 		<Action sr="act0" ve="7">
 			<code>547</code>
 			<label>index</label>
+			<on>false</on>
 			<Str sr="arg0" ve="3">%index</Str>
 			<Str sr="arg1" ve="3">%par1-1</Str>
 			<Int sr="arg2" val="0"/>
@@ -1627,7 +1483,6 @@ Server unreachable</Str>
 		<Action sr="act1" ve="7">
 			<code>339</code>
 			<label>SA jump to track</label>
-			<on>false</on>
 			<se>false</se>
 			<Bundle sr="arg0">
 				<Vals sr="val">
@@ -1651,7 +1506,7 @@ The size of the response in bytes&lt;/_array_net.dinglisch.android.tasker.RELEVA
 			<Int sr="arg10" val="0"/>
 			<Int sr="arg11" val="0"/>
 			<Int sr="arg12" val="1"/>
-			<Str sr="arg2" ve="3">%SERVER2/cmd?action=jump_track&amp;player=%WIDGET&amp;value=%index</Str>
+			<Str sr="arg2" ve="3">%SERVER_BRIDGE/cmd?action=jump_track&amp;player=%WIDGET&amp;value=%index</Str>
 			<Str sr="arg3" ve="3"/>
 			<Str sr="arg4" ve="3"/>
 			<Str sr="arg5" ve="3"/>
@@ -1663,8 +1518,9 @@ The size of the response in bytes&lt;/_array_net.dinglisch.android.tasker.RELEVA
 		<Action sr="act2" ve="7">
 			<code>116</code>
 			<label>LMS playlist jump</label>
+			<on>false</on>
 			<se>false</se>
-			<Str sr="arg0" ve="3">%SERVER</Str>
+			<Str sr="arg0" ve="3">%SERVER_LMS</Str>
 			<Str sr="arg1" ve="3">/jsonrpc.js</Str>
 			<Str sr="arg2" ve="3">{"id": 1, "method": "slim.request",
  "params":["%PLAYER", ["playlist", "jump", "%index"]]}</Str>
@@ -1674,23 +1530,6 @@ The size of the response in bytes&lt;/_array_net.dinglisch.android.tasker.RELEVA
 			<Str sr="arg6" ve="3">application/json</Str>
 			<Str sr="arg7" ve="3"/>
 			<Int sr="arg8" val="0"/>
-		</Action>
-		<Action sr="act3" ve="7">
-			<code>130</code>
-			<label>if LMS</label>
-			<Str sr="arg0" ve="3">Refresh</Str>
-			<Int sr="arg1">
-				<var>%priority</var>
-			</Int>
-			<Int sr="arg10" val="1"/>
-			<Str sr="arg2" ve="3"/>
-			<Str sr="arg3" ve="3"/>
-			<Str sr="arg4" ve="3"/>
-			<Int sr="arg5" val="0"/>
-			<Int sr="arg6" val="0"/>
-			<Str sr="arg7" ve="3"/>
-			<Int sr="arg8" val="0"/>
-			<Int sr="arg9" val="0"/>
 		</Action>
 		<Img sr="icn" ve="2">
 			<nme>mw_action_http</nme>
@@ -1726,7 +1565,7 @@ The size of the response in bytes&lt;/_array_net.dinglisch.android.tasker.RELEVA
 					<net.dinglisch.android.tasker.RELEVANT_VARIABLES-type>[Ljava.lang.String;</net.dinglisch.android.tasker.RELEVANT_VARIABLES-type>
 				</Vals>
 			</Bundle>
-			<Str sr="arg1" ve="3">%DEF,%MENUTIMEOUT,%VOLSTEP,%SERVER_IP,%SERVER2_IP,%SERVER_STATUS,%SIMPLE,%TVMODE,%PLAYLISTLINES</Str>
+			<Str sr="arg1" ve="3">%DEF,%MENUTIMEOUT,%VOLSTEP,%SERVER_LMS_IP,%SERVER_BRIDGE_IP,%SERVER_STATUS,%SIMPLE,%TVMODE,%PLAYLISTLINES</Str>
 			<Str sr="arg2" ve="3">,</Str>
 			<Str sr="arg3" ve="3">set,60,3,192.168.1.131,192.168.1.131,on,yes,no,3</Str>
 			<Str sr="arg4" ve="3">,</Str>
@@ -1747,8 +1586,8 @@ The size of the response in bytes&lt;/_array_net.dinglisch.android.tasker.RELEVA
 		</Action>
 		<Action sr="act3" ve="7">
 			<code>547</code>
-			<Str sr="arg0" ve="3">%SERVER</Str>
-			<Str sr="arg1" ve="3">http://%SERVER_IP:9000</Str>
+			<Str sr="arg0" ve="3">%SERVER_LMS</Str>
+			<Str sr="arg1" ve="3">http://%SERVER_LMS_IP:9000</Str>
 			<Int sr="arg2" val="0"/>
 			<Int sr="arg3" val="0"/>
 			<Int sr="arg4" val="0"/>
@@ -1757,8 +1596,8 @@ The size of the response in bytes&lt;/_array_net.dinglisch.android.tasker.RELEVA
 		</Action>
 		<Action sr="act4" ve="7">
 			<code>547</code>
-			<Str sr="arg0" ve="3">%SERVER2</Str>
-			<Str sr="arg1" ve="3">http://%SERVER2_IP:8888</Str>
+			<Str sr="arg0" ve="3">%SERVER_BRIDGE</Str>
+			<Str sr="arg1" ve="3">http://%SERVER_BRIDGE_IP:8888</Str>
 			<Int sr="arg2" val="0"/>
 			<Int sr="arg3" val="0"/>
 			<Int sr="arg4" val="0"/>
@@ -1821,10 +1660,10 @@ The size of the response in bytes&lt;/_array_net.dinglisch.android.tasker.RELEVA
 	</Task>
 	<Task sr="task121">
 		<cdate>1791500000000</cdate>
-		<edate>1791536711777</edate>
+		<edate>1798460999516</edate>
 		<id>121</id>
 		<nme>Spotify share</nme>
-		<pri>6</pri>
+		<pri>100</pri>
 		<rty>1</rty>
 		<Action sr="act0" ve="7">
 			<code>548</code>
@@ -1869,7 +1708,7 @@ The size of the response in bytes&lt;/_array_net.dinglisch.android.tasker.RELEVA
 			<Int sr="arg10" val="0"/>
 			<Int sr="arg11" val="0"/>
 			<Int sr="arg12" val="1"/>
-			<Str sr="arg2" ve="3">%SERVER2/cmd?action=spotify_link&amp;player=%WIDGET&amp;value=%slink</Str>
+			<Str sr="arg2" ve="3">%SERVER_BRIDGE/cmd?action=spotify_link&amp;player=%WIDGET&amp;value=%slink</Str>
 			<Str sr="arg3" ve="3"/>
 			<Str sr="arg4" ve="3"/>
 			<Str sr="arg5" ve="3"/>
@@ -2006,7 +1845,7 @@ The size of the response in bytes&lt;/_array_net.dinglisch.android.tasker.RELEVA
 			<Int sr="arg10" val="0"/>
 			<Int sr="arg11" val="0"/>
 			<Int sr="arg12" val="1"/>
-			<Str sr="arg2" ve="3">%SERVER2/cmd?action=speak&amp;player=%WIDGET&amp;value=%gv_heard</Str>
+			<Str sr="arg2" ve="3">%SERVER_BRIDGE/cmd?action=speak&amp;player=%WIDGET&amp;value=%gv_heard</Str>
 			<Str sr="arg3" ve="3"/>
 			<Str sr="arg4" ve="3"/>
 			<Str sr="arg5" ve="3"/>
@@ -2028,7 +1867,7 @@ The size of the response in bytes&lt;/_array_net.dinglisch.android.tasker.RELEVA
 		<rty>1</rty>
 		<Action sr="act0" ve="7">
 			<code>547</code>
-			<Str sr="arg0" ve="3">%TOKENMA</Str>
+			<Str sr="arg0" ve="3">%TOKEN_MA</Str>
 			<Str sr="arg1" ve="3">eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiJlWW1DSThySzV2SHJXbHdPNnhGU2wycG5qLWhZeWxlclhXb3V0TWlFN1ZnIiwianRpIjoia1dNUjQxX1Qxa1BuTWY4YnhsWjRtYWl5TFRsYzlhMjJWYzdmTXdEYkoxYyIsImlhdCI6MTc5NzUzOTU4NiwiZXhwIjoxODI5MDc1NTg2LCJ1c2VybmFtZSI6ImtvbnN0YW50aW4iLCJyb2xlIjoiYWRtaW4iLCJ0b2tlbl9uYW1lIjoidGFza2VyIiwiaXNfbG9uZ19saXZlZCI6dHJ1ZX0.ZRejAA_8yOiV_nXN90RmbCd1soz1l46EZoQG4l5heXE</Str>
 			<Int sr="arg2" val="0"/>
 			<Int sr="arg3" val="0"/>
@@ -2073,10 +1912,10 @@ The size of the response in bytes&lt;/_array_net.dinglisch.android.tasker.RELEVA
 	</Task>
 	<Task sr="task4">
 		<cdate>1462982496189</cdate>
-		<edate>1798387978254</edate>
+		<edate>1798488981223</edate>
 		<id>4</id>
 		<nme>Volume +</nme>
-		<pri>7</pri>
+		<pri>100</pri>
 		<rty>1</rty>
 		<Action sr="act0" ve="7">
 			<code>339</code>
@@ -2105,7 +1944,7 @@ The size of the response in bytes&lt;/_array_net.dinglisch.android.tasker.RELEVA
 			<Int sr="arg10" val="0"/>
 			<Int sr="arg11" val="0"/>
 			<Int sr="arg12" val="1"/>
-			<Str sr="arg2" ve="3">%SERVER/jsonrpc.js</Str>
+			<Str sr="arg2" ve="3">%SERVER_LMS/jsonrpc.js</Str>
 			<Str sr="arg3" ve="3"/>
 			<Str sr="arg4" ve="3"/>
 			<Str sr="arg5" ve="3">{"id": 1, "method": "slim.request",
@@ -2141,7 +1980,7 @@ The size of the response in bytes&lt;/_array_net.dinglisch.android.tasker.RELEVA
 			<Int sr="arg10" val="0"/>
 			<Int sr="arg11" val="0"/>
 			<Int sr="arg12" val="1"/>
-			<Str sr="arg2" ve="3">%SERVER2/cmd?action=volume_up&amp;player=%WIDGET</Str>
+			<Str sr="arg2" ve="3">%SERVER_BRIDGE/cmd?action=volume_up&amp;player=%WIDGET</Str>
 			<Str sr="arg3" ve="3"/>
 			<Str sr="arg4" ve="3"/>
 			<Str sr="arg5" ve="3"/>
@@ -2151,6 +1990,36 @@ The size of the response in bytes&lt;/_array_net.dinglisch.android.tasker.RELEVA
 			<Int sr="arg9" val="0"/>
 		</Action>
 		<Action sr="act2" ve="7">
+			<code>548</code>
+			<on>false</on>
+			<Str sr="arg0" ve="3">%http_data</Str>
+			<Int sr="arg1" val="0"/>
+			<Str sr="arg10" ve="3"/>
+			<Int sr="arg11" val="1"/>
+			<Int sr="arg12" val="0"/>
+			<Str sr="arg13" ve="3"/>
+			<Int sr="arg14" val="0"/>
+			<Str sr="arg15" ve="3"/>
+			<Int sr="arg2" val="0"/>
+			<Str sr="arg3" ve="3"/>
+			<Str sr="arg4" ve="3"/>
+			<Str sr="arg5" ve="3"/>
+			<Str sr="arg6" ve="3"/>
+			<Str sr="arg7" ve="3"/>
+			<Str sr="arg8" ve="3"/>
+			<Int sr="arg9" val="1"/>
+		</Action>
+		<Action sr="act3" ve="7">
+			<code>547</code>
+			<Str sr="arg0" ve="3">%VOLUME</Str>
+			<Str sr="arg1" ve="3">%http_data</Str>
+			<Int sr="arg2" val="0"/>
+			<Int sr="arg3" val="0"/>
+			<Int sr="arg4" val="0"/>
+			<Int sr="arg5" val="3"/>
+			<Int sr="arg6" val="1"/>
+		</Action>
+		<Action sr="act4" ve="7">
 			<code>130</code>
 			<Str sr="arg0" ve="3">Refresh volume</Str>
 			<Int sr="arg1">
@@ -2167,71 +2036,26 @@ The size of the response in bytes&lt;/_array_net.dinglisch.android.tasker.RELEVA
 			<Int sr="arg9" val="0"/>
 		</Action>
 		<Img sr="icn" ve="2">
-			<nme>mw_content_remove_circle_outline</nme>
+			<nme>mw_content_add_circle_outline</nme>
+			<tint>-1</tint>
 		</Img>
 	</Task>
-	<Task sr="task66">
-		<cdate>1786344499467</cdate>
-		<edate>1796113345230</edate>
-		<id>66</id>
-		<nme>Action send tasker IP</nme>
+	<Task sr="task5">
+		<cdate>1653926033531</cdate>
+		<edate>1798403512865</edate>
+		<id>5</id>
+		<nme>Set IP Tasker</nme>
+		<pri>100</pri>
+		<rty>1</rty>
 		<Action sr="act0" ve="7">
-			<code>432</code>
-			<Bundle sr="arg0">
-				<Vals sr="val">
-					<net.dinglisch.android.tasker.RELEVANT_VARIABLES>&lt;StringArray sr=""&gt;&lt;_array_net.dinglisch.android.tasker.RELEVANT_VARIABLES0&gt;%ni_active_capabilities()
-Active Network Capabilities
-Capabilities of the network. One or more of mms, supl, dun, fota, ims, cbs, wifi_p2p, ia, rcs, xcap, eims, not_metered, internet, not_restricted, trusted, not_vpn, validated, captive_portal, not_roaming, foreground, not_congested, not_suspended, oem_paid, mcx, partial_connectivity&lt;/_array_net.dinglisch.android.tasker.RELEVANT_VARIABLES0&gt;&lt;_array_net.dinglisch.android.tasker.RELEVANT_VARIABLES1&gt;%ni_active_dhcp_gateway_v4
-Active Network DHCP Gateway (Router) IP Address v4
-&lt;/_array_net.dinglisch.android.tasker.RELEVANT_VARIABLES1&gt;&lt;_array_net.dinglisch.android.tasker.RELEVANT_VARIABLES2&gt;%ni_active_full_info_json
-Active Network Full Info JSON
-A JSON structure with every available info about the active network. All fields here are subject to change with each Android version.&lt;/_array_net.dinglisch.android.tasker.RELEVANT_VARIABLES2&gt;&lt;_array_net.dinglisch.android.tasker.RELEVANT_VARIABLES3&gt;%ni_active_ip_v4
-Active Network IP Address v4
-&lt;/_array_net.dinglisch.android.tasker.RELEVANT_VARIABLES3&gt;&lt;_array_net.dinglisch.android.tasker.RELEVANT_VARIABLES4&gt;%ni_active_ips_v6()
-Active Network IP Addresses v6
-&lt;/_array_net.dinglisch.android.tasker.RELEVANT_VARIABLES4&gt;&lt;_array_net.dinglisch.android.tasker.RELEVANT_VARIABLES5&gt;%ni_active_types()
-Active Network Types
-Type of network. One or more of cellular, wifi, bluetooth, ethernet, vpn, wifi_aware, lowpan, usb&lt;/_array_net.dinglisch.android.tasker.RELEVANT_VARIABLES5&gt;&lt;_array_net.dinglisch.android.tasker.RELEVANT_VARIABLES6&gt;%ni_active_wifi_link_speed
-Active Wifi Link Speed
-&lt;/_array_net.dinglisch.android.tasker.RELEVANT_VARIABLES6&gt;&lt;_array_net.dinglisch.android.tasker.RELEVANT_VARIABLES7&gt;%ni_active_wifi_mac
-Active Wifi MAC Address
-&lt;/_array_net.dinglisch.android.tasker.RELEVANT_VARIABLES7&gt;&lt;_array_net.dinglisch.android.tasker.RELEVANT_VARIABLES8&gt;%ni_active_wifi_ssid
-Active Wifi SSID
-&lt;/_array_net.dinglisch.android.tasker.RELEVANT_VARIABLES8&gt;&lt;_array_net.dinglisch.android.tasker.RELEVANT_VARIABLES9&gt;%ni_active_wifi_signal_strength
-Active Wifi Signal Strength
-&lt;/_array_net.dinglisch.android.tasker.RELEVANT_VARIABLES9&gt;&lt;_array_net.dinglisch.android.tasker.RELEVANT_VARIABLES10&gt;%ni_other_full_info_json
-Other Networks Full Info JSON
-A JSON structure with every available info about the networks that are not active. All fields here are subject to change with each Android version.&lt;/_array_net.dinglisch.android.tasker.RELEVANT_VARIABLES10&gt;&lt;/StringArray&gt;</net.dinglisch.android.tasker.RELEVANT_VARIABLES>
-					<net.dinglisch.android.tasker.RELEVANT_VARIABLES-type>[Ljava.lang.String;</net.dinglisch.android.tasker.RELEVANT_VARIABLES-type>
-				</Vals>
-			</Bundle>
-			<Int sr="arg1" val="0"/>
+			<code>341</code>
+			<Int sr="arg0" val="11"/>
+			<Str sr="arg1" ve="3"/>
+			<Str sr="arg2" ve="3">%TASKERIP</Str>
 		</Action>
 		<Action sr="act1" ve="7">
-			<code>547</code>
-			<Str sr="arg0" ve="3">%MY_IP</Str>
-			<Str sr="arg1" ve="3">%ni_active_ip_v4</Str>
-			<Int sr="arg2" val="0"/>
-			<Int sr="arg3" val="0"/>
-			<Int sr="arg4" val="0"/>
-			<Int sr="arg5" val="3"/>
-			<Int sr="arg6" val="1"/>
-		</Action>
-		<Action sr="act2" ve="7">
-			<code>547</code>
-			<Str sr="arg0" ve="3">%MY_PORT</Str>
-			<Str sr="arg1" ve="3">1821</Str>
-			<Int sr="arg2" val="0"/>
-			<Int sr="arg3" val="0"/>
-			<Int sr="arg4" val="0"/>
-			<Int sr="arg5" val="3"/>
-			<Int sr="arg6" val="1"/>
-		</Action>
-		<Action sr="act3" ve="7">
 			<code>548</code>
-			<on>false</on>
-			<Str sr="arg0" ve="3">update ip
-%MY_IP</Str>
+			<Str sr="arg0" ve="3">%TASKERIP</Str>
 			<Int sr="arg1" val="1"/>
 			<Str sr="arg10" ve="3"/>
 			<Int sr="arg11" val="1"/>
@@ -2248,120 +2072,199 @@ A JSON structure with every available info about the networks that are not activ
 			<Str sr="arg8" ve="3"/>
 			<Int sr="arg9" val="1"/>
 		</Action>
-		<Action sr="act4" ve="7">
-			<code>339</code>
-			<se>false</se>
-			<Bundle sr="arg0">
-				<Vals sr="val">
-					<net.dinglisch.android.tasker.RELEVANT_VARIABLES>&lt;StringArray sr=""&gt;&lt;_array_net.dinglisch.android.tasker.RELEVANT_VARIABLES0&gt;%http_cookies
-Cookies
-The cookies the server sent in the response in the Cookie:COOKIE_VALUE format. You can use this directly in the 'Headers' field of the HTTP Request action&lt;/_array_net.dinglisch.android.tasker.RELEVANT_VARIABLES0&gt;&lt;_array_net.dinglisch.android.tasker.RELEVANT_VARIABLES1&gt;%http_data
-Data
-Data that the server responded from the HTTP request.&lt;/_array_net.dinglisch.android.tasker.RELEVANT_VARIABLES1&gt;&lt;_array_net.dinglisch.android.tasker.RELEVANT_VARIABLES2&gt;%http_file_output
-File Output
-Will always contain the file's full path even if you specified a directory as the File to save.&lt;/_array_net.dinglisch.android.tasker.RELEVANT_VARIABLES2&gt;&lt;_array_net.dinglisch.android.tasker.RELEVANT_VARIABLES3&gt;%http_response_code
-Response Code
-The HTTP Code the server responded&lt;/_array_net.dinglisch.android.tasker.RELEVANT_VARIABLES3&gt;&lt;_array_net.dinglisch.android.tasker.RELEVANT_VARIABLES4&gt;%http_headers()
-Response Headers
-The HTTP Headers the server sent in the response. Each header is in the 'key:value' format&lt;/_array_net.dinglisch.android.tasker.RELEVANT_VARIABLES4&gt;&lt;_array_net.dinglisch.android.tasker.RELEVANT_VARIABLES5&gt;%http_response_length
-Response Length
-The size of the response in bytes&lt;/_array_net.dinglisch.android.tasker.RELEVANT_VARIABLES5&gt;&lt;/StringArray&gt;</net.dinglisch.android.tasker.RELEVANT_VARIABLES>
-					<net.dinglisch.android.tasker.RELEVANT_VARIABLES-type>[Ljava.lang.String;</net.dinglisch.android.tasker.RELEVANT_VARIABLES-type>
-				</Vals>
-			</Bundle>
-			<Int sr="arg1" val="1"/>
-			<Int sr="arg10" val="0"/>
-			<Int sr="arg11" val="0"/>
-			<Int sr="arg12" val="1"/>
-			<Str sr="arg2" ve="3">%SERVER2/cmd?action=tasker_ip</Str>
-			<Str sr="arg3" ve="3"/>
-			<Str sr="arg4" ve="3"/>
-			<Str sr="arg5" ve="3">{
-"ip": %MY_IP,
-"port": %MY_PORT
-}</Str>
-			<Str sr="arg6" ve="3"/>
-			<Str sr="arg7" ve="3"/>
-			<Int sr="arg8" val="30"/>
-			<Int sr="arg9" val="0"/>
-		</Action>
 		<Img sr="icn" ve="2">
-			<nme>mw_action_http</nme>
-			<tint>-1</tint>
+			<nme>mw_hardware_router</nme>
 		</Img>
 	</Task>
-	<Task sr="task68">
-		<cdate>1786188348557</cdate>
-		<edate>1792446459345</edate>
-		<id>68</id>
-		<nme>Refresh wait</nme>
-		<pri>6</pri>
+	<Task sr="task58">
+		<cdate>1708765550070</cdate>
+		<edate>1798407618632</edate>
+		<id>58</id>
+		<nme>Action Refresh json parse</nme>
+		<pri>100</pri>
+		<rty>1</rty>
 		<Action sr="act0" ve="7">
-			<code>30</code>
-			<Int sr="arg0" val="0"/>
-			<Int sr="arg1" val="1"/>
-			<Int sr="arg2" val="0"/>
-			<Int sr="arg3" val="0"/>
-			<Int sr="arg4" val="0"/>
+			<code>37</code>
+			<coll>false</coll>
+			<ConditionList sr="if">
+				<Condition sr="c0" ve="3">
+					<lhs>%JSON</lhs>
+					<op>13</op>
+					<rhs>200</rhs>
+				</Condition>
+			</ConditionList>
 		</Action>
 		<Action sr="act1" ve="7">
+			<code>548</code>
+			<Str sr="arg0" ve="3">ERROR
+json empty</Str>
+			<Int sr="arg1" val="1"/>
+			<Str sr="arg10" ve="3"/>
+			<Int sr="arg11" val="1"/>
+			<Int sr="arg12" val="0"/>
+			<Str sr="arg13" ve="3"/>
+			<Int sr="arg14" val="0"/>
+			<Str sr="arg15" ve="3"/>
+			<Int sr="arg2" val="0"/>
+			<Str sr="arg3" ve="3"/>
+			<Str sr="arg4" ve="3"/>
+			<Str sr="arg5" ve="3"/>
+			<Str sr="arg6" ve="3"/>
+			<Str sr="arg7" ve="3"/>
+			<Str sr="arg8" ve="3"/>
+			<Int sr="arg9" val="1"/>
+		</Action>
+		<Action sr="act10" ve="7">
 			<code>547</code>
-			<Str sr="arg0" ve="3">%pleer</Str>
-			<Str sr="arg1" ve="3">%http_request_body.pleer</Str>
+			<Str sr="arg0" ve="3">%NOWPLAYINGTV</Str>
+			<Str sr="arg1" ve="3">%JSON.NOWPLAYINGTV</Str>
 			<Int sr="arg2" val="0"/>
 			<Int sr="arg3" val="0"/>
 			<Int sr="arg4" val="0"/>
 			<Int sr="arg5" val="3"/>
 			<Int sr="arg6" val="1"/>
+		</Action>
+		<Action sr="act11" ve="7">
+			<code>547</code>
+			<Str sr="arg0" ve="3">%MODES</Str>
+			<Str sr="arg1" ve="3">%JSON.MODES</Str>
+			<Int sr="arg2" val="0"/>
+			<Int sr="arg3" val="0"/>
+			<Int sr="arg4" val="0"/>
+			<Int sr="arg5" val="3"/>
+			<Int sr="arg6" val="1"/>
+		</Action>
+		<Action sr="act12" ve="7">
+			<code>547</code>
+			<Str sr="arg0" ve="3">%SYNCS</Str>
+			<Str sr="arg1" ve="3">%JSON.SYNCS</Str>
+			<Int sr="arg2" val="0"/>
+			<Int sr="arg3" val="0"/>
+			<Int sr="arg4" val="0"/>
+			<Int sr="arg5" val="3"/>
+			<Int sr="arg6" val="1"/>
+		</Action>
+		<Action sr="act13" ve="7">
+			<code>547</code>
+			<Str sr="arg0" ve="3">%SEPARATES</Str>
+			<Str sr="arg1" ve="3">%JSON.SEPARATES</Str>
+			<Int sr="arg2" val="0"/>
+			<Int sr="arg3" val="0"/>
+			<Int sr="arg4" val="0"/>
+			<Int sr="arg5" val="3"/>
+			<Int sr="arg6" val="1"/>
+		</Action>
+		<Action sr="act14" ve="7">
+			<code>547</code>
+			<Str sr="arg0" ve="3">%CURRENTPLAYER</Str>
+			<Str sr="arg1" ve="3">%JSON.CURRENTPLAYER</Str>
+			<Int sr="arg2" val="0"/>
+			<Int sr="arg3" val="0"/>
+			<Int sr="arg4" val="0"/>
+			<Int sr="arg5" val="3"/>
+			<Int sr="arg6" val="1"/>
+		</Action>
+		<Action sr="act15" ve="7">
+			<code>547</code>
+			<Str sr="arg0" ve="3">%CURRENTVOLUME</Str>
+			<Str sr="arg1" ve="3">%JSON.CURRENTVOLUME</Str>
+			<Int sr="arg2" val="0"/>
+			<Int sr="arg3" val="0"/>
+			<Int sr="arg4" val="0"/>
+			<Int sr="arg5" val="3"/>
+			<Int sr="arg6" val="1"/>
+		</Action>
+		<Action sr="act16" ve="7">
+			<code>547</code>
+			<Str sr="arg0" ve="3">%CURRENT_PLAYER</Str>
+			<Str sr="arg1" ve="3">%JSON.CURRENTPLAYER</Str>
+			<Int sr="arg2" val="0"/>
+			<Int sr="arg3" val="0"/>
+			<Int sr="arg4" val="0"/>
+			<Int sr="arg5" val="3"/>
+			<Int sr="arg6" val="1"/>
+		</Action>
+		<Action sr="act17" ve="7">
+			<code>547</code>
+			<Str sr="arg0" ve="3">%CURRENT_ROOM</Str>
+			<Str sr="arg1" ve="3">%JSON.CURRENTROOM</Str>
+			<Int sr="arg2" val="0"/>
+			<Int sr="arg3" val="0"/>
+			<Int sr="arg4" val="0"/>
+			<Int sr="arg5" val="3"/>
+			<Int sr="arg6" val="1"/>
+		</Action>
+		<Action sr="act18" ve="7">
+			<code>547</code>
+			<Str sr="arg0" ve="3">%PLAYER</Str>
+			<Str sr="arg1" ve="3">%CURRENTPLAYER</Str>
+			<Int sr="arg2" val="0"/>
+			<Int sr="arg3" val="0"/>
+			<Int sr="arg4" val="0"/>
+			<Int sr="arg5" val="3"/>
+			<Int sr="arg6" val="1"/>
+		</Action>
+		<Action sr="act19" ve="7">
+			<code>590</code>
+			<Str sr="arg0" ve="3">%ROOMSPLAYERS</Str>
+			<Str sr="arg1" ve="3">,</Str>
+			<Int sr="arg2" val="1"/>
+			<Int sr="arg3" val="0"/>
 		</Action>
 		<Action sr="act2" ve="7">
-			<code>547</code>
-			<Str sr="arg0" ve="3">%room</Str>
-			<Str sr="arg1" ve="3">%http_request_body.room</Str>
+			<code>137</code>
+			<Int sr="arg0" val="0"/>
+			<Str sr="arg1" ve="3"/>
+		</Action>
+		<Action sr="act20" ve="7">
+			<code>590</code>
+			<Str sr="arg0" ve="3">%MODES</Str>
+			<Str sr="arg1" ve="3">,</Str>
+			<Int sr="arg2" val="1"/>
+			<Int sr="arg3" val="0"/>
+		</Action>
+		<Action sr="act21" ve="7">
+			<code>590</code>
+			<Str sr="arg0" ve="3">%SYNCS</Str>
+			<Str sr="arg1" ve="3">,</Str>
+			<Int sr="arg2" val="1"/>
+			<Int sr="arg3" val="0"/>
+		</Action>
+		<Action sr="act22" ve="7">
+			<code>590</code>
+			<Str sr="arg0" ve="3">%SEPARATES</Str>
+			<Str sr="arg1" ve="3">,</Str>
 			<Int sr="arg2" val="0"/>
 			<Int sr="arg3" val="0"/>
-			<Int sr="arg4" val="0"/>
-			<Int sr="arg5" val="3"/>
-			<Int sr="arg6" val="1"/>
 		</Action>
 		<Action sr="act3" ve="7">
-			<code>547</code>
-			<Str sr="arg0" ve="3">%WIDGET</Str>
-			<Str sr="arg1" ve="3">%pleer</Str>
-			<Int sr="arg2" val="0"/>
-			<Int sr="arg3" val="0"/>
-			<Int sr="arg4" val="0"/>
-			<Int sr="arg5" val="3"/>
-			<Int sr="arg6" val="1"/>
-			<ConditionList sr="if">
-				<Condition sr="c0" ve="3">
-					<lhs>%WIDGETS(#?%pleer)</lhs>
-					<op>1</op>
-					<rhs>0</rhs>
-				</Condition>
-			</ConditionList>
+			<code>38</code>
 		</Action>
 		<Action sr="act4" ve="7">
-			<code>547</code>
-			<Str sr="arg0" ve="3">%WIDGET</Str>
-			<Str sr="arg1" ve="3">%room</Str>
+			<code>548</code>
+			<label>test</label>
+			<on>false</on>
+			<Str sr="arg0" ve="3">%http_data</Str>
+			<Int sr="arg1" val="1"/>
+			<Str sr="arg10" ve="3"/>
+			<Int sr="arg11" val="1"/>
+			<Int sr="arg12" val="0"/>
+			<Str sr="arg13" ve="3"/>
+			<Int sr="arg14" val="0"/>
+			<Str sr="arg15" ve="3"/>
 			<Int sr="arg2" val="0"/>
-			<Int sr="arg3" val="0"/>
-			<Int sr="arg4" val="0"/>
-			<Int sr="arg5" val="3"/>
-			<Int sr="arg6" val="1"/>
-			<ConditionList sr="if">
-				<Condition sr="c0" ve="3">
-					<lhs>%WIDGETS(#?%room)</lhs>
-					<op>1</op>
-					<rhs>0</rhs>
-				</Condition>
-			</ConditionList>
+			<Str sr="arg3" ve="3"/>
+			<Str sr="arg4" ve="3"/>
+			<Str sr="arg5" ve="3"/>
+			<Str sr="arg6" ve="3"/>
+			<Str sr="arg7" ve="3"/>
+			<Str sr="arg8" ve="3"/>
+			<Int sr="arg9" val="1"/>
 		</Action>
 		<Action sr="act5" ve="7">
 			<code>547</code>
-			<Str sr="arg0" ve="3">%WIDGET_PREV</Str>
-			<Str sr="arg1" ve="3">%WIDGET</Str>
+			<Str sr="arg0" ve="3">%PLAYLIST</Str>
+			<Str sr="arg1" ve="3">%JSON.PLAYLIST</Str>
 			<Int sr="arg2" val="0"/>
 			<Int sr="arg3" val="0"/>
 			<Int sr="arg4" val="0"/>
@@ -2369,6 +2272,122 @@ The size of the response in bytes&lt;/_array_net.dinglisch.android.tasker.RELEVA
 			<Int sr="arg6" val="1"/>
 		</Action>
 		<Action sr="act6" ve="7">
+			<code>547</code>
+			<Str sr="arg0" ve="3">%PLAYERS_PLAY</Str>
+			<Str sr="arg1" ve="3">%JSON.PLAYERS_PLAY</Str>
+			<Int sr="arg2" val="0"/>
+			<Int sr="arg3" val="0"/>
+			<Int sr="arg4" val="0"/>
+			<Int sr="arg5" val="3"/>
+			<Int sr="arg6" val="1"/>
+		</Action>
+		<Action sr="act7" ve="7">
+			<code>547</code>
+			<Str sr="arg0" ve="3">%PLAYERS_STOP</Str>
+			<Str sr="arg1" ve="3">%JSON.PLAYERS_STOP</Str>
+			<Int sr="arg2" val="0"/>
+			<Int sr="arg3" val="0"/>
+			<Int sr="arg4" val="0"/>
+			<Int sr="arg5" val="3"/>
+			<Int sr="arg6" val="1"/>
+		</Action>
+		<Action sr="act8" ve="7">
+			<code>547</code>
+			<Str sr="arg0" ve="3">%ROOMSPLAYERS</Str>
+			<Str sr="arg1" ve="3">%JSON.ROOMSPLAYERS</Str>
+			<Int sr="arg2" val="0"/>
+			<Int sr="arg3" val="0"/>
+			<Int sr="arg4" val="0"/>
+			<Int sr="arg5" val="3"/>
+			<Int sr="arg6" val="1"/>
+		</Action>
+		<Action sr="act9" ve="7">
+			<code>547</code>
+			<Str sr="arg0" ve="3">%NOWPLAYING</Str>
+			<Str sr="arg1" ve="3">%JSON.NOWPLAYING</Str>
+			<Int sr="arg2" val="0"/>
+			<Int sr="arg3" val="0"/>
+			<Int sr="arg4" val="0"/>
+			<Int sr="arg5" val="3"/>
+			<Int sr="arg6" val="1"/>
+		</Action>
+		<Img sr="icn" ve="2">
+			<nme>mw_action_http</nme>
+		</Img>
+	</Task>
+	<Task sr="task59">
+		<cdate>1786188348557</cdate>
+		<edate>1798406089791</edate>
+		<id>59</id>
+		<nme>Refresh by server</nme>
+		<pri>6</pri>
+		<Action sr="act0" ve="7">
+			<code>548</code>
+			<Str sr="arg0" ve="3">Refresh by server</Str>
+			<Int sr="arg1" val="0"/>
+			<Str sr="arg10" ve="3"/>
+			<Int sr="arg11" val="1"/>
+			<Int sr="arg12" val="0"/>
+			<Str sr="arg13" ve="3"/>
+			<Int sr="arg14" val="0"/>
+			<Str sr="arg15" ve="3"/>
+			<Int sr="arg2" val="0"/>
+			<Str sr="arg3" ve="3"/>
+			<Str sr="arg4" ve="3"/>
+			<Str sr="arg5" ve="3"/>
+			<Str sr="arg6" ve="3"/>
+			<Str sr="arg7" ve="3"/>
+			<Str sr="arg8" ve="3"/>
+			<Int sr="arg9" val="1"/>
+		</Action>
+		<Action sr="act1" ve="7">
+			<code>548</code>
+			<on>false</on>
+			<Str sr="arg0" ve="3">from MA
+%http_request_body</Str>
+			<Int sr="arg1" val="1"/>
+			<Str sr="arg10" ve="3"/>
+			<Int sr="arg11" val="1"/>
+			<Int sr="arg12" val="0"/>
+			<Str sr="arg13" ve="3"/>
+			<Int sr="arg14" val="0"/>
+			<Str sr="arg15" ve="3"/>
+			<Int sr="arg2" val="0"/>
+			<Str sr="arg3" ve="3"/>
+			<Str sr="arg4" ve="3"/>
+			<Str sr="arg5" ve="3"/>
+			<Str sr="arg6" ve="3"/>
+			<Str sr="arg7" ve="3"/>
+			<Str sr="arg8" ve="3"/>
+			<Int sr="arg9" val="1"/>
+		</Action>
+		<Action sr="act2" ve="7">
+			<code>547</code>
+			<Str sr="arg0" ve="3">%JSON</Str>
+			<Str sr="arg1" ve="3">%http_request_body</Str>
+			<Int sr="arg2" val="0"/>
+			<Int sr="arg3" val="0"/>
+			<Int sr="arg4" val="0"/>
+			<Int sr="arg5" val="3"/>
+			<Int sr="arg6" val="1"/>
+		</Action>
+		<Action sr="act3" ve="7">
+			<code>130</code>
+			<Str sr="arg0" ve="3">Action Refresh json parse</Str>
+			<Int sr="arg1">
+				<var>%priority</var>
+			</Int>
+			<Int sr="arg10" val="1"/>
+			<Str sr="arg2" ve="3"/>
+			<Str sr="arg3" ve="3"/>
+			<Str sr="arg4" ve="3"/>
+			<Int sr="arg5" val="0"/>
+			<Int sr="arg6" val="0"/>
+			<Str sr="arg7" ve="3"/>
+			<Int sr="arg8" val="0"/>
+			<Int sr="arg9" val="0"/>
+		</Action>
+		<Action sr="act4" ve="7">
 			<code>130</code>
 			<Str sr="arg0" ve="3">Refresh</Str>
 			<Int sr="arg1">
@@ -2384,18 +2403,84 @@ The size of the response in bytes&lt;/_array_net.dinglisch.android.tasker.RELEVA
 			<Int sr="arg8" val="0"/>
 			<Int sr="arg9" val="0"/>
 		</Action>
-		<Action sr="act7" ve="7">
-			<code>30</code>
-			<Int sr="arg0" val="0"/>
-			<Int sr="arg1" val="3"/>
+	</Task>
+	<Task sr="task60">
+		<cdate>1786188348557</cdate>
+		<edate>1798408002459</edate>
+		<id>60</id>
+		<nme>Refresh by client</nme>
+		<pri>6</pri>
+		<Action sr="act0" ve="7">
+			<code>548</code>
+			<Str sr="arg0" ve="3">Refresh by client</Str>
+			<Int sr="arg1" val="0"/>
+			<Str sr="arg10" ve="3"/>
+			<Int sr="arg11" val="1"/>
+			<Int sr="arg12" val="0"/>
+			<Str sr="arg13" ve="3"/>
+			<Int sr="arg14" val="0"/>
+			<Str sr="arg15" ve="3"/>
 			<Int sr="arg2" val="0"/>
-			<Int sr="arg3" val="0"/>
-			<Int sr="arg4" val="0"/>
+			<Str sr="arg3" ve="3"/>
+			<Str sr="arg4" ve="3"/>
+			<Str sr="arg5" ve="3"/>
+			<Str sr="arg6" ve="3"/>
+			<Str sr="arg7" ve="3"/>
+			<Str sr="arg8" ve="3"/>
+			<Int sr="arg9" val="1"/>
+		</Action>
+		<Action sr="act1" ve="7">
+			<code>130</code>
+			<Str sr="arg0" ve="3">Action Refresh json get</Str>
+			<Int sr="arg1">
+				<var>%priority</var>
+			</Int>
+			<Int sr="arg10" val="1"/>
+			<Str sr="arg2" ve="3"/>
+			<Str sr="arg3" ve="3"/>
+			<Str sr="arg4" ve="3"/>
+			<Int sr="arg5" val="0"/>
+			<Int sr="arg6" val="0"/>
+			<Str sr="arg7" ve="3"/>
+			<Int sr="arg8" val="0"/>
+			<Int sr="arg9" val="0"/>
+		</Action>
+		<Action sr="act2" ve="7">
+			<code>130</code>
+			<Str sr="arg0" ve="3">Action Refresh json parse</Str>
+			<Int sr="arg1">
+				<var>%priority</var>
+			</Int>
+			<Int sr="arg10" val="1"/>
+			<Str sr="arg2" ve="3"/>
+			<Str sr="arg3" ve="3"/>
+			<Str sr="arg4" ve="3"/>
+			<Int sr="arg5" val="0"/>
+			<Int sr="arg6" val="0"/>
+			<Str sr="arg7" ve="3"/>
+			<Int sr="arg8" val="0"/>
+			<Int sr="arg9" val="0"/>
+		</Action>
+		<Action sr="act3" ve="7">
+			<code>130</code>
+			<Str sr="arg0" ve="3">Refresh</Str>
+			<Int sr="arg1">
+				<var>%priority</var>
+			</Int>
+			<Int sr="arg10" val="1"/>
+			<Str sr="arg2" ve="3"/>
+			<Str sr="arg3" ve="3"/>
+			<Str sr="arg4" ve="3"/>
+			<Int sr="arg5" val="0"/>
+			<Int sr="arg6" val="0"/>
+			<Str sr="arg7" ve="3"/>
+			<Int sr="arg8" val="0"/>
+			<Int sr="arg9" val="0"/>
 		</Action>
 	</Task>
 	<Task sr="task71">
 		<cdate>1651923534372</cdate>
-		<edate>1795874033219</edate>
+		<edate>1798406460898</edate>
 		<id>71</id>
 		<nme>Widget menu</nme>
 		<pri>100</pri>
@@ -2451,7 +2536,7 @@ The size of the response in bytes&lt;/_array_net.dinglisch.android.tasker.RELEVA
 		</Action>
 		<Action sr="act12" ve="7">
 			<code>37</code>
-			<coll>false</coll>
+			<coll>true</coll>
 			<ConditionList sr="if">
 				<Condition sr="c0" ve="3">
 					<lhs>%MODE</lhs>
@@ -2489,7 +2574,7 @@ The size of the response in bytes&lt;/_array_net.dinglisch.android.tasker.RELEVA
 		</Action>
 		<Action sr="act16" ve="7">
 			<code>37</code>
-			<coll>false</coll>
+			<coll>true</coll>
 			<ConditionList sr="if">
 				<bool0>Or</bool0>
 				<Condition sr="c0" ve="3">
@@ -2812,7 +2897,7 @@ Selected Index
 		</Action>
 		<Action sr="act35" ve="7">
 			<code>130</code>
-			<Str sr="arg0" ve="3">Refresh</Str>
+			<Str sr="arg0" ve="3">Refresh by client</Str>
 			<Int sr="arg1">
 				<var>%priority</var>
 			</Int>
@@ -2858,7 +2943,8 @@ Selected Index
 		</Action>
 		<Action sr="act8" ve="7">
 			<code>130</code>
-			<Str sr="arg0" ve="3">Action Refresh get json from server</Str>
+			<on>false</on>
+			<Str sr="arg0" ve="3">Action Refresh json get</Str>
 			<Int sr="arg1">
 				<var>%priority</var>
 			</Int>
@@ -2889,7 +2975,7 @@ Selected Index
 	</Task>
 	<Task sr="task72">
 		<cdate>1462982475032</cdate>
-		<edate>1795861415567</edate>
+		<edate>1798444921171</edate>
 		<id>72</id>
 		<nme>Refresh volume</nme>
 		<pri>100</pri>
@@ -2903,63 +2989,16 @@ Selected Index
 			<Int sr="arg4" val="0"/>
 		</Action>
 		<Action sr="act1" ve="7">
-			<code>347</code>
-			<on>false</on>
-			<Int sr="arg0" val="9"/>
-			<Str sr="arg1" ve="3"/>
-			<Str sr="arg2" ve="3">%taskname</Str>
+			<code>547</code>
+			<Str sr="arg0" ve="3">%response</Str>
+			<Str sr="arg1" ve="3">%http_data</Str>
+			<Int sr="arg2" val="0"/>
+			<Int sr="arg3" val="0"/>
+			<Int sr="arg4" val="0"/>
+			<Int sr="arg5" val="3"/>
+			<Int sr="arg6" val="1"/>
 		</Action>
 		<Action sr="act10" ve="7">
-			<code>155</code>
-			<label>icon volume</label>
-			<Str sr="arg0" ve="3">Volume -</Str>
-			<Str sr="arg1" ve="3">%PLAYER</Str>
-		</Action>
-		<Action sr="act11" ve="7">
-			<code>598</code>
-			<Str sr="arg0" ve="3">%LINE1</Str>
-			<Str sr="arg1" ve="3">%PLAYER - \d*</Str>
-			<Int sr="arg2" val="0"/>
-			<Int sr="arg3" val="1"/>
-			<Int sr="arg4" val="1"/>
-			<Str sr="arg5" ve="3"/>
-			<Int sr="arg6" val="1"/>
-			<Str sr="arg7" ve="3">%PLAYER - %volume</Str>
-		</Action>
-		<Action sr="act12" ve="7">
-			<code>598</code>
-			<Str sr="arg0" ve="3">%LINE2</Str>
-			<Str sr="arg1" ve="3">%PLAYER - \d*</Str>
-			<Int sr="arg2" val="0"/>
-			<Int sr="arg3" val="1"/>
-			<Int sr="arg4" val="1"/>
-			<Str sr="arg5" ve="3"/>
-			<Int sr="arg6" val="1"/>
-			<Str sr="arg7" ve="3">%PLAYER - %volume</Str>
-		</Action>
-		<Action sr="act13" ve="7">
-			<code>640530777</code>
-			<label>minimalistic</label>
-			<Bundle sr="arg0">
-				<Vals sr="val">
-					<com.twofortyfouram.locale.intent.extra.BLURB>line1 = %LINE1</com.twofortyfouram.locale.intent.extra.BLURB>
-					<com.twofortyfouram.locale.intent.extra.BLURB-type>java.lang.String</com.twofortyfouram.locale.intent.extra.BLURB-type>
-					<de.devmil.minimaltext.locale.extras.VAR_NAME>line1</de.devmil.minimaltext.locale.extras.VAR_NAME>
-					<de.devmil.minimaltext.locale.extras.VAR_NAME-type>java.lang.String</de.devmil.minimaltext.locale.extras.VAR_NAME-type>
-					<de.devmil.minimaltext.locale.extras.VAR_TEXT>%LINE1</de.devmil.minimaltext.locale.extras.VAR_TEXT>
-					<de.devmil.minimaltext.locale.extras.VAR_TEXT-type>java.lang.String</de.devmil.minimaltext.locale.extras.VAR_TEXT-type>
-					<net.dinglisch.android.tasker.extras.VARIABLE_REPLACE_KEYS>de.devmil.minimaltext.locale.extras.VAR_TEXT</net.dinglisch.android.tasker.extras.VARIABLE_REPLACE_KEYS>
-					<net.dinglisch.android.tasker.extras.VARIABLE_REPLACE_KEYS-type>java.lang.String</net.dinglisch.android.tasker.extras.VARIABLE_REPLACE_KEYS-type>
-					<net.dinglisch.android.tasker.subbundled>true</net.dinglisch.android.tasker.subbundled>
-					<net.dinglisch.android.tasker.subbundled-type>java.lang.Boolean</net.dinglisch.android.tasker.subbundled-type>
-				</Vals>
-			</Bundle>
-			<Str sr="arg1" ve="3">de.devmil.minimaltext</Str>
-			<Str sr="arg2" ve="3">de.devmil.minimaltext.locale.EditLocaleSettingsActivity</Str>
-			<Int sr="arg3" val="0"/>
-			<Int sr="arg4" val="1"/>
-		</Action>
-		<Action sr="act14" ve="7">
 			<code>640530777</code>
 			<label>minimalistic</label>
 			<Bundle sr="arg0">
@@ -2981,98 +3020,20 @@ Selected Index
 			<Int sr="arg3" val="0"/>
 			<Int sr="arg4" val="1"/>
 		</Action>
-		<Action sr="act15" ve="7">
+		<Action sr="act11" ve="7">
 			<code>38</code>
 		</Action>
 		<Action sr="act2" ve="7">
-			<code>410</code>
-			<on>false</on>
-			<Str sr="arg0" ve="3">log.txt</Str>
-			<Str sr="arg1" ve="3">
-TASK: %taskname
-%par1
-%par2
-PLAYER: %PLAYER</Str>
-			<Int sr="arg2" val="1"/>
-			<Int sr="arg3" val="1"/>
-		</Action>
-		<Action sr="act3" ve="7">
-			<code>339</code>
-			<label>lms volume ?</label>
-			<se>false</se>
-			<Bundle sr="arg0">
-				<Vals sr="val">
-					<net.dinglisch.android.tasker.RELEVANT_VARIABLES>&lt;StringArray sr=""&gt;&lt;_array_net.dinglisch.android.tasker.RELEVANT_VARIABLES0&gt;%http_cookies
-Cookies
-The cookies the server sent in the response in the Cookie:COOKIE_VALUE format. You can use this directly in the 'Headers' field of the HTTP Request action&lt;/_array_net.dinglisch.android.tasker.RELEVANT_VARIABLES0&gt;&lt;_array_net.dinglisch.android.tasker.RELEVANT_VARIABLES1&gt;%http_data
-Data
-Data that the server responded from the HTTP request.&lt;/_array_net.dinglisch.android.tasker.RELEVANT_VARIABLES1&gt;&lt;_array_net.dinglisch.android.tasker.RELEVANT_VARIABLES2&gt;%http_file_output
-File Output
-Will always contain the file's full path even if you specified a directory as the File to save.&lt;/_array_net.dinglisch.android.tasker.RELEVANT_VARIABLES2&gt;&lt;_array_net.dinglisch.android.tasker.RELEVANT_VARIABLES3&gt;%http_response_code
-Response Code
-The HTTP Code the server responded&lt;/_array_net.dinglisch.android.tasker.RELEVANT_VARIABLES3&gt;&lt;_array_net.dinglisch.android.tasker.RELEVANT_VARIABLES4&gt;%http_headers()
-Response Headers
-The HTTP Headers the server sent in the response. Each header is in the 'key:value' format&lt;/_array_net.dinglisch.android.tasker.RELEVANT_VARIABLES4&gt;&lt;_array_net.dinglisch.android.tasker.RELEVANT_VARIABLES5&gt;%http_response_length
-Response Length
-The size of the response in bytes&lt;/_array_net.dinglisch.android.tasker.RELEVANT_VARIABLES5&gt;&lt;/StringArray&gt;</net.dinglisch.android.tasker.RELEVANT_VARIABLES>
-					<net.dinglisch.android.tasker.RELEVANT_VARIABLES-type>[Ljava.lang.String;</net.dinglisch.android.tasker.RELEVANT_VARIABLES-type>
-				</Vals>
-			</Bundle>
-			<Int sr="arg1" val="1"/>
-			<Int sr="arg10" val="0"/>
-			<Int sr="arg11" val="0"/>
-			<Int sr="arg12" val="1"/>
-			<Str sr="arg2" ve="3">%SERVER/jsonrpc.js</Str>
-			<Str sr="arg3" ve="3"/>
-			<Str sr="arg4" ve="3"/>
-			<Str sr="arg5" ve="3">{"id": 1, "method": "slim.request",
- "params":[ "%PLAYER" , ["mixer", "volume", "?" ]]}</Str>
-			<Str sr="arg6" ve="3"/>
-			<Str sr="arg7" ve="3"/>
-			<Int sr="arg8" val="30"/>
-			<Int sr="arg9" val="0"/>
-		</Action>
-		<Action sr="act4" ve="7">
-			<code>548</code>
-			<on>false</on>
-			<Str sr="arg0" ve="3">%http_data</Str>
-			<Int sr="arg1" val="0"/>
-			<Str sr="arg10" ve="3"/>
-			<Int sr="arg11" val="1"/>
-			<Int sr="arg12" val="0"/>
-			<Str sr="arg13" ve="3"/>
-			<Int sr="arg14" val="0"/>
-			<Str sr="arg15" ve="3"/>
-			<Int sr="arg2" val="0"/>
-			<Str sr="arg3" ve="3"/>
-			<Str sr="arg4" ve="3"/>
-			<Str sr="arg5" ve="3"/>
-			<Str sr="arg6" ve="3"/>
-			<Str sr="arg7" ve="3"/>
-			<Str sr="arg8" ve="3"/>
-			<Int sr="arg9" val="1"/>
-		</Action>
-		<Action sr="act5" ve="7">
-			<code>547</code>
-			<Str sr="arg0" ve="3">%response</Str>
-			<Str sr="arg1" ve="3">%http_data</Str>
-			<Int sr="arg2" val="0"/>
-			<Int sr="arg3" val="0"/>
-			<Int sr="arg4" val="0"/>
-			<Int sr="arg5" val="3"/>
-			<Int sr="arg6" val="1"/>
-		</Action>
-		<Action sr="act6" ve="7">
 			<code>547</code>
 			<Str sr="arg0" ve="3">%volume</Str>
-			<Str sr="arg1" ve="3">%response.result._volume</Str>
+			<Str sr="arg1" ve="3">%VOLUME</Str>
 			<Int sr="arg2" val="0"/>
 			<Int sr="arg3" val="0"/>
 			<Int sr="arg4" val="0"/>
 			<Int sr="arg5" val="3"/>
 			<Int sr="arg6" val="1"/>
 		</Action>
-		<Action sr="act7" ve="7">
+		<Action sr="act3" ve="7">
 			<code>548</code>
 			<Str sr="arg0" ve="3">%PLAYER volume %volume</Str>
 			<Int sr="arg1" val="0"/>
@@ -3091,7 +3052,7 @@ The size of the response in bytes&lt;/_array_net.dinglisch.android.tasker.RELEVA
 			<Str sr="arg8" ve="3"/>
 			<Int sr="arg9" val="1"/>
 		</Action>
-		<Action sr="act8" ve="7">
+		<Action sr="act4" ve="7">
 			<code>37</code>
 			<ConditionList sr="if">
 				<Condition sr="c0" ve="3">
@@ -3101,11 +3062,61 @@ The size of the response in bytes&lt;/_array_net.dinglisch.android.tasker.RELEVA
 				</Condition>
 			</ConditionList>
 		</Action>
-		<Action sr="act9" ve="7">
+		<Action sr="act5" ve="7">
 			<code>155</code>
 			<label>icon volume</label>
 			<Str sr="arg0" ve="3">Volume +</Str>
 			<Str sr="arg1" ve="3">%volume</Str>
+		</Action>
+		<Action sr="act6" ve="7">
+			<code>155</code>
+			<label>icon volume</label>
+			<Str sr="arg0" ve="3">Volume -</Str>
+			<Str sr="arg1" ve="3">%PLAYER</Str>
+		</Action>
+		<Action sr="act7" ve="7">
+			<code>598</code>
+			<Str sr="arg0" ve="3">%LINE1</Str>
+			<Str sr="arg1" ve="3">%PLAYER - \d*</Str>
+			<Int sr="arg2" val="0"/>
+			<Int sr="arg3" val="1"/>
+			<Int sr="arg4" val="1"/>
+			<Str sr="arg5" ve="3"/>
+			<Int sr="arg6" val="1"/>
+			<Str sr="arg7" ve="3">%PLAYER - %volume</Str>
+		</Action>
+		<Action sr="act8" ve="7">
+			<code>598</code>
+			<Str sr="arg0" ve="3">%LINE2</Str>
+			<Str sr="arg1" ve="3">%PLAYER - \d*</Str>
+			<Int sr="arg2" val="0"/>
+			<Int sr="arg3" val="1"/>
+			<Int sr="arg4" val="1"/>
+			<Str sr="arg5" ve="3"/>
+			<Int sr="arg6" val="1"/>
+			<Str sr="arg7" ve="3">%PLAYER - %volume</Str>
+		</Action>
+		<Action sr="act9" ve="7">
+			<code>640530777</code>
+			<label>minimalistic</label>
+			<Bundle sr="arg0">
+				<Vals sr="val">
+					<com.twofortyfouram.locale.intent.extra.BLURB>line1 = %LINE1</com.twofortyfouram.locale.intent.extra.BLURB>
+					<com.twofortyfouram.locale.intent.extra.BLURB-type>java.lang.String</com.twofortyfouram.locale.intent.extra.BLURB-type>
+					<de.devmil.minimaltext.locale.extras.VAR_NAME>line1</de.devmil.minimaltext.locale.extras.VAR_NAME>
+					<de.devmil.minimaltext.locale.extras.VAR_NAME-type>java.lang.String</de.devmil.minimaltext.locale.extras.VAR_NAME-type>
+					<de.devmil.minimaltext.locale.extras.VAR_TEXT>%LINE1</de.devmil.minimaltext.locale.extras.VAR_TEXT>
+					<de.devmil.minimaltext.locale.extras.VAR_TEXT-type>java.lang.String</de.devmil.minimaltext.locale.extras.VAR_TEXT-type>
+					<net.dinglisch.android.tasker.extras.VARIABLE_REPLACE_KEYS>de.devmil.minimaltext.locale.extras.VAR_TEXT</net.dinglisch.android.tasker.extras.VARIABLE_REPLACE_KEYS>
+					<net.dinglisch.android.tasker.extras.VARIABLE_REPLACE_KEYS-type>java.lang.String</net.dinglisch.android.tasker.extras.VARIABLE_REPLACE_KEYS-type>
+					<net.dinglisch.android.tasker.subbundled>true</net.dinglisch.android.tasker.subbundled>
+					<net.dinglisch.android.tasker.subbundled-type>java.lang.Boolean</net.dinglisch.android.tasker.subbundled-type>
+				</Vals>
+			</Bundle>
+			<Str sr="arg1" ve="3">de.devmil.minimaltext</Str>
+			<Str sr="arg2" ve="3">de.devmil.minimaltext.locale.EditLocaleSettingsActivity</Str>
+			<Int sr="arg3" val="0"/>
+			<Int sr="arg4" val="1"/>
 		</Action>
 		<Img sr="icn" ve="2">
 			<nme>mw_action_autorenew</nme>
@@ -3215,7 +3226,7 @@ The size of the response in bytes&lt;/_array_net.dinglisch.android.tasker.RELEVA
 			<Int sr="arg10" val="0"/>
 			<Int sr="arg11" val="0"/>
 			<Int sr="arg12" val="1"/>
-			<Str sr="arg2" ve="3">%SERVER2/cmd?action=voice&amp;player=%WIDGET&amp;value=%gv_heard</Str>
+			<Str sr="arg2" ve="3">%SERVER_BRIDGE/cmd?action=voice&amp;player=%WIDGET&amp;value=%gv_heard</Str>
 			<Str sr="arg3" ve="3"/>
 			<Str sr="arg4" ve="3"/>
 			<Str sr="arg5" ve="3"/>
@@ -3275,7 +3286,7 @@ Server unreachable</Str>
 		<rty>1</rty>
 		<Action sr="act0" ve="7">
 			<code>547</code>
-			<Str sr="arg0" ve="3">%TOKENMA</Str>
+			<Str sr="arg0" ve="3">%TOKEN_MA</Str>
 			<Str sr="arg1" ve="3">eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiJlWW1DSThySzV2SHJXbHdPNnhGU2wycG5qLWhZeWxlclhXb3V0TWlFN1ZnIiwianRpIjoia1dNUjQxX1Qxa1BuTWY4YnhsWjRtYWl5TFRsYzlhMjJWYzdmTXdEYkoxYyIsImlhdCI6MTc5NzUzOTU4NiwiZXhwIjoxODI5MDc1NTg2LCJ1c2VybmFtZSI6ImtvbnN0YW50aW4iLCJyb2xlIjoiYWRtaW4iLCJ0b2tlbl9uYW1lIjoidGFza2VyIiwiaXNfbG9uZ19saXZlZCI6dHJ1ZX0.ZRejAA_8yOiV_nXN90RmbCd1soz1l46EZoQG4l5heXE</Str>
 			<Int sr="arg2" val="0"/>
 			<Int sr="arg3" val="0"/>
@@ -3427,7 +3438,7 @@ Selected Index
 			<Int sr="arg12" val="1"/>
 			<Str sr="arg13" ve="3"/>
 			<Str sr="arg2" ve="3">Settings</Str>
-			<Str sr="arg3" ve="3">LMS "%SERVER",SA "%SERVER2",Defaults</Str>
+			<Str sr="arg3" ve="3">LMS "%SERVER_LMS",SA "%SERVER_BRIDGE",Defaults</Str>
 			<Str sr="arg4" ve="3"/>
 			<Str sr="arg5" ve="3"/>
 			<Str sr="arg6" ve="3"/>
@@ -3523,12 +3534,13 @@ Selected Index
 	</Task>
 	<Task sr="task76">
 		<cdate>1708765550070</cdate>
-		<edate>1795860968164</edate>
+		<edate>1798407658808</edate>
 		<id>76</id>
 		<nme>Action Say text</nme>
 		<pri>100</pri>
 		<Action sr="act0" ve="7">
 			<code>547</code>
+			<on>false</on>
 			<Str sr="arg0" ve="3">%text</Str>
 			<Str sr="arg1" ve="3">привет, иди какать</Str>
 			<Int sr="arg2" val="0"/>
@@ -3563,7 +3575,7 @@ The size of the response in bytes&lt;/_array_net.dinglisch.android.tasker.RELEVA
 			<Int sr="arg10" val="0"/>
 			<Int sr="arg11" val="0"/>
 			<Int sr="arg12" val="1"/>
-			<Str sr="arg2" ve="3">%SERVER2/cmd?action=say_request&amp;value=%text</Str>
+			<Str sr="arg2" ve="3">%SERVER_BRIDGE/cmd?action=say_request&amp;value=%text</Str>
 			<Str sr="arg3" ve="3"/>
 			<Str sr="arg4" ve="3"/>
 			<Str sr="arg5" ve="3"/>
@@ -3597,7 +3609,7 @@ The size of the response in bytes&lt;/_array_net.dinglisch.android.tasker.RELEVA
 			<Int sr="arg10" val="0"/>
 			<Int sr="arg11" val="0"/>
 			<Int sr="arg12" val="1"/>
-			<Str sr="arg2" ve="3">%SERVER2/run?action=say_request&amp;value=%text</Str>
+			<Str sr="arg2" ve="3">%SERVER_BRIDGE/run?action=say_request&amp;value=%text</Str>
 			<Str sr="arg3" ve="3"/>
 			<Str sr="arg4" ve="3"/>
 			<Str sr="arg5" ve="3"/>
@@ -3681,7 +3693,7 @@ The size of the response in bytes&lt;/_array_net.dinglisch.android.tasker.RELEVA
 			<Int sr="arg10" val="0"/>
 			<Int sr="arg11" val="0"/>
 			<Int sr="arg12" val="1"/>
-			<Str sr="arg2" ve="3">%SERVER2/cmd?action=speak&amp;player=%WIDGET&amp;value=%input</Str>
+			<Str sr="arg2" ve="3">%SERVER_BRIDGE/cmd?action=speak&amp;player=%WIDGET&amp;value=%input</Str>
 			<Str sr="arg3" ve="3"/>
 			<Str sr="arg4" ve="3"/>
 			<Str sr="arg5" ve="3"/>
@@ -3696,7 +3708,7 @@ The size of the response in bytes&lt;/_array_net.dinglisch.android.tasker.RELEVA
 	</Task>
 	<Task sr="task78">
 		<cdate>1708765550070</cdate>
-		<edate>1792446920734</edate>
+		<edate>1798408299294</edate>
 		<id>78</id>
 		<nme>Wats playing?</nme>
 		<pri>7</pri>
@@ -3727,7 +3739,7 @@ The size of the response in bytes&lt;/_array_net.dinglisch.android.tasker.RELEVA
 			<Int sr="arg10" val="0"/>
 			<Int sr="arg11" val="0"/>
 			<Int sr="arg12" val="1"/>
-			<Str sr="arg2" ve="3">%SERVER2/cmd?action=whats_playing&amp;player=%WIDGET</Str>
+			<Str sr="arg2" ve="3">%SERVER_BRIDGE/cmd?action=whats_playing&amp;player=%WIDGET</Str>
 			<Str sr="arg3" ve="3"/>
 			<Str sr="arg4" ve="3"/>
 			<Str sr="arg5" ve="3"/>
@@ -3755,7 +3767,7 @@ The size of the response in bytes&lt;/_array_net.dinglisch.android.tasker.RELEVA
 		</Action>
 		<Action sr="act1" ve="7">
 			<code>130</code>
-			<Str sr="arg0" ve="3">Action Refresh get json from server</Str>
+			<Str sr="arg0" ve="3">Action Refresh json get</Str>
 			<Int sr="arg1">
 				<var>%priority</var>
 			</Int>
@@ -3838,7 +3850,7 @@ Selected Index
 	</Task>
 	<Task sr="task80">
 		<cdate>1708765550070</cdate>
-		<edate>1796206526689</edate>
+		<edate>1798408183361</edate>
 		<id>80</id>
 		<nme>Action Minimalistic update</nme>
 		<pri>100</pri>
@@ -4003,7 +4015,7 @@ Selected Index
 	</Task>
 	<Task sr="task81">
 		<cdate>1653122056962</cdate>
-		<edate>1797031520753</edate>
+		<edate>1798407828461</edate>
 		<id>81</id>
 		<nme>Favorites</nme>
 		<pri>100</pri>
@@ -4304,7 +4316,7 @@ Selected Index
 			<label>http request favorites</label>
 			<on>false</on>
 			<se>false</se>
-			<Str sr="arg0" ve="3">%SERVER</Str>
+			<Str sr="arg0" ve="3">%SERVER_LMS</Str>
 			<Str sr="arg1" ve="3">/jsonrpc.js</Str>
 			<Str sr="arg2" ve="3">{"id": 1, "method": "slim.request",
  "params":["%player", ["favorites", "items","0","%FAVCOUNT","want_url:1"]]}</Str>
@@ -4319,7 +4331,7 @@ Selected Index
 			<code>116</code>
 			<label>http request favorites</label>
 			<se>false</se>
-			<Str sr="arg0" ve="3">%SERVER2</Str>
+			<Str sr="arg0" ve="3">%SERVER_BRIDGE</Str>
 			<Str sr="arg1" ve="3">/jsonrpc.js</Str>
 			<Str sr="arg2" ve="3">{"id": 1, "method": "slim.request",
  "params":["%player", ["favorites", "items","0","%FAVCOUNT","want_url:1"]]}</Str>
@@ -4363,7 +4375,7 @@ Selected Index
 	</Task>
 	<Task sr="task82">
 		<cdate>1708765550070</cdate>
-		<edate>1792446694305</edate>
+		<edate>1798407749664</edate>
 		<id>82</id>
 		<nme>Action Separate on</nme>
 		<pri>100</pri>
@@ -4411,7 +4423,7 @@ The size of the response in bytes&lt;/_array_net.dinglisch.android.tasker.RELEVA
 			<Int sr="arg10" val="0"/>
 			<Int sr="arg11" val="0"/>
 			<Int sr="arg12" val="1"/>
-			<Str sr="arg2" ve="3">%SERVER2/cmd?action=separate_on&amp;player=%WIDGET</Str>
+			<Str sr="arg2" ve="3">%SERVER_BRIDGE/cmd?action=separate_on&amp;player=%WIDGET</Str>
 			<Str sr="arg3" ve="3"/>
 			<Str sr="arg4" ve="3"/>
 			<Str sr="arg5" ve="3"/>
@@ -4426,7 +4438,7 @@ The size of the response in bytes&lt;/_array_net.dinglisch.android.tasker.RELEVA
 	</Task>
 	<Task sr="task83">
 		<cdate>1708765550070</cdate>
-		<edate>1792446700156</edate>
+		<edate>1798407744288</edate>
 		<id>83</id>
 		<nme>Action Separate off</nme>
 		<pri>100</pri>
@@ -4474,7 +4486,7 @@ The size of the response in bytes&lt;/_array_net.dinglisch.android.tasker.RELEVA
 			<Int sr="arg10" val="0"/>
 			<Int sr="arg11" val="0"/>
 			<Int sr="arg12" val="1"/>
-			<Str sr="arg2" ve="3">%SERVER2/cmd?action=separate_off&amp;player=%WIDGET</Str>
+			<Str sr="arg2" ve="3">%SERVER_BRIDGE/cmd?action=separate_off&amp;player=%WIDGET</Str>
 			<Str sr="arg3" ve="3"/>
 			<Str sr="arg4" ve="3"/>
 			<Str sr="arg5" ve="3"/>
@@ -4722,10 +4734,10 @@ The text that was inserted in the dialog&lt;/_array_net.dinglisch.android.tasker
 	</Task>
 	<Task sr="task91">
 		<cdate>1708765550070</cdate>
-		<edate>1795860763072</edate>
+		<edate>1798459530638</edate>
 		<id>91</id>
 		<nme>Playlist</nme>
-		<pri>7</pri>
+		<pri>100</pri>
 		<rty>1</rty>
 		<Action sr="act0" ve="7">
 			<code>339</code>
@@ -4753,7 +4765,7 @@ The size of the response in bytes&lt;/_array_net.dinglisch.android.tasker.RELEVA
 			<Int sr="arg10" val="0"/>
 			<Int sr="arg11" val="0"/>
 			<Int sr="arg12" val="1"/>
-			<Str sr="arg2" ve="3">%SERVER2/cmd?action=get_playlist&amp;player=%WIDGET</Str>
+			<Str sr="arg2" ve="3">%SERVER_BRIDGE/cmd?action=get_playlist&amp;player=%WIDGET</Str>
 			<Str sr="arg3" ve="3"/>
 			<Str sr="arg4" ve="3"/>
 			<Str sr="arg5" ve="3"/>
@@ -4771,6 +4783,129 @@ The size of the response in bytes&lt;/_array_net.dinglisch.android.tasker.RELEVA
 					<rhs>200</rhs>
 				</Condition>
 			</ConditionList>
+		</Action>
+		<Action sr="act10" ve="7">
+			<code>548</code>
+			<on>false</on>
+			<Str sr="arg0" ve="3">%line(1)</Str>
+			<Int sr="arg1" val="1"/>
+			<Str sr="arg10" ve="3"/>
+			<Int sr="arg11" val="1"/>
+			<Int sr="arg12" val="0"/>
+			<Str sr="arg13" ve="3"/>
+			<Int sr="arg14" val="0"/>
+			<Str sr="arg15" ve="3"/>
+			<Int sr="arg2" val="0"/>
+			<Str sr="arg3" ve="3"/>
+			<Str sr="arg4" ve="3"/>
+			<Str sr="arg5" ve="3"/>
+			<Str sr="arg6" ve="3"/>
+			<Str sr="arg7" ve="3"/>
+			<Str sr="arg8" ve="3"/>
+			<Int sr="arg9" val="1"/>
+		</Action>
+		<Action sr="act11" ve="7">
+			<code>548</code>
+			<on>false</on>
+			<Str sr="arg0" ve="3">%line</Str>
+			<Int sr="arg1" val="1"/>
+			<Str sr="arg10" ve="3"/>
+			<Int sr="arg11" val="1"/>
+			<Int sr="arg12" val="0"/>
+			<Str sr="arg13" ve="3"/>
+			<Int sr="arg14" val="0"/>
+			<Str sr="arg15" ve="3"/>
+			<Int sr="arg2" val="0"/>
+			<Str sr="arg3" ve="3"/>
+			<Str sr="arg4" ve="3"/>
+			<Str sr="arg5" ve="3"/>
+			<Str sr="arg6" ve="3"/>
+			<Str sr="arg7" ve="3"/>
+			<Str sr="arg8" ve="3"/>
+			<Int sr="arg9" val="1"/>
+		</Action>
+		<Action sr="act12" ve="7">
+			<code>548</code>
+			<Str sr="arg0" ve="3">%index</Str>
+			<Int sr="arg1" val="1"/>
+			<Str sr="arg10" ve="3"/>
+			<Int sr="arg11" val="1"/>
+			<Int sr="arg12" val="0"/>
+			<Str sr="arg13" ve="3"/>
+			<Int sr="arg14" val="0"/>
+			<Str sr="arg15" ve="3"/>
+			<Int sr="arg2" val="0"/>
+			<Str sr="arg3" ve="3"/>
+			<Str sr="arg4" ve="3"/>
+			<Str sr="arg5" ve="3"/>
+			<Str sr="arg6" ve="3"/>
+			<Str sr="arg7" ve="3"/>
+			<Str sr="arg8" ve="3"/>
+			<Int sr="arg9" val="1"/>
+		</Action>
+		<Action sr="act13" ve="7">
+			<code>339</code>
+			<label>SA jump to track</label>
+			<se>false</se>
+			<Bundle sr="arg0">
+				<Vals sr="val">
+					<net.dinglisch.android.tasker.RELEVANT_VARIABLES>&lt;StringArray sr=""&gt;&lt;_array_net.dinglisch.android.tasker.RELEVANT_VARIABLES0&gt;%http_cookies
+Cookies
+The cookies the server sent in the response in the Cookie:COOKIE_VALUE format. You can use this directly in the 'Headers' field of the HTTP Request action&lt;/_array_net.dinglisch.android.tasker.RELEVANT_VARIABLES0&gt;&lt;_array_net.dinglisch.android.tasker.RELEVANT_VARIABLES1&gt;%http_data
+Data
+Data that the server responded from the HTTP request.&lt;/_array_net.dinglisch.android.tasker.RELEVANT_VARIABLES1&gt;&lt;_array_net.dinglisch.android.tasker.RELEVANT_VARIABLES2&gt;%http_file_output
+File Output
+Will always contain the file's full path even if you specified a directory as the File to save.&lt;/_array_net.dinglisch.android.tasker.RELEVANT_VARIABLES2&gt;&lt;_array_net.dinglisch.android.tasker.RELEVANT_VARIABLES3&gt;%http_response_code
+Response Code
+The HTTP Code the server responded&lt;/_array_net.dinglisch.android.tasker.RELEVANT_VARIABLES3&gt;&lt;_array_net.dinglisch.android.tasker.RELEVANT_VARIABLES4&gt;%http_headers()
+Response Headers
+The HTTP Headers the server sent in the response. Each header is in the 'key:value' format&lt;/_array_net.dinglisch.android.tasker.RELEVANT_VARIABLES4&gt;&lt;_array_net.dinglisch.android.tasker.RELEVANT_VARIABLES5&gt;%http_response_length
+Response Length
+The size of the response in bytes&lt;/_array_net.dinglisch.android.tasker.RELEVANT_VARIABLES5&gt;&lt;/StringArray&gt;</net.dinglisch.android.tasker.RELEVANT_VARIABLES>
+					<net.dinglisch.android.tasker.RELEVANT_VARIABLES-type>[Ljava.lang.String;</net.dinglisch.android.tasker.RELEVANT_VARIABLES-type>
+				</Vals>
+			</Bundle>
+			<Int sr="arg1" val="0"/>
+			<Int sr="arg10" val="0"/>
+			<Int sr="arg11" val="0"/>
+			<Int sr="arg12" val="1"/>
+			<Str sr="arg2" ve="3">%SERVER_BRIDGE/cmd?action=jump_track&amp;player=%WIDGET&amp;value=%index</Str>
+			<Str sr="arg3" ve="3"/>
+			<Str sr="arg4" ve="3"/>
+			<Str sr="arg5" ve="3"/>
+			<Str sr="arg6" ve="3"/>
+			<Str sr="arg7" ve="3"/>
+			<Int sr="arg8" val="30"/>
+			<Int sr="arg9" val="0"/>
+		</Action>
+		<Action sr="act14" ve="7">
+			<code>130</code>
+			<on>false</on>
+			<Str sr="arg0" ve="3">Action Playlist jump to index</Str>
+			<Int sr="arg1">
+				<var>%priority</var>
+			</Int>
+			<Int sr="arg10" val="1"/>
+			<Str sr="arg2" ve="3">%index</Str>
+			<Str sr="arg3" ve="3"/>
+			<Str sr="arg4" ve="3"/>
+			<Int sr="arg5" val="0"/>
+			<Int sr="arg6" val="0"/>
+			<Str sr="arg7" ve="3"/>
+			<Int sr="arg8" val="0"/>
+			<Int sr="arg9" val="0"/>
+		</Action>
+		<Action sr="act15" ve="7">
+			<code>598</code>
+			<on>false</on>
+			<Str sr="arg0" ve="3">%line</Str>
+			<Str sr="arg1" ve="3">.*/.</Str>
+			<Int sr="arg2" val="0"/>
+			<Int sr="arg3" val="0"/>
+			<Int sr="arg4" val="0"/>
+			<Str sr="arg5" ve="3">%sss</Str>
+			<Int sr="arg6" val="0"/>
+			<Str sr="arg7" ve="3"/>
 		</Action>
 		<Action sr="act2" ve="7">
 			<code>548</code>
@@ -4831,6 +4966,7 @@ Selected Index
 		</Action>
 		<Action sr="act6" ve="7">
 			<code>547</code>
+			<on>false</on>
 			<Str sr="arg0" ve="3">%index</Str>
 			<Str sr="arg1" ve="3">%ld_selected_index</Str>
 			<Int sr="arg2" val="0"/>
@@ -4840,20 +4976,31 @@ Selected Index
 			<Int sr="arg6" val="1"/>
 		</Action>
 		<Action sr="act7" ve="7">
-			<code>130</code>
-			<Str sr="arg0" ve="3">Action Playlist jump to index</Str>
-			<Int sr="arg1">
-				<var>%priority</var>
-			</Int>
-			<Int sr="arg10" val="1"/>
-			<Str sr="arg2" ve="3">%index</Str>
-			<Str sr="arg3" ve="3"/>
-			<Str sr="arg4" ve="3"/>
-			<Int sr="arg5" val="0"/>
-			<Int sr="arg6" val="0"/>
-			<Str sr="arg7" ve="3"/>
-			<Int sr="arg8" val="0"/>
-			<Int sr="arg9" val="0"/>
+			<code>547</code>
+			<Str sr="arg0" ve="3">%line</Str>
+			<Str sr="arg1" ve="3">%ld_selected</Str>
+			<Int sr="arg2" val="0"/>
+			<Int sr="arg3" val="0"/>
+			<Int sr="arg4" val="0"/>
+			<Int sr="arg5" val="3"/>
+			<Int sr="arg6" val="1"/>
+		</Action>
+		<Action sr="act8" ve="7">
+			<code>590</code>
+			<Str sr="arg0" ve="3">%line</Str>
+			<Str sr="arg1" ve="3">.</Str>
+			<Int sr="arg2" val="0"/>
+			<Int sr="arg3" val="0"/>
+		</Action>
+		<Action sr="act9" ve="7">
+			<code>547</code>
+			<Str sr="arg0" ve="3">%index</Str>
+			<Str sr="arg1" ve="3">%line(1)</Str>
+			<Int sr="arg2" val="0"/>
+			<Int sr="arg3" val="0"/>
+			<Int sr="arg4" val="0"/>
+			<Int sr="arg5" val="3"/>
+			<Int sr="arg6" val="1"/>
 		</Action>
 		<Img sr="icn" ve="2">
 			<nme>mw_editor_format_list_numbered</nme>
@@ -4895,7 +5042,7 @@ Selected Index
 	</Task>
 	<Task sr="task94">
 		<cdate>1462982496189</cdate>
-		<edate>1798387935663</edate>
+		<edate>1798488953837</edate>
 		<id>94</id>
 		<nme>Volume -</nme>
 		<pri>7</pri>
@@ -4927,7 +5074,7 @@ The size of the response in bytes&lt;/_array_net.dinglisch.android.tasker.RELEVA
 			<Int sr="arg10" val="0"/>
 			<Int sr="arg11" val="0"/>
 			<Int sr="arg12" val="1"/>
-			<Str sr="arg2" ve="3">%SERVER/jsonrpc.js</Str>
+			<Str sr="arg2" ve="3">%SERVER_LMS/jsonrpc.js</Str>
 			<Str sr="arg3" ve="3"/>
 			<Str sr="arg4" ve="3"/>
 			<Str sr="arg5" ve="3">{"id": 1, "method": "slim.request",
@@ -4963,7 +5110,7 @@ The size of the response in bytes&lt;/_array_net.dinglisch.android.tasker.RELEVA
 			<Int sr="arg10" val="0"/>
 			<Int sr="arg11" val="0"/>
 			<Int sr="arg12" val="1"/>
-			<Str sr="arg2" ve="3">%SERVER2/cmd?action=volume_dn&amp;player=%WIDGET</Str>
+			<Str sr="arg2" ve="3">%SERVER_BRIDGE/cmd?action=volume_dn&amp;player=%WIDGET</Str>
 			<Str sr="arg3" ve="3"/>
 			<Str sr="arg4" ve="3"/>
 			<Str sr="arg5" ve="3"/>
@@ -4973,6 +5120,36 @@ The size of the response in bytes&lt;/_array_net.dinglisch.android.tasker.RELEVA
 			<Int sr="arg9" val="0"/>
 		</Action>
 		<Action sr="act2" ve="7">
+			<code>548</code>
+			<on>false</on>
+			<Str sr="arg0" ve="3">%http_data</Str>
+			<Int sr="arg1" val="0"/>
+			<Str sr="arg10" ve="3"/>
+			<Int sr="arg11" val="1"/>
+			<Int sr="arg12" val="0"/>
+			<Str sr="arg13" ve="3"/>
+			<Int sr="arg14" val="0"/>
+			<Str sr="arg15" ve="3"/>
+			<Int sr="arg2" val="0"/>
+			<Str sr="arg3" ve="3"/>
+			<Str sr="arg4" ve="3"/>
+			<Str sr="arg5" ve="3"/>
+			<Str sr="arg6" ve="3"/>
+			<Str sr="arg7" ve="3"/>
+			<Str sr="arg8" ve="3"/>
+			<Int sr="arg9" val="1"/>
+		</Action>
+		<Action sr="act3" ve="7">
+			<code>547</code>
+			<Str sr="arg0" ve="3">%VOLUME</Str>
+			<Str sr="arg1" ve="3">%http_data</Str>
+			<Int sr="arg2" val="0"/>
+			<Int sr="arg3" val="0"/>
+			<Int sr="arg4" val="0"/>
+			<Int sr="arg5" val="3"/>
+			<Int sr="arg6" val="1"/>
+		</Action>
+		<Action sr="act4" ve="7">
 			<code>130</code>
 			<Str sr="arg0" ve="3">Refresh volume</Str>
 			<Int sr="arg1">
@@ -5006,7 +5183,7 @@ The size of the response in bytes&lt;/_array_net.dinglisch.android.tasker.RELEVA
 				<var>%priority</var>
 			</Int>
 			<Int sr="arg10" val="1"/>
-			<Str sr="arg2" ve="3">Select LMS IP %SERVER_IP</Str>
+			<Str sr="arg2" ve="3">Select LMS IP %SERVER_LMS_IP</Str>
 			<Str sr="arg3" ve="3"/>
 			<Str sr="arg4" ve="3">%selected_ip</Str>
 			<Int sr="arg5" val="0"/>
@@ -5029,7 +5206,7 @@ The size of the response in bytes&lt;/_array_net.dinglisch.android.tasker.RELEVA
 		</Action>
 		<Action sr="act2" ve="7">
 			<code>547</code>
-			<Str sr="arg0" ve="3">%SERVER_IP</Str>
+			<Str sr="arg0" ve="3">%SERVER_LMS_IP</Str>
 			<Str sr="arg1" ve="3">%selected_ip</Str>
 			<Int sr="arg2" val="0"/>
 			<Int sr="arg3" val="0"/>
@@ -5039,8 +5216,8 @@ The size of the response in bytes&lt;/_array_net.dinglisch.android.tasker.RELEVA
 		</Action>
 		<Action sr="act3" ve="7">
 			<code>547</code>
-			<Str sr="arg0" ve="3">%SERVER</Str>
-			<Str sr="arg1" ve="3">http://%SERVER_IP:9000</Str>
+			<Str sr="arg0" ve="3">%SERVER_LMS</Str>
+			<Str sr="arg1" ve="3">http://%SERVER_LMS_IP:9000</Str>
 			<Int sr="arg2" val="0"/>
 			<Int sr="arg3" val="0"/>
 			<Int sr="arg4" val="0"/>
@@ -5053,13 +5230,14 @@ The size of the response in bytes&lt;/_array_net.dinglisch.android.tasker.RELEVA
 	</Task>
 	<Task sr="task96">
 		<cdate>1713337497553</cdate>
-		<edate>1796112979916</edate>
+		<edate>1798451872653</edate>
 		<id>96</id>
 		<nme>Refresh</nme>
 		<pri>6</pri>
 		<rty>1</rty>
 		<Action sr="act0" ve="7">
 			<code>548</code>
+			<on>false</on>
 			<Str sr="arg0" ve="3">Refresh</Str>
 			<Int sr="arg1" val="0"/>
 			<Str sr="arg10" ve="3"/>
@@ -5091,16 +5269,6 @@ The size of the response in bytes&lt;/_array_net.dinglisch.android.tasker.RELEVA
 		</Action>
 		<Action sr="act10" ve="7">
 			<code>547</code>
-			<Str sr="arg0" ve="3">%SYNC</Str>
-			<Str sr="arg1" ve="3">%SYNCS(%index)</Str>
-			<Int sr="arg2" val="0"/>
-			<Int sr="arg3" val="0"/>
-			<Int sr="arg4" val="0"/>
-			<Int sr="arg5" val="3"/>
-			<Int sr="arg6" val="1"/>
-		</Action>
-		<Action sr="act11" ve="7">
-			<code>547</code>
 			<Str sr="arg0" ve="3">%SEPARATE</Str>
 			<Str sr="arg1" ve="3">%SEPARATES(%index)</Str>
 			<Int sr="arg2" val="0"/>
@@ -5109,7 +5277,7 @@ The size of the response in bytes&lt;/_array_net.dinglisch.android.tasker.RELEVA
 			<Int sr="arg5" val="3"/>
 			<Int sr="arg6" val="1"/>
 		</Action>
-		<Action sr="act12" ve="7">
+		<Action sr="act11" ve="7">
 			<code>548</code>
 			<on>false</on>
 			<Str sr="arg0" ve="3">%widget
@@ -5131,7 +5299,7 @@ The size of the response in bytes&lt;/_array_net.dinglisch.android.tasker.RELEVA
 			<Str sr="arg8" ve="3"/>
 			<Int sr="arg9" val="1"/>
 		</Action>
-		<Action sr="act13" ve="7">
+		<Action sr="act12" ve="7">
 			<code>130</code>
 			<Str sr="arg0" ve="3">Refresh widget</Str>
 			<Int sr="arg1">
@@ -5147,13 +5315,13 @@ The size of the response in bytes&lt;/_array_net.dinglisch.android.tasker.RELEVA
 			<Int sr="arg8" val="0"/>
 			<Int sr="arg9" val="0"/>
 		</Action>
-		<Action sr="act14" ve="7">
+		<Action sr="act13" ve="7">
 			<code>38</code>
 		</Action>
-		<Action sr="act15" ve="7">
+		<Action sr="act14" ve="7">
 			<code>40</code>
 		</Action>
-		<Action sr="act16" ve="7">
+		<Action sr="act15" ve="7">
 			<code>137</code>
 			<label>no player</label>
 			<Int sr="arg0" val="0"/>
@@ -5166,11 +5334,12 @@ The size of the response in bytes&lt;/_array_net.dinglisch.android.tasker.RELEVA
 				</Condition>
 			</ConditionList>
 		</Action>
-		<Action sr="act17" ve="7">
+		<Action sr="act16" ve="7">
 			<code>116</code>
 			<label>player volume ?</label>
+			<on>false</on>
 			<se>false</se>
-			<Str sr="arg0" ve="3">%SERVER</Str>
+			<Str sr="arg0" ve="3">%SERVER_LMS</Str>
 			<Str sr="arg1" ve="3">/jsonrpc.js</Str>
 			<Str sr="arg2" ve="3">{"id": 1, "method": "slim.request",
  "params":["%PLAYER", ["mixer", "volume", "?"]]}</Str>
@@ -5181,7 +5350,7 @@ The size of the response in bytes&lt;/_array_net.dinglisch.android.tasker.RELEVA
 			<Str sr="arg7" ve="3"/>
 			<Int sr="arg8" val="0"/>
 		</Action>
-		<Action sr="act18" ve="7">
+		<Action sr="act17" ve="7">
 			<code>547</code>
 			<Str sr="arg0" ve="3">%response</Str>
 			<Str sr="arg1" ve="3">%HTTPD</Str>
@@ -5191,7 +5360,7 @@ The size of the response in bytes&lt;/_array_net.dinglisch.android.tasker.RELEVA
 			<Int sr="arg5" val="3"/>
 			<Int sr="arg6" val="1"/>
 		</Action>
-		<Action sr="act19" ve="7">
+		<Action sr="act18" ve="7">
 			<code>547</code>
 			<Str sr="arg0" ve="3">%VOLUME</Str>
 			<Str sr="arg1" ve="3">%response.result._volume</Str>
@@ -5201,18 +5370,7 @@ The size of the response in bytes&lt;/_array_net.dinglisch.android.tasker.RELEVA
 			<Int sr="arg5" val="3"/>
 			<Int sr="arg6" val="1"/>
 		</Action>
-		<Action sr="act2" ve="7">
-			<code>547</code>
-			<Str sr="arg0" ve="3">%BREAK</Str>
-			<Str sr="arg1" ve="3">
-</Str>
-			<Int sr="arg2" val="0"/>
-			<Int sr="arg3" val="0"/>
-			<Int sr="arg4" val="0"/>
-			<Int sr="arg5" val="3"/>
-			<Int sr="arg6" val="1"/>
-		</Action>
-		<Action sr="act20" ve="7">
+		<Action sr="act19" ve="7">
 			<code>547</code>
 			<Str sr="arg0" ve="3">%VOLUME</Str>
 			<Str sr="arg1" ve="3">offline</Str>
@@ -5229,17 +5387,28 @@ The size of the response in bytes&lt;/_array_net.dinglisch.android.tasker.RELEVA
 				</Condition>
 			</ConditionList>
 		</Action>
-		<Action sr="act21" ve="7">
+		<Action sr="act2" ve="7">
+			<code>547</code>
+			<Str sr="arg0" ve="3">%BREAK</Str>
+			<Str sr="arg1" ve="3">
+</Str>
+			<Int sr="arg2" val="0"/>
+			<Int sr="arg3" val="0"/>
+			<Int sr="arg4" val="0"/>
+			<Int sr="arg5" val="3"/>
+			<Int sr="arg6" val="1"/>
+		</Action>
+		<Action sr="act20" ve="7">
 			<code>155</code>
 			<Str sr="arg0" ve="3">Volume +</Str>
 			<Str sr="arg1" ve="3">%CURRENTVOLUME</Str>
 		</Action>
-		<Action sr="act22" ve="7">
+		<Action sr="act21" ve="7">
 			<code>155</code>
 			<Str sr="arg0" ve="3">Volume -</Str>
 			<Str sr="arg1" ve="3">%CURRENTPLAYER</Str>
 		</Action>
-		<Action sr="act23" ve="7">
+		<Action sr="act22" ve="7">
 			<code>130</code>
 			<label>refresh players list widget</label>
 			<Str sr="arg0" ve="3">Action Minimalistic update</Str>
@@ -5267,23 +5436,6 @@ The size of the response in bytes&lt;/_array_net.dinglisch.android.tasker.RELEVA
 			<Int sr="arg1" val="13"/>
 		</Action>
 		<Action sr="act5" ve="7">
-			<code>130</code>
-			<label>get info from server for refresh</label>
-			<Str sr="arg0" ve="3">Action Refresh get json from server</Str>
-			<Int sr="arg1">
-				<var>%priority</var>
-			</Int>
-			<Int sr="arg10" val="1"/>
-			<Str sr="arg2" ve="3"/>
-			<Str sr="arg3" ve="3"/>
-			<Str sr="arg4" ve="3"/>
-			<Int sr="arg5" val="0"/>
-			<Int sr="arg6" val="0"/>
-			<Str sr="arg7" ve="3"/>
-			<Int sr="arg8" val="0"/>
-			<Int sr="arg9" val="0"/>
-		</Action>
-		<Action sr="act6" ve="7">
 			<code>39</code>
 			<coll>false</coll>
 			<label>refresh players widgets</label>
@@ -5291,7 +5443,7 @@ The size of the response in bytes&lt;/_array_net.dinglisch.android.tasker.RELEVA
 			<Str sr="arg1" ve="3">%WIDGETS()</Str>
 			<Int sr="arg2" val="1"/>
 		</Action>
-		<Action sr="act7" ve="7">
+		<Action sr="act6" ve="7">
 			<code>547</code>
 			<Str sr="arg0" ve="3">%index</Str>
 			<Str sr="arg1" ve="3">%ROOMSPLAYERS(#?%widget)</Str>
@@ -5301,7 +5453,7 @@ The size of the response in bytes&lt;/_array_net.dinglisch.android.tasker.RELEVA
 			<Int sr="arg5" val="3"/>
 			<Int sr="arg6" val="1"/>
 		</Action>
-		<Action sr="act8" ve="7">
+		<Action sr="act7" ve="7">
 			<code>37</code>
 			<ConditionList sr="if">
 				<Condition sr="c0" ve="3">
@@ -5311,10 +5463,20 @@ The size of the response in bytes&lt;/_array_net.dinglisch.android.tasker.RELEVA
 				</Condition>
 			</ConditionList>
 		</Action>
-		<Action sr="act9" ve="7">
+		<Action sr="act8" ve="7">
 			<code>547</code>
 			<Str sr="arg0" ve="3">%MODE</Str>
 			<Str sr="arg1" ve="3">%MODES(%index)</Str>
+			<Int sr="arg2" val="0"/>
+			<Int sr="arg3" val="0"/>
+			<Int sr="arg4" val="0"/>
+			<Int sr="arg5" val="3"/>
+			<Int sr="arg6" val="1"/>
+		</Action>
+		<Action sr="act9" ve="7">
+			<code>547</code>
+			<Str sr="arg0" ve="3">%SYNC</Str>
+			<Str sr="arg1" ve="3">%SYNCS(%index)</Str>
 			<Int sr="arg2" val="0"/>
 			<Int sr="arg3" val="0"/>
 			<Int sr="arg4" val="0"/>
@@ -5328,7 +5490,7 @@ The size of the response in bytes&lt;/_array_net.dinglisch.android.tasker.RELEVA
 	</Task>
 	<Task sr="task97">
 		<cdate>1708765550070</cdate>
-		<edate>1795860079863</edate>
+		<edate>1798489068792</edate>
 		<id>97</id>
 		<nme>Action add to favorites</nme>
 		<pri>7</pri>
@@ -5377,7 +5539,7 @@ The size of the response in bytes&lt;/_array_net.dinglisch.android.tasker.RELEVA
 			<Int sr="arg10" val="0"/>
 			<Int sr="arg11" val="0"/>
 			<Int sr="arg12" val="1"/>
-			<Str sr="arg2" ve="3">%SERVER2/cmd?action=favorites_add&amp;player=%WIDGET</Str>
+			<Str sr="arg2" ve="3">%SERVER_BRIDGE/cmd?action=favorites_add&amp;player=%WIDGET</Str>
 			<Str sr="arg3" ve="3"/>
 			<Str sr="arg4" ve="3"/>
 			<Str sr="arg5" ve="3"/>
@@ -5392,7 +5554,7 @@ The size of the response in bytes&lt;/_array_net.dinglisch.android.tasker.RELEVA
 	</Task>
 	<Task sr="task98">
 		<cdate>1708765550070</cdate>
-		<edate>1798388330726</edate>
+		<edate>1798407863984</edate>
 		<id>98</id>
 		<nme>Pause/Play</nme>
 		<pri>100</pri>
@@ -5440,7 +5602,7 @@ The size of the response in bytes&lt;/_array_net.dinglisch.android.tasker.RELEVA
 			<Int sr="arg10" val="0"/>
 			<Int sr="arg11" val="0"/>
 			<Int sr="arg12" val="1"/>
-			<Str sr="arg2" ve="3">%SERVER2/cmd?action=toggle_music&amp;player=%WIDGET</Str>
+			<Str sr="arg2" ve="3">%SERVER_BRIDGE/cmd?action=toggle_music&amp;player=%WIDGET</Str>
 			<Str sr="arg3" ve="3"/>
 			<Str sr="arg4" ve="3"/>
 			<Str sr="arg5" ve="3"/>
@@ -5468,7 +5630,7 @@ The size of the response in bytes&lt;/_array_net.dinglisch.android.tasker.RELEVA
 				<var>%priority</var>
 			</Int>
 			<Int sr="arg10" val="1"/>
-			<Str sr="arg2" ve="3">Select SA IP %SERVER2_IP</Str>
+			<Str sr="arg2" ve="3">Select SA IP %SERVER_BRIDGE_IP</Str>
 			<Str sr="arg3" ve="3"/>
 			<Str sr="arg4" ve="3">%selected_ip</Str>
 			<Int sr="arg5" val="0"/>
@@ -5491,7 +5653,7 @@ The size of the response in bytes&lt;/_array_net.dinglisch.android.tasker.RELEVA
 		</Action>
 		<Action sr="act2" ve="7">
 			<code>547</code>
-			<Str sr="arg0" ve="3">%SERVER2_IP</Str>
+			<Str sr="arg0" ve="3">%SERVER_BRIDGE_IP</Str>
 			<Str sr="arg1" ve="3">%selected_ip</Str>
 			<Int sr="arg2" val="0"/>
 			<Int sr="arg3" val="0"/>
@@ -5501,8 +5663,8 @@ The size of the response in bytes&lt;/_array_net.dinglisch.android.tasker.RELEVA
 		</Action>
 		<Action sr="act3" ve="7">
 			<code>547</code>
-			<Str sr="arg0" ve="3">%SERVER2</Str>
-			<Str sr="arg1" ve="3">http://%SERVER2_IP:8888</Str>
+			<Str sr="arg0" ve="3">%SERVER_BRIDGE</Str>
+			<Str sr="arg1" ve="3">http://%SERVER_BRIDGE_IP:8888</Str>
 			<Int sr="arg2" val="0"/>
 			<Int sr="arg3" val="0"/>
 			<Int sr="arg4" val="0"/>
