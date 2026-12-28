@@ -1641,6 +1641,11 @@ class PhraseServer:
                                          or TASKER_DEFAULTS["tasker_playlist_crop"])))
         except ValueError:
             crop = int(TASKER_DEFAULTS["tasker_playlist_crop"])
+        try:
+            gp_lines = max(0, min(50, int(str(form.get("tasker_getplaylist_lines") or "")
+                                            or TASKER_DEFAULTS["tasker_getplaylist_lines"])))
+        except ValueError:
+            gp_lines = int(TASKER_DEFAULTS["tasker_getplaylist_lines"])
         _save_tasker_settings(self.ctx, {
             "tasker_refresh": _flag("tasker_refresh"),
             "tasker_add_player_name": _flag("tasker_add_player_name"),
@@ -1649,6 +1654,7 @@ class PhraseServer:
             "tasker_delay": str(delay),
             "tasker_playlist_lines": str(pl_lines),
             "tasker_playlist_crop": str(crop),
+            "tasker_getplaylist_lines": str(gp_lines),
         })
         return web.Response(status=302, headers={"Location": "/tasker"})
 
@@ -2730,6 +2736,10 @@ async def handle_phrase(ctx, params: dict) -> str:
     if action == "spotify_link":
         return await _spotify_link_text(ctx, params)
     if action == "get_playlist":
+        # get_playlist (Tasker): ОТДЕЛЬНОЕ правило окна — 10 строк вверх/вниз
+        # от играющего (настройка tasker_getplaylist_lines, поле на /tasker);
+        # явный value в запросе перекрывает настройку
+        params.setdefault("value", str(_tasker_getplaylist_lines(ctx)))
         return _tasker_playlist_text(ctx, params)
     if action == "get_refresh_json":
         return json.dumps(
@@ -3240,6 +3250,7 @@ TASKER_DEFAULTS = {
     "tasker_delay": "1.5",              # сек паузы перед сбором refresh-JSON
     "tasker_playlist_lines": "3",       # строк вверх/вниз от играющего в PLAYLIST
     "tasker_playlist_crop": "50",       # символов в названии позиции PLAYLIST
+    "tasker_getplaylist_lines": "10",   # строк вверх/вниз от играющего в get_playlist
 }
 
 # последний IP, с которого приходил refresh от Tasker (request.remote): у
@@ -3302,6 +3313,17 @@ def _tasker_playlist_crop(ctx) -> int:
             _tasker_settings(ctx).get("tasker_playlist_crop") or 50))))
     except (TypeError, ValueError):
         return 50
+
+
+def _tasker_getplaylist_lines(ctx) -> int:
+    """Строк вверх/вниз от играющего в get_playlist (отдельное правило окна
+    для явного запроса плейлиста Tasker; RAW tasker_getplaylist_lines,
+    дефолт 10, клэмп 0..50)."""
+    try:
+        return max(0, min(50, int(str(
+            _tasker_settings(ctx).get("tasker_getplaylist_lines") or 10))))
+    except (TypeError, ValueError):
+        return 10
 
 
 async def _tasker_notify_bg(ctx, params: dict) -> None:
@@ -3765,6 +3787,13 @@ def _tasker_page_inner(cfg: dict[str, str]) -> str:
         f"value='{html_mod.escape(str(cfg.get('tasker_playlist_crop') or '50'))}' size='4'> "
         "<span style='font-size:0.8em;color:gray'>tasker_playlist_crop (дефолт 50 "
         "символов на позицию)</span>"
+        "</fieldset><br>"
+        "<fieldset><legend><b>get_playlist: строк вверх/вниз от играющего</b></legend>"
+        f"<input name='tasker_getplaylist_lines' "
+        f"value='{html_mod.escape(str(cfg.get('tasker_getplaylist_lines') or '10'))}' size='4'> "
+        "<span style='font-size:0.8em;color:gray'>tasker_getplaylist_lines (дефолт 10: "
+        "10 выше + играющий + 10 ниже; отдельное правило окна для явного "
+        "запроса плейлиста)</span>"
         "<button type='submit' class='btn'>Сохранить все</button>"
         "</form>"
     )

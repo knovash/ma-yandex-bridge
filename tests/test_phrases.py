@@ -1080,9 +1080,11 @@ def test_tasker_playlist_symmetric_window_default3() -> None:
     ctx = _ctx(mass)
     ctx._tasker_raw = {"tasker_playlist_lines": "3"}
     mass.player_queues.by_id["p1"] = _FakeQueue(current_item=items[4], items=items)
-    text = asyncio.run(handle_phrase(ctx, {"action": "get_playlist", "room": "Душ"}))
-    assert text == ("2. T2, 3. T3, 4. T4, >5. T5, "
-                    "6. T6, 7. T7, 8. T8"), text
+    text = asyncio.run(handle_phrase(ctx, {"action": "get_refresh_json", "player": "HomePod2"}))
+    import json as _json
+    data = _json.loads(text)
+    assert data["PLAYLIST"] == ("2. T2, 3. T3, 4. T4, >5. T5, "
+                                "6. T6, 7. T7, 8. T8"), text[:200]
 
 
 def test_tasker_playlist_window_shifts_at_playlist_start() -> None:
@@ -1092,8 +1094,9 @@ def test_tasker_playlist_window_shifts_at_playlist_start() -> None:
     ctx = _ctx(mass)
     ctx._tasker_raw = {"tasker_playlist_lines": "3"}
     mass.player_queues.by_id["p1"] = _FakeQueue(current_item=items[0], items=items)
-    text = asyncio.run(handle_phrase(ctx, {"action": "get_playlist", "room": "Душ"}))
-    assert text.startswith(">1. T1, 2. T2, 3. T3, 4. T4, 5. T5, 6. T6, 7. T7"), text
+    text = asyncio.run(handle_phrase(ctx, {"action": "get_refresh_json", "player": "HomePod2"}))
+    import json as _json
+    assert _json.loads(text)["PLAYLIST"].startswith(">1. T1, 2. T2, 3. T3, 4. T4, 5. T5, 6. T6, 7. T7"), text[:200]
 
 
 def test_tasker_refresh_uses_playlist_lines_setting() -> None:
@@ -1339,6 +1342,30 @@ def test_tasker_playlist_crops_long_titles() -> None:
     assert ("4. " + "О" * 50) in text, "длинное название обрезано до 50"
     assert ("4. " + "О" * 51) not in text, "обрезка не сработала"
     assert "1. T1" in text and "6. T6" in text, "короткие названия не тронуты"
+
+
+def test_get_playlist_window_10_updown_setting() -> None:
+    """get_playlist (Tasker): ОТДЕЛЬНОЕ правило окна — 10 строк вверх/вниз
+    от играющего (tasker_getplaylist_lines, дефолт 10)."""
+    items = [_FakeQueueItem(f"T{i + 1}") for i in range(30)]
+    mass = _FakeMass([_FakePlayer("p1", "HomePod2", playback="playing")])
+    ctx = _ctx(mass)
+    mass.player_queues.by_id["p1"] = _FakeQueue(current_item=items[15], items=items)
+    text = asyncio.run(handle_phrase(ctx, {"action": "get_playlist", "room": "Душ"}))
+    assert text.startswith("6. T6, 7. T7") and text.endswith("25. T25, 26. T26"), text[:200]
+    assert ">16. T16" in text
+
+
+def test_get_playlist_explicit_value_overrides_setting() -> None:
+    """Явный value в запросе перекрывает настройку окна get_playlist."""
+    items = [_FakeQueueItem(f"T{i + 1}") for i in range(30)]
+    mass = _FakeMass([_FakePlayer("p1", "HomePod2", playback="playing")])
+    ctx = _ctx(mass)
+    mass.player_queues.by_id["p1"] = _FakeQueue(current_item=items[15], items=items)
+    text = asyncio.run(handle_phrase(ctx, {
+        "action": "get_playlist", "room": "Душ", "value": "2",
+    }))
+    assert text.startswith("14. T14, 15. T15, >16. T16, 17. T17, 18. T18"), text[:200]
 
 
 def test_tasker_refresh_players_format_room_name_volume_title() -> None:
