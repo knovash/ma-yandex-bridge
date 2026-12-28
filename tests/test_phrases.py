@@ -66,6 +66,7 @@ class _FakePlayers:
         self.stop_calls: list[str] = []
         self.volume_calls: list[tuple[str, int]] = []
         self.ungroup_calls: list[str] = []
+        self.index_calls: list[tuple[str, int]] = []
 
     def all_players(self) -> list[_FakePlayer]:
         return list(self._players.values())
@@ -96,6 +97,9 @@ class _FakePlayers:
 
     async def cmd_volume_set(self, pid: str, level: int) -> None:
         self.volume_calls.append((pid, level))
+
+    async def play_index(self, pid: str, index: int) -> None:
+        self.index_calls.append((pid, index))
 
 
 class _FakeArtist:
@@ -1061,7 +1065,7 @@ def test_tasker_notify_actions_contract() -> None:
     Кейс 27.12: pause отсутствовал в списке — Tasker не узнавал о паузе.
     volume/volume_up/volume_dn — исключение: изменение громкости БЕЗ рефреша."""
     for action in ("play", "pause", "play_pause", "toggle_music", "next", "prev",
-                   "stop", "switch_here", "switch_room"):
+                   "jump_track", "stop", "switch_here", "switch_room"):
         assert action in phrases.TASKER_NOTIFY_ACTIONS, f"{action} без нотификации"
     for getter in ("volume_get", "get_refresh_json", "get_playlist",
                    "whats_playing", "queue_debug"):
@@ -1438,6 +1442,49 @@ def test_tasker_add_player_name_icon_format() -> None:
     ctx._tasker_raw = {"tasker_add_player_name": "true"}
     text = asyncio.run(handle_phrase(ctx, {"action": "get_refresh_json", "player": "HomePod2"}))
     assert '"ROOMSPLAYERS": "Душ - HomePod2,Гараж - HomePod3"' in text, text[:300]
+
+
+def test_jump_track_plays_1based_index() -> None:
+    """jump_track: index из PLAYLIST (1-базный «3. T3») → MA play_index(2)
+    (0-базный). Пинг Tasker проверен на уровне /cmd (jump_track в
+    TASKER_NOTIFY_ACTIONS)."""
+    items = [_FakeQueueItem(f"T{i + 1}") for i in range(10)]
+    mass = _FakeMass([_FakePlayer("p1", "HomePod2", playback="playing")])
+    ctx = _ctx(mass)
+    mass.player_queues.by_id["p1"] = _FakeQueue(current_item=items[0], items=items)
+    text = asyncio.run(handle_phrase(ctx, {
+        "action": "jump_track", "room": "Душ", "index": "3",
+    }))
+    assert text == "MA: перешёл на позицию 3"
+    assert mass.player_queues.index_calls == [("p1", 2)], "0-базный индекс"
+
+
+def test_jump_track_accepts_value_param() -> None:
+    """value как альтернатива index (пусть Tasker шлёт как удобно)."""
+    mass = _FakeMass([_FakePlayer("p1", "HomePod2", playback="playing")])
+    ctx = _ctx(mass)
+    mass.player_queues.by_id["p1"] = _FakeQueue(items=[_FakeQueueItem(f"T{i + 1}") for i in range(10)])
+    text = asyncio.run(handle_phrase(ctx, {
+        "action": "jump_track", "room": "Душ", "value": "5",
+    }))
+    assert text == "MA: перешёл на позицию 5"
+    assert mass.player_queues.index_calls == [("p1", 4)]
+
+
+def test_jump_track_invalid_index() -> None:
+    """index=0 и мусор — честная ошибка, play_index не вызывается."""
+    mass = _FakeMass([_FakePlayer("p1", "HomePod2", playback="playing")])
+    ctx = _ctx(mass)
+    mass.player_queues.by_id["p1"] = _FakeQueue(items=[_FakeQueueItem(f"T{i + 1}") for i in range(10)])
+    text = asyncio.run(handle_phrase(ctx, {
+        "action": "jump_track", "room": "Душ", "index": "0",
+    }))
+    assert text.startswith("ERROR jump_track: index=1..N, пришло: 0")
+    text = asyncio.run(handle_phrase(ctx, {
+        "action": "jump_track", "room": "Душ", "index": "abc",
+    }))
+    assert text.startswith("ERROR jump_track: index не задан")
+    assert mass.player_queues.index_calls == [], "мусорный индекс не доходит до MA"
 
 
 if __name__ == "__main__":

@@ -2773,6 +2773,28 @@ async def handle_phrase(ctx, params: dict) -> str:
     ):
         return await _room_command(ctx, action, room, value)
 
+    # jump_track (Tasker): переход на позицию плейлиста. index = номер строки
+    # из get_playlist («3. …» — 1-базный); MA play_index — 0-базный.
+    # Обрабатываем здесь (вне _room_command): нужен params.index.
+    if action == "jump_track":
+        try:
+            pos = int(str(params.get("index") or value or "").strip())
+        except (TypeError, ValueError):
+            return "ERROR jump_track: index не задан (jump_track&index=N)"
+        if pos < 1:
+            return f"ERROR jump_track: index=1..N, пришло: {pos}"
+        pid = ctx.resolve_player_id(room) if room else None
+        if not pid and room:
+            pid = _player_ref(ctx, room)
+        if not pid:
+            return f"ERROR: комната не найдена или плеер недоступен (room={room})"
+        try:
+            await ctx.mass.player_queues.play_index(pid, pos - 1)
+            ma_api._note_playing(pid)
+            return f"MA: перешёл на позицию {pos}"
+        except Exception as exc:  # noqa: BLE001 — ошибка очереди в ответ
+            return f"ERROR jump_track: {exc}"
+
     # ma_* команды (порт MaCommands.java): player по имени/id, room как fallback
     if action == "ma_players":
         return _players_text(ctx)
@@ -3339,7 +3361,8 @@ async def _tasker_notify_bg(ctx, params: dict) -> None:
 # favorites из /jsonrpc.js) в список НЕ входят: их дёргает сам таск Refresh
 # Tasker — уведомление по ним дало бы бесконечный цикл.
 TASKER_NOTIFY_ACTIONS = frozenset({
-    "next", "prev", "play", "play_pause", "toggle_music", "turn_on_music", "stop",
+    "next", "prev", "jump_track", "play", "play_pause", "toggle_music",
+    "turn_on_music", "stop",
     "pause",
     # volume/volume_up/volume_dn — ИСКЛЮЧЕНИЕ (27.12): на изменение громкости
     # рефреш не шлём, /cmd отвечает только цифрой реальной громкости
