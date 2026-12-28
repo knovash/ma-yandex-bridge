@@ -1326,6 +1326,21 @@ def test_volume_set_returns_bare_digit() -> None:
     assert text == "32", f"только цифра: {text!r}"
 
 
+def test_tasker_playlist_crops_long_titles() -> None:
+    """PLAYLIST: названия позиций обрезаются до tasker_playlist_crop
+    (дефолт 50 символов); короткие — не трогаются (кейс 28.12)."""
+    long_name = "О" * 80
+    items = [_FakeQueueItem(long_name if i == 3 else f"T{i + 1}") for i in range(6)]
+    mass = _FakeMass([_FakePlayer("p1", "HomePod2", playback="playing")])
+    ctx = _ctx(mass)
+    ctx._tasker_raw = {"tasker_playlist_crop": "50"}
+    mass.player_queues.by_id["p1"] = _FakeQueue(current_item=items[3], items=items)
+    text = asyncio.run(handle_phrase(ctx, {"action": "get_playlist", "room": "Душ"}))
+    assert ("4. " + "О" * 50) in text, "длинное название обрезано до 50"
+    assert ("4. " + "О" * 51) not in text, "обрезка не сработала"
+    assert "1. T1" in text and "6. T6" in text, "короткие названия не тронуты"
+
+
 def test_tasker_refresh_players_format_room_name_volume_title() -> None:
     """PLAYERS_PLAY/STOP: «Комната - Плеер - Громкость - Что играет»
     (кейс 27.12: формат элемента по владельцу)."""

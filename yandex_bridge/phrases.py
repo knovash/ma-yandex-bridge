@@ -1636,6 +1636,11 @@ class PhraseServer:
                                             or TASKER_DEFAULTS["tasker_playlist_lines"])))
         except ValueError:
             pl_lines = int(TASKER_DEFAULTS["tasker_playlist_lines"])
+        try:
+            crop = max(10, min(300, int(str(form.get("tasker_playlist_crop") or "")
+                                         or TASKER_DEFAULTS["tasker_playlist_crop"])))
+        except ValueError:
+            crop = int(TASKER_DEFAULTS["tasker_playlist_crop"])
         _save_tasker_settings(self.ctx, {
             "tasker_refresh": _flag("tasker_refresh"),
             "tasker_add_player_name": _flag("tasker_add_player_name"),
@@ -1643,6 +1648,7 @@ class PhraseServer:
             "tasker_port": port,
             "tasker_delay": str(delay),
             "tasker_playlist_lines": str(pl_lines),
+            "tasker_playlist_crop": str(crop),
         })
         return web.Response(status=302, headers={"Location": "/tasker"})
 
@@ -3233,6 +3239,7 @@ TASKER_DEFAULTS = {
     "tasker_port": "1821",              # TASKER_STRING_PORT
     "tasker_delay": "1.5",              # сек паузы перед сбором refresh-JSON
     "tasker_playlist_lines": "3",       # строк вверх/вниз от играющего в PLAYLIST
+    "tasker_playlist_crop": "50",       # символов в названии позиции PLAYLIST
 }
 
 # последний IP, с которого приходил refresh от Tasker (request.remote): у
@@ -3285,6 +3292,16 @@ def _tasker_playlist_lines(ctx) -> int:
             _tasker_settings(ctx).get("tasker_playlist_lines") or 3))))
     except (TypeError, ValueError):
         return 3
+
+
+def _tasker_playlist_crop(ctx) -> int:
+    """Обрезать название позиции PLAYLIST до N символов
+    (RAW tasker_playlist_crop, дефолт 50, клэмп 10..300)."""
+    try:
+        return max(10, min(300, int(str(
+            _tasker_settings(ctx).get("tasker_playlist_crop") or 50))))
+    except (TypeError, ValueError):
+        return 50
 
 
 async def _tasker_notify_bg(ctx, params: dict) -> None:
@@ -3743,6 +3760,11 @@ def _tasker_page_inner(cfg: dict[str, str]) -> str:
         "<span style='font-size:0.8em;color:gray'>tasker_playlist_lines (дефолт 3: "
         "3 выше + играющий + 3 ниже)</span>"
         "</fieldset><br>"
+        "<fieldset><legend><b>PLAYLIST: обрезать названия позиций до символов</b></legend>"
+        f"<input name='tasker_playlist_crop' "
+        f"value='{html_mod.escape(str(cfg.get('tasker_playlist_crop') or '50'))}' size='4'> "
+        "<span style='font-size:0.8em;color:gray'>tasker_playlist_crop (дефолт 50 "
+        "символов на позицию)</span>"
         "<button type='submit' class='btn'>Сохранить все</button>"
         "</form>"
     )
@@ -3813,10 +3835,13 @@ def _tasker_playlist_text(ctx, params: dict) -> str:
         return "empty"
     cur = getattr(queue, "current_item", None)
     cur_uri = getattr(cur, "uri", None)
+    crop = _tasker_playlist_crop(ctx)
     rows = []
     cur_i = -1
     for i, it in enumerate(items):
         title = str(getattr(it, "name", "") or "").replace(",", " ")
+        if len(title) > crop:
+            title = title[:crop]  # Tasker (28.12): обрезка длинных названий
         rows.append(f"{i + 1}. {title}")
         if (cur is not None and it is cur) or (
             cur_uri and getattr(it, "uri", None) == cur_uri
