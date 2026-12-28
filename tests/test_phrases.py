@@ -1071,6 +1071,42 @@ def test_tasker_notify_actions_contract() -> None:
             f"{vol} — исключение рефреша (27.12: только цифра в ответе)"
 
 
+def test_tasker_playlist_symmetric_window_default3() -> None:
+    """PLAYLIST: симметричное окно вокруг играющего — 3 строки вверх +
+    играющий + 3 вниз (дефолт tasker_playlist_lines=3, порт
+    Utils.linesFromList sa_client). 10 треков, играющий 5-й."""
+    items = [_FakeQueueItem(f"T{i + 1}") for i in range(10)]
+    mass = _FakeMass([_FakePlayer("p1", "HomePod2", playback="playing")])
+    ctx = _ctx(mass)
+    ctx._tasker_raw = {"tasker_playlist_lines": "3"}
+    mass.player_queues.by_id["p1"] = _FakeQueue(current_item=items[4], items=items)
+    text = asyncio.run(handle_phrase(ctx, {"action": "get_playlist", "room": "Душ"}))
+    assert text == ("2. T2, 3. T3, 4. T4, >5. T5, "
+                    "6. T6, 7. T7, 8. T8"), text
+
+
+def test_tasker_playlist_window_shifts_at_playlist_start() -> None:
+    """Играющий у начала плейлиста: окно сдвигается вниз, оставаясь полным."""
+    items = [_FakeQueueItem(f"T{i + 1}") for i in range(10)]
+    mass = _FakeMass([_FakePlayer("p1", "HomePod2", playback="playing")])
+    ctx = _ctx(mass)
+    ctx._tasker_raw = {"tasker_playlist_lines": "3"}
+    mass.player_queues.by_id["p1"] = _FakeQueue(current_item=items[0], items=items)
+    text = asyncio.run(handle_phrase(ctx, {"action": "get_playlist", "room": "Душ"}))
+    assert text.startswith(">1. T1, 2. T2, 3. T3, 4. T4, 5. T5, 6. T6, 7. T7"), text
+
+
+def test_tasker_refresh_uses_playlist_lines_setting() -> None:
+    """get_refresh_json: PLAYLIST строится с настройкой tasker_playlist_lines."""
+    items = [_FakeQueueItem(f"T{i + 1}") for i in range(10)]
+    mass = _FakeMass([_FakePlayer("p1", "HomePod2", playback="playing")])
+    ctx = _ctx(mass)
+    ctx._tasker_raw = {"tasker_playlist_lines": "2"}
+    mass.player_queues.by_id["p1"] = _FakeQueue(current_item=items[4], items=items)
+    text = asyncio.run(handle_phrase(ctx, {"action": "get_refresh_json", "player": "HomePod2"}))
+    assert '"PLAYLIST": "3. T3, 4. T4, >5. T5, 6. T6, 7. T7"' in text, text[:260]
+
+
 def test_tasker_notify_sends_full_refresh_json() -> None:
     """_tasker_notify шлёт ПОЛНЫЙ refresh-JSON (тот же формат, что
     get_refresh_json) + pleer/room — Tasker обновляет виджеты прямо из тела

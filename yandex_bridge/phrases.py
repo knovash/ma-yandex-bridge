@@ -1631,12 +1631,18 @@ class PhraseServer:
                                            or TASKER_DEFAULTS["tasker_delay"])))
         except ValueError:
             delay = float(TASKER_DEFAULTS["tasker_delay"])
+        try:
+            pl_lines = max(0, min(50, int(str(form.get("tasker_playlist_lines") or "")
+                                            or TASKER_DEFAULTS["tasker_playlist_lines"])))
+        except ValueError:
+            pl_lines = int(TASKER_DEFAULTS["tasker_playlist_lines"])
         _save_tasker_settings(self.ctx, {
             "tasker_refresh": _flag("tasker_refresh"),
             "tasker_add_player_name": _flag("tasker_add_player_name"),
             "tasker_ip": ip,
             "tasker_port": port,
             "tasker_delay": str(delay),
+            "tasker_playlist_lines": str(pl_lines),
         })
         return web.Response(status=302, headers={"Location": "/tasker"})
 
@@ -3226,6 +3232,7 @@ TASKER_DEFAULTS = {
     "tasker_ip": "192.168.1.126",       # TASKER_STRING_IP
     "tasker_port": "1821",              # TASKER_STRING_PORT
     "tasker_delay": "1.5",              # сек паузы перед сбором refresh-JSON
+    "tasker_playlist_lines": "3",       # строк вверх/вниз от играющего в PLAYLIST
 }
 
 # последний IP, с которого приходил refresh от Tasker (request.remote): у
@@ -3268,6 +3275,16 @@ def _tasker_delay_s(ctx) -> float:
         )))
     except (TypeError, ValueError):
         return 1.5
+
+
+def _tasker_playlist_lines(ctx) -> int:
+    """Сколько строк вверх/вниз от играющего оставлять в PLAYLIST
+    (RAW tasker_playlist_lines, дефолт 3, клэмп 0..50)."""
+    try:
+        return max(0, min(50, int(str(
+            _tasker_settings(ctx).get("tasker_playlist_lines") or 3))))
+    except (TypeError, ValueError):
+        return 3
 
 
 async def _tasker_notify_bg(ctx, params: dict) -> None:
@@ -3720,6 +3737,12 @@ def _tasker_page_inner(cfg: dict[str, str]) -> str:
         f" Задержка перед сбором JSON, сек: "
         f"<input name='tasker_delay' value='{html_mod.escape(str(cfg.get('tasker_delay') or '1.5'))}' size='4'>"
         "</fieldset><br>"
+        "<fieldset><legend><b>PLAYLIST: строк вверх/вниз от играющего</b></legend>"
+        f"<input name='tasker_playlist_lines' "
+        f"value='{html_mod.escape(str(cfg.get('tasker_playlist_lines') or '3'))}' size='4'> "
+        "<span style='font-size:0.8em;color:gray'>tasker_playlist_lines (дефолт 3: "
+        "3 выше + играющий + 3 ниже)</span>"
+        "</fieldset><br>"
         "<button type='submit' class='btn'>Сохранить все</button>"
         "</form>"
     )
@@ -3768,10 +3791,6 @@ def _tasker_playlist_text(ctx, params: dict) -> str:
     if not pid:
         return "no player"
     try:
-        lines = max(1, int(str(params.get("value") or "10")))
-    except ValueError:
-        lines = 10
-    try:
         queue = ctx.mass.player_queues.get_active_queue(pid)  # СИНХРОННЫЙ (MA)
     except Exception:  # noqa: BLE001
         queue = None
@@ -3805,9 +3824,19 @@ def _tasker_playlist_text(ctx, params: dict) -> str:
             cur_i = i
     if 0 <= cur_i < len(rows):
         rows[cur_i] = ">" + rows[cur_i]
-    if lines < len(rows):
-        start = max(0, min(cur_i, len(rows) - lines))
-        rows = rows[start:start + lines]
+    # v1.0.6 (28.12): симметричное окно вокруг играющего — N строк вверх +
+    # играющий + N строк вниз (порт Utils.linesFromList sa_client); у краёв
+    # плейлиста окно сдвигается, чтобы оставаться полным (total = 2N+1).
+    # value в запросе перекрывает настройку (число строк вверх/вниз).
+    try:
+        updown = max(0, min(50, int(str(params.get("value") or "").strip())))
+    except (TypeError, ValueError):
+        updown = _tasker_playlist_lines(ctx)
+    start = max(0, cur_i - updown)
+    end = min(len(rows), start + updown * 2 + 1)
+    delta = updown * 2 + 1 - (end - start)
+    start = max(0, start - delta)
+    rows = rows[start:end]
     return ", ".join(rows)  # ", " — заменяется в Tasker на %BREAK (перевод строки)
 
 
@@ -3843,10 +3872,6 @@ async def _tasker_refresh_data(ctx, params: dict) -> dict:
     """get_refresh_json — JSON-состояние для виджетов Tasker
     (порт forTaskerWidgetsRefreshJson/forTaskerWidgetsIcons)."""
     ref = str(params.get("player") or params.get("room") or "").strip()
-    try:
-        lines = max(1, int(str(params.get("value") or "10")))
-    except ValueError:
-        lines = 10
     rooms = dict(ctx.rooms)
     players = _all_players(ctx)
     hidden = _load_tasker_hidden(ctx)
@@ -3924,7 +3949,8 @@ async def _tasker_refresh_data(ctx, params: dict) -> dict:
     title = _current_track_title(ctx, pid) if pid else ""
 
     return {
-        "PLAYLIST": _tasker_playlist_text(ctx, {"player": p_name or ref, "value": str(lines)}),
+        # PLAYLIST: симметричное окно из настройки tasker_playlist_lines
+        "PLAYLIST": _tasker_playlist_text(ctx, {"player": p_name or ref}),
         "PLAYERS_PLAY": ",".join(playing) or "all players stop",
         "PLAYERS_STOP": ",".join(stopped) or "all players play",
         "ROOMSPLAYERS": ",".join(names_l),
