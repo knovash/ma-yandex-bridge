@@ -1487,6 +1487,49 @@ def test_jump_track_invalid_index() -> None:
     assert mass.player_queues.index_calls == [], "мусорный индекс не доходит до MA"
 
 
+def test_pause_from_tasker_uses_music_off() -> None:
+    """Tasker-pause (learned/конфиг IP) = «выключи музыку» (music_off):
+    выход из группы + стоп, а НЕ просто пауза (кейс 28.12)."""
+    mass = _FakeMass([_FakePlayer("p1", "HomePod2", playback="playing")])
+    ctx = _ctx(mass)
+    phrases._TASKER_LAST_IP = "10.9.8.7"
+    try:
+        text = asyncio.run(handle_phrase(ctx, {
+            "action": "pause", "room": "Душ", "_peer": "10.9.8.7",
+        }))
+    finally:
+        phrases._TASKER_LAST_IP = ""
+    assert text == "MA: выключаю"
+    assert mass.players.stop_calls == ["p1"], "music_off → стоп"
+    assert mass.players.pause_calls == [], "не простая пауза"
+
+
+def test_pause_from_station_is_plain_pause() -> None:
+    """pause со станции/BT-пульта (peer не Tasker) — обычная пауза."""
+    mass = _FakeMass([_FakePlayer("p1", "HomePod2", playback="playing")])
+    ctx = _ctx(mass)
+    text = asyncio.run(handle_phrase(ctx, {
+        "action": "pause", "room": "Душ", "_peer": "192.168.1.113",
+    }))
+    assert text == "MA: пауза"
+    assert mass.players.pause_calls == ["p1"]
+    assert mass.players.stop_calls == []
+
+
+def test_stop_from_tasker_uses_music_off() -> None:
+    mass = _FakeMass([_FakePlayer("p1", "HomePod2", playback="playing")])
+    ctx = _ctx(mass)
+    phrases._TASKER_LAST_IP = "10.9.8.7"
+    try:
+        text = asyncio.run(handle_phrase(ctx, {
+            "action": "stop", "room": "Душ", "_peer": "10.9.8.7",
+        }))
+    finally:
+        phrases._TASKER_LAST_IP = ""
+    assert text == "MA: выключаю"
+    assert mass.players.stop_calls == ["p1"]
+
+
 if __name__ == "__main__":
     tests = [v for k, v in sorted(globals().items()) if k.startswith("test_")]
     for t in tests:

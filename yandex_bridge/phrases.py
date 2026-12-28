@@ -688,6 +688,9 @@ class PhraseServer:
     async def _handle_cmd(self, request: web.Request) -> web.Response:
         """GET /cmd: параметр redirect → 302, иначе тело ответа = текст озвучки."""
         params = dict(request.query)
+        if request.remote:
+            # источник команды: Tasker-семантика pause/stop (music_off)
+            params["_peer"] = str(request.remote)
         # v1.0.6: refresh от Tasker несёт его текущий IP (request.remote) —
         # запоминаем: пинг 1821 уходит по свежему IP, конфиг tasker_ip — фолбэк
         if (params.get("action") or "").strip() == "get_refresh_json":
@@ -2754,6 +2757,14 @@ async def handle_phrase(ctx, params: dict) -> str:
         value = str(value).replace("+", " ").strip()
     volume = params.get("volume")  # пока не используется (зарезервировано как в java)
 
+    # v1.0.6 (28.12): источник команды — Tasker (learned/конфиг IP) или
+    # станции/пульт. Tasker-пауза/стоп = «выключи музыку» (music_off:
+    # выход из universal-группы + стоп, как УДЯ on=false).
+    peer = str(params.get("_peer") or "").strip()
+    tasker_peers = {_TASKER_LAST_IP.strip(),
+                    str(_tasker_settings(ctx).get("tasker_ip") or "").strip()} - {""}
+    tasker_hit = bool(peer) and peer in tasker_peers
+
     # поиск/избранное/радио — MA-комната обязательна
     if action.startswith("spotify_") or action in (
         "favorite_name", "radio_station", "find_artist", "find_file",
@@ -2762,7 +2773,7 @@ async def handle_phrase(ctx, params: dict) -> str:
 
     # базовые команды плеера комнаты (порт CommandsWithPlayer) + кнопки BT-пульта
     if action in (
-        "toggle_music", "play", "pause", "next", "prev", "volume",
+        "toggle_music", "play", "pause", "next", "prev", "volume", "stop",
         "whats_playing", "whats_playing_text", "title",
         "switch_room", "switch_here",
         "play_pause", "volume_up", "volume_dn",
@@ -2771,7 +2782,7 @@ async def handle_phrase(ctx, params: dict) -> str:
         "repeat_on", "repeat_off", "shuffle_on", "shuffle_off",
         "queue_debug",
     ):
-        return await _room_command(ctx, action, room, value)
+        return await _room_command(ctx, action, room, value, tasker=tasker_hit)
 
     # jump_track (Tasker): переход на позицию плейлиста. index = номер строки
     # из get_playlist («3. …» — 1-базный); MA play_index — 0-базный.
@@ -2925,9 +2936,12 @@ def _remote_volume_step(ctx) -> int:
     return remote_volume_step(raw)
 
 
-async def _room_command(ctx, action: str, room: str | None, value: str | None) -> str:
+async def _room_command(ctx, action: str, room: str | None, value: str | None,
+                        tasker: bool = False) -> str:
     """Команды «в комнате» (в т.ч. кнопки BT-пульта): toggle/play_pause/play/pause,
-    next/prev/volume/volume_up/dn/channel(±)/whats_playing/switch."""
+    next/prev/volume/volume_up/dn/channel(±)/whats_playing/switch.
+    tasker=True — команда пришла из Tasker: пауза/стоп = «выключи музыку»
+    (music_off: выход из universal-группы + стоп), как УДЯ on=false."""
     pid = ctx.resolve_player_id(room) if room else None
     if not pid and room:
         # имя/id плеера MA напрямую (кейс владельца 17.12: HA-дашборд «Музыка»
@@ -2970,6 +2984,11 @@ async def _room_command(ctx, action: str, room: str | None, value: str | None) -
         # play_pause — кнопка пульта: тот же toggle по текущему состоянию
         st = ma_api.player_state(mass, pid)
         if st["playback"] == "playing":
+            if tasker:
+                # Tasker: пауза = «выключи музыку» (выход из группы + стоп,
+                # как УДЯ on=false) — кейс владельца 28.12
+                return ("MA: выключаю" if await ma_api.music_off(mass, pid)
+                        else "ERROR ma music_off")
             return "MA: пауза" if await ma_api.pause(mass, pid) else "ERROR ma pause"
         # включение плеера: пресет «Время-Громкость» + правила «включи музыку»
         # v3 (Universal Group Player: подключение к играющим / своя очередь /
@@ -2993,7 +3012,16 @@ async def _room_command(ctx, action: str, room: str | None, value: str | None) -
             ctx=ctx,
         ) else "ERROR ma play"
     if action == "pause":
+        if tasker:
+            # Tasker-пауза = «выключи музыку» (music_off), кейс 28.12
+            return ("MA: выключаю" if await ma_api.music_off(mass, pid)
+                    else "ERROR ma music_off")
         return "MA: пауза" if await ma_api.pause(mass, pid) else "ERROR ma pause"
+    if action == "stop":
+        if tasker:
+            return ("MA: выключаю" if await ma_api.music_off(mass, pid)
+                    else "ERROR ma music_off")
+        return "MA: стоп" if await ma_api.stop(mass, pid) else "ERROR ma stop"
     if action == "next":
         return "ma next OK" if await ma_api.next_track(mass, pid) else "ERROR ma next"
     if action == "prev":
