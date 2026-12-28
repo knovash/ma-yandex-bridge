@@ -2965,7 +2965,8 @@ async def _room_command(ctx, action: str, room: str | None, value: str | None) -
         ok = await ma_api.volume_set(mass, pid, level)
         if not ok:
             _REMOTE_LAST_VOL.pop(pid, None)
-        return f"MA: громкость {level}" if ok else "ERROR ma volume_set"
+        # Tasker (27.12): на изменение громкости — только цифра реальной громкости
+        return str(level) if ok else "ERROR ma volume_set"
     if action in ("volume_up", "volume_dn"):
         # кнопки пульта Vol+/Vol−: шаг громкости — глобальная настройка
         # /btremote (CONF_REMOTE_VOLUME_STEP, дефолт 3) с клампом 0..100;
@@ -2983,7 +2984,8 @@ async def _room_command(ctx, action: str, room: str | None, value: str | None) -
         ok = await ma_api.volume_set(mass, pid, level)
         if not ok:
             _REMOTE_LAST_VOL.pop(pid, None)
-        return f"MA: громкость {cur}→{level}" if ok else "ERROR ma volume_set"
+        # Tasker (27.12): на изменение громкости — только цифра реальной громкости
+        return str(level) if ok else "ERROR ma volume_set"
     if action == "channel":
         # кнопки 1..9 пульта: абсолютный канал → N-я запись источника
         # (тот же путь, что голосовое «канал N» УДЯ — ctx.do_command)
@@ -3283,7 +3285,9 @@ async def _tasker_notify_bg(ctx, params: dict) -> None:
 TASKER_NOTIFY_ACTIONS = frozenset({
     "next", "prev", "play", "play_pause", "toggle_music", "turn_on_music", "stop",
     "pause",
-    "volume", "volume_up", "volume_dn", "channel", "next_channel", "prev_channel",
+    # volume/volume_up/volume_dn — ИСКЛЮЧЕНИЕ (27.12): на изменение громкости
+    # рефреш не шлём, /cmd отвечает только цифрой реальной громкости
+    "channel", "next_channel", "prev_channel",
     "switch_here", "switch_room",
     "repeat_on", "repeat_off", "shuffle_on", "shuffle_off",
     "spotify_artist", "spotify_album", "spotify_track", "spotify_playlist",

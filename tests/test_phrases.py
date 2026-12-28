@@ -1058,13 +1058,17 @@ def test_tasker_refresh_excludes_group_players() -> None:
 def test_tasker_notify_actions_contract() -> None:
     """play/pause/toggle_music шлют рефреш-пинг на Tasker (:1821) после успеха;
     геттеры (get_*/volume_get) — НЕТ (уведомление на get_* = бесконечный цикл).
-    Кейс 27.12: pause отсутствовал в списке — Tasker не узнавал о паузе."""
+    Кейс 27.12: pause отсутствовал в списке — Tasker не узнавал о паузе.
+    volume/volume_up/volume_dn — исключение: изменение громкости БЕЗ рефреша."""
     for action in ("play", "pause", "play_pause", "toggle_music", "next", "prev",
-                   "stop", "volume_up", "volume_dn", "switch_here", "switch_room"):
+                   "stop", "switch_here", "switch_room"):
         assert action in phrases.TASKER_NOTIFY_ACTIONS, f"{action} без нотификации"
     for getter in ("volume_get", "get_refresh_json", "get_playlist",
                    "whats_playing", "queue_debug"):
         assert getter not in phrases.TASKER_NOTIFY_ACTIONS, f"{getter} зациклит Tasker"
+    for vol in ("volume", "volume_up", "volume_dn"):
+        assert vol not in phrases.TASKER_NOTIFY_ACTIONS, \
+            f"{vol} — исключение рефреша (27.12: только цифра в ответе)"
 
 
 def test_tasker_notify_sends_full_refresh_json() -> None:
@@ -1238,6 +1242,52 @@ def test_cmd_source_recognizes_learned_ip() -> None:
         assert srv._cmd_source("toggle_music", "192.168.1.131") == "other"
     finally:
         phrases._TASKER_LAST_IP = ""
+
+
+def test_volume_up_returns_bare_digit_and_no_refresh() -> None:
+    """Tasker volume_up: в ответе ТОЛЬКО цифра реальной громкости (кейс 27.12),
+    рефреш в Tasker при изменении громкости не отправляется."""
+    mass = _FakeMass([_FakePlayer("pvol_up", "HomePod3", playback="playing", volume=29)])
+    ctx = _ctx(mass)
+    step = phrases._remote_volume_step(ctx)
+    phrases._REMOTE_LAST_VOL.clear()
+    captured: dict = {}
+
+    async def fake_post(url, payload, timeout=5.0):
+        captured["url"] = url
+
+    orig = phrases._http_post_json
+    phrases._http_post_json = fake_post
+    try:
+        text = asyncio.run(handle_phrase(_ctx(mass), {
+            "action": "volume_up", "player": "HomePod3",
+        }))
+    finally:
+        phrases._http_post_json = orig
+    assert text == str(min(100, max(0, 29 + step))), \
+        f"только цифра реальной громкости: {text!r}"
+    assert "url" not in captured, "изменение громкости — без рефреша"
+
+
+def test_volume_dn_returns_bare_digit() -> None:
+    mass = _FakeMass([_FakePlayer("pvol_dn", "HomePod3", playback="playing", volume=5)])
+    ctx = _ctx(mass)
+    step = phrases._remote_volume_step(ctx)
+    phrases._REMOTE_LAST_VOL.clear()
+    text = asyncio.run(handle_phrase(_ctx(mass), {
+        "action": "volume_dn", "player": "HomePod3",
+    }))
+    assert text == str(max(0, min(100, 5 - step))), f"только цифра: {text!r}"
+
+
+def test_volume_set_returns_bare_digit() -> None:
+    mass = _FakeMass([_FakePlayer("pvol_set", "HomePod3", playback="playing", volume=10)])
+    ctx = _ctx(mass)
+    phrases._REMOTE_LAST_VOL.clear()
+    text = asyncio.run(handle_phrase(_ctx(mass), {
+        "action": "volume", "room": "Душ", "value": "32",
+    }))
+    assert text == "32", f"только цифра: {text!r}"
 
 
 if __name__ == "__main__":
