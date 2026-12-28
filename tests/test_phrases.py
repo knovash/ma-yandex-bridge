@@ -1308,6 +1308,29 @@ def test_tasker_refresh_players_format_room_name_volume_title() -> None:
     assert '"PLAYERS_STOP": "Гараж - HomePod3 - 4 - "' in text, text[:300]
 
 
+def test_tasker_refresh_syncs_true_for_group_playing() -> None:
+    """SYNCS: true для плееров, играющих в составе universal-группы
+    (не только sync-слейвы) — кейс 27.12."""
+    mass = _FakeMass([
+        _FakePlayer("p1", "HomePod2", playback="playing"),
+        _FakePlayer("p2", "HomePod3", playback="playing"),
+        _FakePlayer("p3", "Гараж-спикер", playback="idle"),
+    ])
+
+    ma_api_mod = phrases.ma_api
+    orig_ugp = ma_api_mod.universal_group_playing_for
+    ma_api_mod.universal_group_playing_for = (
+        lambda m, pid: pid in ("p1", "p2")  # p1/p2 играют в universal-группе
+    )
+    try:
+        text = asyncio.run(handle_phrase(_ctx(mass), {
+            "action": "get_refresh_json", "player": "HomePod2",
+        }))
+    finally:
+        ma_api_mod.universal_group_playing_for = orig_ugp
+    assert '"SYNCS": "true,true,false"' in text, text[:300]
+
+
 if __name__ == "__main__":
     tests = [v for k, v in sorted(globals().items()) if k.startswith("test_")]
     for t in tests:

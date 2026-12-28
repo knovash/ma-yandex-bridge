@@ -3879,6 +3879,13 @@ async def _tasker_refresh_data(ctx, params: dict) -> dict:
             seps_l.append("false")
             continue
         sync = bool(getattr(p, "synced_to", None))
+        if not sync:
+            # v1.0.6: «true» и для плееров, играющих в составе universal-группы
+            # (не только sync-слейвы) — кейс владельца 27.12
+            try:
+                sync = ma_api.universal_group_playing_for(ctx.mass, p.player_id)
+            except Exception:  # noqa: BLE001 — детект группы не ломает refresh
+                pass
         if add_pname and icon in rooms and p is not None:
             names_l.append(f"{icon} - {p.name}")  # «Гостиная - HomePod»
         else:
