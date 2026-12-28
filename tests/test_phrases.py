@@ -1050,7 +1050,7 @@ def test_tasker_refresh_excludes_group_players() -> None:
     text = asyncio.run(handle_phrase(_ctx(mass), {
         "action": "get_refresh_json", "player": "HomePod2",
     }))
-    assert '"PLAYERS_PLAY": "Душ - HomePod2 - 10 - ,Гараж - HomePod3 - 10 - "' in text, text[:260]
+    assert '"PLAYERS_PLAY": "Душ - 10 - ,Гараж - 10 - "' in text, text[:260]
     assert "group5052" not in text, "группа просочилась в refresh"
     assert "group5052" not in text.split("ROOMSPLAYERS")[1][:200]
 
@@ -1381,9 +1381,8 @@ def test_tasker_refresh_players_format_room_name_volume_title() -> None:
     ctx = _ctx(mass)
     ctx._tasker_raw = {"tasker_playlist_crop": "100"}  # длинный заголовок целиком
     text = asyncio.run(handle_phrase(ctx, {"action": "get_refresh_json", "player": "HomePod2"}))
-    assert '"PLAYERS_PLAY": "Душ - HomePod2 - 23 - Personal Jesus — Depeche Mode"' in text, \
-        text[:300]
-    assert '"PLAYERS_STOP": "Гараж - HomePod3 - 4 - "' in text, text[:300]
+    assert '"PLAYERS_PLAY": "Душ - 23 - Personal Jesus — Depeche Mode"' in text, text[:300]
+    assert '"PLAYERS_STOP": "Гараж - 4 - "' in text, text[:300]
 
 
 def test_tasker_refresh_syncs_true_for_group_playing() -> None:
@@ -1409,9 +1408,9 @@ def test_tasker_refresh_syncs_true_for_group_playing() -> None:
     assert '"SYNCS": "true,true,false"' in text, text[:300]
 
 
-def test_tasker_refresh_players_list_cropped_to_50() -> None:
+def test_tasker_refresh_players_list_cropped_by_setting() -> None:
     """PLAYERS_PLAY/STOP: строки обрезаются до tasker_playlist_crop
-    (дефолт 50) — заголовок длиннее порога режется (кейс 28.12)."""
+    (здесь 30) — заголовок длиннее порога режется (кейс 28.12)."""
     mass = _FakeMass([
         _FakePlayer("p1", "HomePod2", playback="playing", volume=23),
         _FakePlayer("p2", "HomePod3", playback="idle", volume=4),
@@ -1419,10 +1418,12 @@ def test_tasker_refresh_players_list_cropped_to_50() -> None:
     from types import SimpleNamespace
     mass.player_queues.by_id["p1"] = SimpleNamespace(
         current_item=_FakeQueueItem("Personal Jesus", "Depeche Mode"))
-    text = asyncio.run(handle_phrase(_ctx(mass), {
+    ctx = _ctx(mass)
+    ctx._tasker_raw = {"tasker_playlist_crop": "30"}
+    text = asyncio.run(handle_phrase(ctx, {
         "action": "get_refresh_json", "player": "HomePod2",
     }))
-    expected = "Душ - HomePod2 - 23 - Personal Jesus — Depeche Mode"[:50]
+    expected = "Душ - 23 - Personal Jesus — Depeche Mode"[:30]
     assert f'"PLAYERS_PLAY": "{expected}"' in text, text[:300]
 
 

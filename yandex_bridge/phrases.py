@@ -3975,14 +3975,18 @@ async def _tasker_refresh_data(ctx, params: dict) -> dict:
         syncs_l.append("true" if sync else "false")
         seps_l.append("false")
 
-    # v1.0.6 (27.12): формат элементов PLAYERS_PLAY/STOP по владельцу —
-    # «Комната - Плеер - Громкость - Что играет (радио/исполнитель/трек)»;
-    # строка обрезается до tasker_playlist_crop (50 по умолчанию)
+    # v1.0.6 (27.12): формат элементов PLAYERS_PLAY/STOP по владельцу;
+    # строка обрезается до tasker_playlist_crop (50 по умолчанию);
+    # tasker_add_player_name выкл → имя плеера не добавляем (только комната)
     def _player_entry(p) -> str:
         room = next((r for r, p2 in rooms.items() if p2 == p.player_id), "")
         vol = str(int(getattr(p, "volume_level", 0) or 0))
         title = str(_current_track_title(ctx, p.player_id) or "").strip()
-        return " - ".join((room or p.name, p.name, vol, title))[:crop]
+        if add_pname:
+            # «Комната - Плеер - Громкость - Что играет»
+            return " - ".join((room or p.name, p.name, vol, title))[:crop]
+        # «Комната - Громкость - Что играет» (имя плеера не добавляем)
+        return " - ".join((room or p.name, vol, title))[:crop]
 
     playing = [_player_entry(p) for p in players if _mode_str(p) == "play"]
     stopped = [_player_entry(p) for p in players if _mode_str(p) != "play"]
