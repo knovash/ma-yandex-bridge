@@ -3905,6 +3905,8 @@ async def _tasker_refresh_data(ctx, params: dict) -> dict:
     # v1.0.6: группы MA — не для Tasker-виджетов (кейс 27.12: в PLAYERS_PLAY
     # светилось «group5052»): лидеры с group_members и авто-имена groupNNNN.
     players = [p for p in players if not _is_group_player(p)]
+    # 28.12: PLAYERS_PLAY/STOP обрезаются до tasker_playlist_crop (50 по умолчанию)
+    crop = _tasker_playlist_crop(ctx)
     by_id = {p.player_id: p for p in players}
     add_pname = (_tasker_settings(ctx).get("tasker_add_player_name", "false")
                  .strip().lower() == "true")
@@ -3945,12 +3947,13 @@ async def _tasker_refresh_data(ctx, params: dict) -> dict:
         seps_l.append("false")
 
     # v1.0.6 (27.12): формат элементов PLAYERS_PLAY/STOP по владельцу —
-    # «Комната - Плеер - Громкость - Что играет (радио/исполнитель/трек)»
+    # «Комната - Плеер - Громкость - Что играет (радио/исполнитель/трек)»;
+    # строка обрезается до tasker_playlist_crop (50 по умолчанию)
     def _player_entry(p) -> str:
         room = next((r for r, p2 in rooms.items() if p2 == p.player_id), "")
         vol = str(int(getattr(p, "volume_level", 0) or 0))
         title = str(_current_track_title(ctx, p.player_id) or "").strip()
-        return " - ".join((room or p.name, p.name, vol, title))
+        return " - ".join((room or p.name, p.name, vol, title))[:crop]
 
     playing = [_player_entry(p) for p in players if _mode_str(p) == "play"]
     stopped = [_player_entry(p) for p in players if _mode_str(p) != "play"]

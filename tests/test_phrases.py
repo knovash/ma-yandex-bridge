@@ -1351,9 +1351,9 @@ def test_tasker_refresh_players_format_room_name_volume_title() -> None:
     from types import SimpleNamespace
     mass.player_queues.by_id["p1"] = SimpleNamespace(
         current_item=_FakeQueueItem("Personal Jesus", "Depeche Mode"))
-    text = asyncio.run(handle_phrase(_ctx(mass), {
-        "action": "get_refresh_json", "player": "HomePod2",
-    }))
+    ctx = _ctx(mass)
+    ctx._tasker_raw = {"tasker_playlist_crop": "100"}  # длинный заголовок целиком
+    text = asyncio.run(handle_phrase(ctx, {"action": "get_refresh_json", "player": "HomePod2"}))
     assert '"PLAYERS_PLAY": "Душ - HomePod2 - 23 - Personal Jesus — Depeche Mode"' in text, \
         text[:300]
     assert '"PLAYERS_STOP": "Гараж - HomePod3 - 4 - "' in text, text[:300]
@@ -1380,6 +1380,36 @@ def test_tasker_refresh_syncs_true_for_group_playing() -> None:
     finally:
         ma_api_mod.universal_group_playing_for = orig_ugp
     assert '"SYNCS": "true,true,false"' in text, text[:300]
+
+
+def test_tasker_refresh_players_list_cropped_to_50() -> None:
+    """PLAYERS_PLAY/STOP: строки обрезаются до tasker_playlist_crop
+    (дефолт 50) — заголовок длиннее порога режется (кейс 28.12)."""
+    mass = _FakeMass([
+        _FakePlayer("p1", "HomePod2", playback="playing", volume=23),
+        _FakePlayer("p2", "HomePod3", playback="idle", volume=4),
+    ])
+    from types import SimpleNamespace
+    mass.player_queues.by_id["p1"] = SimpleNamespace(
+        current_item=_FakeQueueItem("Personal Jesus", "Depeche Mode"))
+    text = asyncio.run(handle_phrase(_ctx(mass), {
+        "action": "get_refresh_json", "player": "HomePod2",
+    }))
+    expected = "Душ - HomePod2 - 23 - Personal Jesus — Depeche Mode"[:50]
+    assert f'"PLAYERS_PLAY": "{expected}"' in text, text[:300]
+
+
+def test_tasker_add_player_name_icon_format() -> None:
+    """tasker_add_player_name=вкл: ROOMSPLAYERS — «Комната - Плеер»
+    («Гостиная - HomePod», кейс 28.12 — проверка работы тогла)."""
+    mass = _FakeMass([
+        _FakePlayer("p1", "HomePod2", playback="playing"),
+        _FakePlayer("p2", "HomePod3", playback="idle"),
+    ])
+    ctx = _ctx(mass)
+    ctx._tasker_raw = {"tasker_add_player_name": "true"}
+    text = asyncio.run(handle_phrase(ctx, {"action": "get_refresh_json", "player": "HomePod2"}))
+    assert '"ROOMSPLAYERS": "Душ - HomePod2,Гараж - HomePod3"' in text, text[:300]
 
 
 if __name__ == "__main__":
