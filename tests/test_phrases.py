@@ -67,6 +67,8 @@ class _FakePlayers:
         self.volume_calls: list[tuple[str, int]] = []
         self.ungroup_calls: list[str] = []
         self.index_calls: list[tuple[str, int]] = []
+        self.remove_group_calls: list[str] = []
+        self.index_calls: list[tuple[str, int]] = []
 
     def all_players(self) -> list[_FakePlayer]:
         return list(self._players.values())
@@ -100,6 +102,12 @@ class _FakePlayers:
 
     async def play_index(self, pid: str, index: int) -> None:
         self.index_calls.append((pid, index))
+
+    async def remove_group_player(self, pid: str) -> None:
+        self.remove_group_calls.append(pid)
+
+    async def remove_group_player(self, pid: str) -> None:
+        self.remove_group_calls.append(pid)
 
 
 class _FakeArtist:
@@ -1528,6 +1536,49 @@ def test_stop_from_tasker_uses_music_off() -> None:
         phrases._TASKER_LAST_IP = ""
     assert text == "MA: выключаю"
     assert mass.players.stop_calls == ["p1"]
+
+
+def test_music_off_last_member_transfer_with_autoplay() -> None:
+    """music_off при одном оставшемся члене группы: очередь переносится
+    С автозапуском (auto_play=play) — HomePod1 продолжает играть после
+    удаления группы (кейс 28.12 06:54: HomePod1 замолкал)."""
+    import types
+
+    grp = types.SimpleNamespace(
+        player_id="grp1", name="group6265",
+        group_members=["p1", "p2"], available=True,
+    )
+    mass = _FakeMass([
+        _FakePlayer("p1", "Душ", playback="playing"),
+        _FakePlayer("p2", "Гараж", playback="playing"),
+    ])
+    ctx = _ctx(mass)
+    orig_find = ma_api.find_universal_group_with
+    orig_iep = ma_api._is_effectively_playing
+    orig_stop = ma_api.stop
+    stops: list = []
+
+    async def fake_stop(m, pid):
+        stops.append(pid)
+        return True
+
+    ma_api.find_universal_group_with = lambda m, pid: grp
+    ma_api._is_effectively_playing = lambda m, pid: True
+    ma_api.stop = fake_stop
+    try:
+        text = asyncio.run(handle_phrase(ctx, {
+            "action": "pause", "room": "Душ", "_peer": "10.9.8.7",
+        }))
+    finally:
+        ma_api.find_universal_group_with = orig_find
+        ma_api._is_effectively_playing = orig_iep
+        ma_api.stop = orig_stop
+    assert text == "MA: выключаю"
+    assert mass.player_queues.transfers == [("grp1", "p2", "play")], \
+        "перенос очереди С автозапуском"
+    assert mass.players.remove_group_calls == ["grp1"], "группа удалена"
+    assert stops == ["p1"], "Душ остановлен"
+    assert mass.players.pause_calls == [], "не простая пауза"
 
 
 if __name__ == "__main__":

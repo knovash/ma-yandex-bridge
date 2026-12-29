@@ -865,14 +865,25 @@ async def music_off(mass: MusicAssistant, player_id: str, provider=None) -> bool
                 else:
                     # остался один член: вернуть ему очередь группы (продолжит
                     # играть СВОИМ плеером — удаление группы иначе заглушило бы
-                    # его) и удалить группу
+                    # его) и удалить группу.
+                    # v1.0.6 (28.12): transfer с auto_play=None оставлял очередь
+                    # на паузе — HomePod1 замолкал после выхода Душ из группы
+                    # (кейс 28.12 06:54). Теперь перенос с автозапуском PLAY.
                     if _is_effectively_playing(mass, grp_pid):
                         try:
+                            try:
+                                from music_assistant_models.enums import (
+                                    QueueOption,
+                                )
+
+                                auto_play = QueueOption.PLAY
+                            except ImportError:  # standalone (тесты)
+                                auto_play = "play"
                             await mass.player_queues.transfer_queue(
-                                grp_pid, rest[0], None
+                                grp_pid, rest[0], auto_play
                             )
                             _ma_j(
-                                f"transfer_queue {grp_pid} → {rest[0]} (очередь группы последнему)",
+                                f"transfer_queue {grp_pid} → {rest[0]} (очередь группы последнему, автозапуск)",
                                 endpoint="player_queues/transfer_queue",
                                 payload={"source_queue_id": grp_pid, "target_queue_id": rest[0]},
                             )
