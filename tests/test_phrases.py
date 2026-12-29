@@ -1581,6 +1581,43 @@ def test_music_off_last_member_transfer_with_autoplay() -> None:
     assert mass.players.pause_calls == [], "не простая пауза"
 
 
+def test_voice_action_routes_to_skill_handler() -> None:
+    """/cmd voice: маршрутизация в alice_handler.process_command с явной
+    комнатой (player=/room= из запроса Tasker) — та же логика, что навык."""
+    mass = _FakeMass([_FakePlayer("p1", "HomePod3", playback="paused")])
+    ctx = _ctx(mass)
+    calls: list = []
+
+    async def fake_process(ctx2, alice_id, command, room_override=None):
+        calls.append((alice_id, command, room_override))
+        return "включаю"
+
+    orig = phrases.alice_handler.process_command
+    phrases.alice_handler.process_command = fake_process
+    try:
+        text = asyncio.run(handle_phrase(ctx, {
+            "action": "voice", "player": "Спальня",
+            "value": "включи kraftwerk",
+        }))
+    finally:
+        phrases.alice_handler.process_command = orig
+    assert text == "включаю"
+    assert calls == [(None, "включи kraftwerk", "Спальня")], calls
+
+
+def test_voice_vkliuchi_muzyka_end_to_end() -> None:
+    """voice «включи музыку»: сквозной прогон — do_command(on=True) →
+    music_on v3 → play на плеере комнаты."""
+    mass = _FakeMass([_FakePlayer("p1", "HomePod3", playback="paused")])
+    ctx = _ctx(mass)
+    text = asyncio.run(handle_phrase(ctx, {
+        "action": "voice", "player": "Душ", "value": "включи музыку",
+    }))
+    assert text == "включаю"
+    assert mass.players.play_calls == ["p1"]
+    assert mass.players.pause_calls == []
+
+
 if __name__ == "__main__":
     tests = [v for k, v in sorted(globals().items()) if k.startswith("test_")]
     for t in tests:

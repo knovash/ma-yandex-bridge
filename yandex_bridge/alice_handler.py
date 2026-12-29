@@ -260,8 +260,11 @@ def _voice(text: str | None) -> str:
 # --- команды (порт HandleVoiceAlice.processCommand) --------------------------
 
 
-async def process_command(ctx, alice_id: str | None, command: str | None) -> str:
-    """Выполнить команду навыка, вернуть ТЕКСТ для Алисы (как в sa_client)."""
+async def process_command(ctx, alice_id: str | None, command: str | None,
+                          room_override: str | None = None) -> str:
+    """Выполнить команду навыка, вернуть ТЕКСТ для Алисы (как в sa_client).
+    room_override — явная комната для /cmd voice (Tasker шлёт player=/room=
+    в запросе); без неё комната берётся из привязки alice_id."""
     if command is None:
         # поля command нет вообще (мусорное тело) — java: command == null
         return "я не поняла команду"
@@ -313,7 +316,8 @@ async def process_command(ctx, alice_id: str | None, command: str | None) -> str
         return "колонка в комнате еще не выбрана"
 
     # --- дальше нужна привязанная комната ---
-    room = _load_alice_rooms(ctx).get(str(alice_id or ""))
+    # v1.0.6: room_override (для /cmd voice от Tasker) перекрывает привязку
+    room = room_override or _load_alice_rooms(ctx).get(str(alice_id or ""))
     if room is None:
         return "скажите навыку: это комната и название комнаты"
 

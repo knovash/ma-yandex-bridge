@@ -65,6 +65,7 @@ try:
     from . import dialogs_share
     from . import requests_log
     from . import device_ids as device_ids_mod
+    from . import alice_handler
     from .config import (
         BUTTONS_ALL,
         BUTTONS_DEFAULT,
@@ -107,6 +108,7 @@ except ImportError:  # standalone-загрузка модуля по файлу 
     import alice_say  # type: ignore[no-redef]
     import dialogs_share  # type: ignore[no-redef]
     import requests_log  # type: ignore[no-redef]
+    import alice_handler  # type: ignore[no-redef]
     import device_ids as device_ids_mod  # type: ignore[no-redef]
     from config import (  # type: ignore[no-redef]
         BUTTONS_ALL,
@@ -2805,6 +2807,13 @@ async def handle_phrase(ctx, params: dict) -> str:
             return f"MA: перешёл на позицию {pos}"
         except Exception as exc:  # noqa: BLE001 — ошибка очереди в ответ
             return f"ERROR jump_track: {exc}"
+
+    # voice (Tasker): команды навыка «раз два» («включи kraftwerk», «что
+    # играет», «дальше»…) — та же логика process_command, комната/плеер
+    # приходит явно (player=/room= из запроса Tasker).
+    if action == "voice":
+        return await alice_handler.process_command(
+            ctx, None, value or "", room_override=room)
 
     # ma_* команды (порт MaCommands.java): player по имени/id, room как fallback
     if action == "ma_players":
