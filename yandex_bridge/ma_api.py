@@ -866,32 +866,35 @@ async def music_off(mass: MusicAssistant, player_id: str, provider=None) -> bool
                     # остался один член: вернуть ему очередь группы (продолжит
                     # играть СВОИМ плеером — удаление группы иначе заглушило бы
                     # его) и удалить группу.
-                    # v1.0.6 (28.12): transfer с auto_play=None оставлял очередь
-                    # на паузе — HomePod1 замолкал после выхода Душ из группы
-                    # (кейс 28.12 06:54). Теперь перенос с автозапуском PLAY.
-                    if _is_effectively_playing(mass, grp_pid):
-                        try:
-                            try:
-                                from music_assistant_models.enums import (
-                                    QueueOption,
-                                )
-
-                                auto_play = QueueOption.PLAY
-                            except ImportError:  # standalone (тесты)
-                                auto_play = "play"
-                            await mass.player_queues.transfer_queue(
-                                grp_pid, rest[0], auto_play
-                            )
-                            _ma_j(
-                                f"transfer_queue {grp_pid} → {rest[0]} (очередь группы последнему, автозапуск)",
-                                endpoint="player_queues/transfer_queue",
-                                payload={"source_queue_id": grp_pid, "target_queue_id": rest[0]},
-                            )
-                        except Exception as exc:  # noqa: BLE001 — не блокируем выход
-                            LOGGER.warning(
-                                "music_off: перенос очереди группы на %s не удался: %s",
-                                rest[0], exc,
-                            )
+                    # v1.0.6 (28.12): перенос ВСЕГДА, когда в очереди группы
+                    # есть контент: MA сообщает состояние universal-группы
+                    # нестабильно — _is_effectively_playing вернул False для
+                    # ИГРАЮЩЕЙ группы (кейсы 22:14 и 06:54: transfer был
+                    # пропущен → HomePod1 замолкал при dissolve). Автозапуск
+                    # переноса — по фактическому режиму группы: играла →
+                    # play, была на паузе → очередь уходит на паузе (плеер
+                    # не стартует без команды владельца).
+                    grp_mode = ""
+                    try:
+                        grp_mode = player_state(mass, grp_pid).get("playback") or ""
+                    except Exception:  # noqa: BLE001 — нет состояния → не играем
+                        pass
+                    auto_play = "play" if grp_mode == "playing" else None
+                    try:
+                        await mass.player_queues.transfer_queue(
+                            grp_pid, rest[0], auto_play
+                        )
+                        _ma_j(
+                            f"transfer_queue {grp_pid} → {rest[0]} "
+                            f"(очередь группы последнему, автозапуск={auto_play})",
+                            endpoint="player_queues/transfer_queue",
+                            payload={"source_queue_id": grp_pid, "target_queue_id": rest[0]},
+                        )
+                    except Exception as exc:  # noqa: BLE001 — не блокируем выход
+                        LOGGER.warning(
+                            "music_off: перенос очереди группы на %s не удался: %s",
+                            rest[0], exc,
+                        )
                     await mass.players.remove_group_player(grp_pid)
                     _ma_j(
                         f"remove_group {grp_pid} (после выхода {player_id})",

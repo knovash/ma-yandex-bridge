@@ -1547,10 +1547,12 @@ def test_music_off_last_member_transfer_with_autoplay() -> None:
     grp = types.SimpleNamespace(
         player_id="grp1", name="group6265",
         group_members=["p1", "p2"], available=True,
+        playback_state=_State("playing"),
     )
     mass = _FakeMass([
         _FakePlayer("p1", "Душ", playback="playing"),
         _FakePlayer("p2", "Гараж", playback="playing"),
+        _FakePlayer("grp1", "group6265", playback="playing"),
     ])
     ctx = _ctx(mass)
     orig_find = ma_api.find_universal_group_with
@@ -1616,6 +1618,38 @@ def test_voice_vkliuchi_muzyka_end_to_end() -> None:
     assert text == "включаю"
     assert mass.players.play_calls == ["p1"]
     assert mass.players.pause_calls == []
+
+
+def test_music_off_paused_group_transfers_without_autoplay() -> None:
+    """Группа была на паузе: очередь переносится последнему члену БЕЗ
+    автозапуска (контент сохраняется, плеер не стартует сам)."""
+    import types
+
+    grp = types.SimpleNamespace(
+        player_id="grp9", name="group9999",
+        group_members=["p1", "p2"], available=True,
+        playback_state=_State("paused"),
+    )
+    mass = _FakeMass([
+        _FakePlayer("p1", "Душ", playback="paused"),
+        _FakePlayer("p2", "Гараж", playback="paused"),
+    ])
+    ctx = _ctx(mass)
+    orig_find = ma_api.find_universal_group_with
+    orig_iep = ma_api._is_effectively_playing
+    ma_api.find_universal_group_with = lambda m, pid: grp
+    ma_api._is_effectively_playing = lambda m, pid: False
+    try:
+        text = asyncio.run(handle_phrase(ctx, {
+            "action": "pause", "room": "Душ", "_peer": "10.9.8.7",
+        }))
+    finally:
+        ma_api.find_universal_group_with = orig_find
+        ma_api._is_effectively_playing = orig_iep
+    assert text == "MA: выключаю"
+    assert mass.player_queues.transfers == [("grp9", "p2", None)], \
+        "паузная группа переносится без автозапуска"
+    assert mass.players.remove_group_calls == ["grp9"]
 
 
 if __name__ == "__main__":
