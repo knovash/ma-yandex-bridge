@@ -152,6 +152,12 @@ sa_client (Java): `UUID.nameUUIDFromBytes(("музыка|" + uid + "|" + room).g
   аккаунта автора навыка);
 - **Tasker** (`/tasker`) — виджеты (IP:Port Tasker, GET /cmd get_refresh_json),
   колонка «Скрыть/Показать» у плеера;
+  - **Установка виджетов Tasker**: открыть на телефоне
+    [проект music_assistant на TaskerNet](https://taskernet.com/shares/?user=AS35m8l41V5ZEnau2L8l%2Feyup%2F3dACIp9knWIQaItDG9k2AY77ZyUTy5Vq2Zvd0TdHMDzA%3D%3D&id=Project%3Amusic_assistant)
+    → «Import», либо импортировать из репозитория файл
+    [`tasker/music_assistant.prj.xml`](tasker/music_assistant.prj.xml)
+    (Tasker → импорт проекта). После импорта один раз прогнать
+    «Settings default» и «Set IP LMS/SA» — заполнят адреса серверов.
 - **BT remote** (`/btremote`) — раскладка кнопок BT-пультов + поддерживаемые
   пульты + шаг громкости;
 - **root Ястанции** (`/stations`) — живой менеджер root-станций (см. ниже);
