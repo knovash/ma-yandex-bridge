@@ -881,6 +881,12 @@ async def music_off(mass: MusicAssistant, player_id: str, provider=None) -> bool
                         pass
                     auto_play = "play" if grp_mode == "playing" else None
                     try:
+                        # v1.0.6 (29.12): ПОРЯДОК — сначала СТОП группы: MA
+                        # отказывает в transfer_queue, пока источник играет
+                        # («DI is already playing on group…» — провайдер DI.FM
+                        # держит один поток, кейс 28.12 22:37); после стопа
+                        # источника перенос проходит и член продолжает играть.
+                        await mass.players.cmd_stop(grp_pid)
                         await mass.player_queues.transfer_queue(
                             grp_pid, rest[0], auto_play
                         )
