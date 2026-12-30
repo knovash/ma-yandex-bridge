@@ -563,7 +563,21 @@ class MassBridgeContext(BridgeContext):
                     )
                 return await ma_api.music_off(self.mass, player_id)
             if instance == "pause":
-                return await ma_api.play_pause(self.mass, player_id)
+                # v3 (30.12, правило владельца): кнопки pause/play — ТОЛЬКО
+                # через логику «включи/выключи музыку»: играет → music_off
+                # (выход из группы + стоп), не играет → music_on (пресет
+                # «Время-Громкость» + правила включения).
+                if ma_api.player_state(self.mass, player_id).get(
+                        "playback") == "playing":
+                    return await ma_api.music_off(self.mass, player_id)
+                if timevol_mod is not None:
+                    await timevol_mod.apply_for_player(self, player_id)
+                source = channel_source(getattr(self.provider, "channel_source", None))
+                order_by = radio_order_key(getattr(self.provider, "radio_order", None))
+                return await ma_api.music_on(
+                    self.mass, player_id, source=source, order_by=order_by,
+                    provider=self.provider, ctx=self,
+                )
         except Exception as exc:  # noqa: BLE001
             LOGGER.warning("do_command(%s, %s=%s) failed: %s", room, instance, value, exc)
             return False

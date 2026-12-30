@@ -2993,21 +2993,14 @@ async def _room_command(ctx, action: str, room: str | None, value: str | None,
         # play_pause — кнопка пульта: тот же toggle по текущему состоянию
         st = ma_api.player_state(mass, pid)
         if st["playback"] == "playing":
-            if tasker:
-                # Tasker: пауза = «выключи музыку» (выход из группы + стоп,
-                # как УДЯ on=false) — кейс владельца 28.12
-                return ("MA: выключаю" if await ma_api.music_off(mass, pid)
-                        else "ERROR ma music_off")
-            # v3 (30.12): ⏯ пульта на плеере В universal-группе — участник
-            # ВЫХОДИТ по УДЯ-семантике (music_off: перенос очереди группы
-            # оставшимся + удаление группы + стоп вышедшего), иначе MA
-            # паузит ВСЮ группу и молчат все (кейс 30.12 07:18: Улица+
-            # Гостиная играли, ⏯ на Улице → групповая пауза → Гостиная
-            # замолчала; владелец ждал её продолжения).
-            if ma_api.find_universal_group_with(mass, pid) is not None:
-                return ("MA: выключаю" if await ma_api.music_off(mass, pid)
-                        else "ERROR ma music_off")
-            return "MA: пауза" if await ma_api.pause(mass, pid) else "ERROR ma pause"
+            # v3 (30.12, правило владельца): кнопки pause/play — ТОЛЬКО через
+            # логику «выключи музыку», прямых pause плеера не юзаем. Прямая
+            # пауза участника universal-группы = пауза ВСЕЙ группы (кейс
+            # 30.12 07:18: Улица+Гостиная играли, ⏯ на Улице — обе молчали).
+            # music_off: выход из группы (очередь переносится оставшимся
+            # с автозапуском, группа удаляется) + стоп; одиночка — стоп.
+            return ("MA: выключаю" if await ma_api.music_off(mass, pid)
+                    else "ERROR ma music_off")
         # включение плеера: пресет «Время-Громкость» + правила «включи музыку»
         # v3 (Universal Group Player: подключение к играющим / своя очередь /
         # первое из избранного)
@@ -3030,16 +3023,14 @@ async def _room_command(ctx, action: str, room: str | None, value: str | None,
             ctx=ctx,
         ) else "ERROR ma play"
     if action == "pause":
-        if tasker:
-            # Tasker-пауза = «выключи музыку» (music_off), кейс 28.12
-            return ("MA: выключаю" if await ma_api.music_off(mass, pid)
-                    else "ERROR ma music_off")
-        return "MA: пауза" if await ma_api.pause(mass, pid) else "ERROR ma pause"
+        # v3 (30.12): пауза = «выключи музыку» для любого источника
+        # (Tasker/УДЯ/пульт/HTTP) — прямых pause плеера не юзаем
+        return ("MA: выключаю" if await ma_api.music_off(mass, pid)
+                else "ERROR ma music_off")
     if action == "stop":
-        if tasker:
-            return ("MA: выключаю" if await ma_api.music_off(mass, pid)
-                    else "ERROR ma music_off")
-        return "MA: стоп" if await ma_api.stop(mass, pid) else "ERROR ma stop"
+        # v3 (30.12): стоп = та же логика «выключи музыку» (turn off music)
+        return ("MA: выключаю" if await ma_api.music_off(mass, pid)
+                else "ERROR ma music_off")
     if action == "next":
         return "ma next OK" if await ma_api.next_track(mass, pid) else "ERROR ma next"
     if action == "prev":
@@ -3201,7 +3192,21 @@ async def _ma_simple_text(ctx, action: str, ref: str | None) -> str:
     if pid is None:
         return f"ERROR: плеер не найден (player={ref})\n{_players_text(ctx)}"
     if action == "ma_play_pause":
-        ok = await ma_api.play_pause(ctx.mass, pid)
+        # v3 (30.12): play_pause кнопки — только через логику
+        # «включи/выключи музыку» (правило владельца)
+        st = ma_api.player_state(ctx.mass, pid)
+        if st.get("playback") == "playing":
+            ok = await ma_api.music_off(ctx.mass, pid)
+        else:
+            if timevol_mod is not None:
+                await timevol_mod.apply_for_player(ctx, pid)
+            ok = await ma_api.music_on(
+                ctx.mass, pid,
+                source=channel_source(getattr(ctx.provider, "channel_source", None)),
+                order_by=radio_order_key(getattr(ctx.provider, "radio_order", None)),
+                provider=getattr(ctx, "provider", None),
+                ctx=ctx,
+            )
         what = "play_pause"
     elif action == "ma_next":
         ok = await ma_api.next_track(ctx.mass, pid)

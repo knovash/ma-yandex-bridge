@@ -643,11 +643,14 @@ def test_whats_playing_room_accepts_player_name() -> None:
     assert "Das Model" in text
 
 
-def test_toggle_music_pauses_when_playing() -> None:
+def test_toggle_music_stops_when_playing() -> None:
+    """toggle_music на играющем = «выключи музыку» (music_off → стоп),
+    прямых pause плеера не юзаем (правило владельца 30.12)."""
     mass = _FakeMass([_FakePlayer("p1", "Душ-спикер", playback="playing")])
     text = asyncio.run(handle_phrase(_ctx(mass), {"action": "toggle_music", "room": "Душ"}))
-    assert text == "MA: пауза"
-    assert mass.players.pause_calls == ["p1"] and mass.players.play_calls == []
+    assert text == "MA: выключаю"
+    assert mass.players.stop_calls == ["p1"], "music_off → стоп"
+    assert mass.players.pause_calls == [] and mass.players.play_calls == []
 
 
 def test_toggle_music_plays_when_paused() -> None:
@@ -1010,8 +1013,8 @@ def test_toggle_music_accepts_player_param_with_room_name() -> None:
     text = asyncio.run(handle_phrase(_ctx(mass), {
         "action": "toggle_music", "player": "Душ",
     }))
-    assert text == "MA: пауза"
-    assert mass.players.pause_calls == ["p1"] and mass.players.play_calls == []
+    assert text == "MA: выключаю"
+    assert mass.players.stop_calls == ["p1"] and mass.players.play_calls == []
 
 
 def test_toggle_music_player_param_room_case_insensitive() -> None:
@@ -1261,7 +1264,7 @@ def test_cmd_returns_before_tasker_ping_completes() -> None:
         t0 = _time.monotonic()
         resp = loop.run_until_complete(srv._handle_cmd(_GetReq()))
         cmd_took = _time.monotonic() - t0
-        assert resp.text == "MA: пауза", f"/cmd вернул: {resp.text[:80]}"
+        assert resp.text == "MA: выключаю", f"/cmd вернул: {resp.text[:80]}"
         assert cmd_took < 1.5, f"/cmd ждал пинг ({cmd_took:.2f}s) — должен фоном"
         # пинг уходит фоном: delay 0.6 + POST 1.2 → успевает за 2.5с
         loop.run_until_complete(asyncio.sleep(2.5))
@@ -1512,16 +1515,17 @@ def test_pause_from_tasker_uses_music_off() -> None:
     assert mass.players.pause_calls == [], "не простая пауза"
 
 
-def test_pause_from_station_is_plain_pause() -> None:
-    """pause со станции/BT-пульта (peer не Tasker) — обычная пауза."""
+def test_pause_from_station_uses_music_off() -> None:
+    """pause со станции/BT-пульта (peer не Tasker) — ТА ЖЕ логика
+    «выключи музыку»: прямых pause плеера не юзаем (правило 30.12)."""
     mass = _FakeMass([_FakePlayer("p1", "HomePod2", playback="playing")])
     ctx = _ctx(mass)
     text = asyncio.run(handle_phrase(ctx, {
         "action": "pause", "room": "Душ", "_peer": "192.168.1.113",
     }))
-    assert text == "MA: пауза"
-    assert mass.players.pause_calls == ["p1"]
-    assert mass.players.stop_calls == []
+    assert text == "MA: выключаю"
+    assert mass.players.stop_calls == ["p1"]
+    assert mass.players.pause_calls == []
 
 
 def test_stop_from_tasker_uses_music_off() -> None:
@@ -1699,16 +1703,17 @@ def test_play_pause_remote_on_group_member_music_off() -> None:
     assert mass.players.pause_calls == [], "не групповая пауза"
 
 
-def test_play_pause_remote_standalone_still_simple_pause() -> None:
-    """⏯ пульта на одиночном (не в группе) играющем плеере — простая пауза,
-    как раньше (toggle: следующее ⏯ возобновит)."""
+def test_play_pause_remote_standalone_music_off() -> None:
+    """⏯ пульта на одиночном играющем плеере — та же логика «выключи
+    музыку» (music_off → стоп); прямых pause/play не юзаем (30.12)."""
     mass = _FakeMass([_FakePlayer("p1", "Улица", playback="playing")])
     ctx = _ctx(mass)
     text = asyncio.run(handle_phrase(ctx, {
         "action": "play_pause", "room": "Улица",
     }))
-    assert text == "MA: пауза"
-    assert mass.players.pause_calls == ["p1"]
+    assert text == "MA: выключаю"
+    assert mass.players.stop_calls == ["p1"]
+    assert mass.players.pause_calls == [], "прямой pause не зовётся"
     assert mass.players.remove_group_calls == [], "группы нет — удаления нет"
 
 
