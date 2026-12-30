@@ -1652,6 +1652,66 @@ def test_music_off_paused_group_transfers_without_autoplay() -> None:
     assert mass.players.remove_group_calls == ["grp9"]
 
 
+def test_play_pause_remote_on_group_member_music_off() -> None:
+    """⏯ пульта (play_pause, не-Tasker) на плеере В universal-группе:
+    участник выходит по УДЯ-семантике (music_off: перенос очереди группы
+    оставшимся + удаление группы + стоп вышедшего), остальные играют —
+    кейс 30.12 07:18: Улица+Гостиная играли, ⏯ на Улице → MA паузил ВСЮ
+    группу, Гостиная замолчала (ждали её продолжения)."""
+    import types
+
+    grp = types.SimpleNamespace(
+        player_id="grp1", name="group3347",
+        group_members=["p1", "p2"], available=True,
+        playback_state=_State("playing"),
+    )
+    mass = _FakeMass([
+        _FakePlayer("p1", "Улица", playback="playing"),
+        _FakePlayer("p2", "Гостиная", playback="playing"),
+        _FakePlayer("grp1", "group3347", playback="playing"),
+    ])
+    ctx = _ctx(mass)
+    orig_find = ma_api.find_universal_group_with
+    orig_iep = ma_api._is_effectively_playing
+    orig_stop = ma_api.stop
+    stops: list = []
+
+    async def fake_stop(m, pid):
+        stops.append(pid)
+        return True
+
+    ma_api.find_universal_group_with = lambda m, pid: grp
+    ma_api._is_effectively_playing = lambda m, pid: True
+    ma_api.stop = fake_stop
+    try:
+        text = asyncio.run(handle_phrase(ctx, {
+            "action": "play_pause", "room": "Улица",
+        }))
+    finally:
+        ma_api.find_universal_group_with = orig_find
+        ma_api._is_effectively_playing = orig_iep
+        ma_api.stop = orig_stop
+    assert text == "MA: выключаю"
+    assert mass.player_queues.transfers == [("grp1", "p2", "play")], \
+        "очередь группы перенесена Гостиной с автозапуском"
+    assert mass.players.remove_group_calls == ["grp1"], "группа удалена"
+    assert stops == ["p1"], "Улица остановлена"
+    assert mass.players.pause_calls == [], "не групповая пауза"
+
+
+def test_play_pause_remote_standalone_still_simple_pause() -> None:
+    """⏯ пульта на одиночном (не в группе) играющем плеере — простая пауза,
+    как раньше (toggle: следующее ⏯ возобновит)."""
+    mass = _FakeMass([_FakePlayer("p1", "Улица", playback="playing")])
+    ctx = _ctx(mass)
+    text = asyncio.run(handle_phrase(ctx, {
+        "action": "play_pause", "room": "Улица",
+    }))
+    assert text == "MA: пауза"
+    assert mass.players.pause_calls == ["p1"]
+    assert mass.players.remove_group_calls == [], "группы нет — удаления нет"
+
+
 if __name__ == "__main__":
     tests = [v for k, v in sorted(globals().items()) if k.startswith("test_")]
     for t in tests:

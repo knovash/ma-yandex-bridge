@@ -2998,6 +2998,15 @@ async def _room_command(ctx, action: str, room: str | None, value: str | None,
                 # как УДЯ on=false) — кейс владельца 28.12
                 return ("MA: выключаю" if await ma_api.music_off(mass, pid)
                         else "ERROR ma music_off")
+            # v3 (30.12): ⏯ пульта на плеере В universal-группе — участник
+            # ВЫХОДИТ по УДЯ-семантике (music_off: перенос очереди группы
+            # оставшимся + удаление группы + стоп вышедшего), иначе MA
+            # паузит ВСЮ группу и молчат все (кейс 30.12 07:18: Улица+
+            # Гостиная играли, ⏯ на Улице → групповая пауза → Гостиная
+            # замолчала; владелец ждал её продолжения).
+            if ma_api.find_universal_group_with(mass, pid) is not None:
+                return ("MA: выключаю" if await ma_api.music_off(mass, pid)
+                        else "ERROR ma music_off")
             return "MA: пауза" if await ma_api.pause(mass, pid) else "ERROR ma pause"
         # включение плеера: пресет «Время-Громкость» + правила «включи музыку»
         # v3 (Universal Group Player: подключение к играющим / своя очередь /
