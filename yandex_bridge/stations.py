@@ -593,6 +593,10 @@ SERVICE_FILES: dict[str, tuple[tuple[str, str, bool], ...]] = {
         # v9.4.10: мелодия ошибки «пульт не найден» (Terran Error) — играет
         # bt-connect на fail-выходе поиска
         ("sounds/fail.wav", "/data/btremote/fail.wav", False),
+        # v9.4.14: бип нажатий BT-пульта — btkeys-grab играет /data/opt/sounds/
+        # beep.wav (Лайтов путь, на свежих станциях его НЕТ → бип молчал,
+        # кейс Стрит 29.12); wav в репо из beep.mp3 владельца
+        ("sounds/beep.wav", "/data/opt/sounds/beep.wav", False),
         ("S99btkeys", "/etc/init.d/S99btkeys", True),
     ),
     "sq": (
